@@ -19,7 +19,13 @@ export const dynamic = "force-dynamic";
  * viajan las tres URLs y la pantalla de cada canal enseña la suya. Las de un
  * canal apagado van en null: no existen en esta instancia (ADR-001).
  */
-export const GET = withAuth(async () => {
+export const GET = withAuth(async (session) => {
+  // El token del webhook es un SECRETO de la instancia (es el segmento de la URL y el token de verificación): con
+  // él, y sin META_APP_SECRET, cualquiera podría enviar mensajes falsos al webhook. Solo quien configura lo ve; las
+  // pantallas que lo piden ya toleran la respuesta no-OK (no muestran la URL).
+  if (!canConfigure(session.role)) {
+    return apiError(403, "forbidden", "Solo el dueño o un administrador puede hacer esto");
+  }
   const env = getEnv();
   const url = webhookUrl("wa");
   return Response.json({

@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { asc } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { apiError } from "@/lib/api";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
@@ -83,6 +84,9 @@ export async function resolveInstanceOrg(): Promise<string | null> {
   const rows = await db
     .select({ id: schema.organization.id })
     .from(schema.organization)
+    // Sin orden, Postgres puede devolver cualquiera: con más de una organización la llave podría operar sobre otro
+    // negocio según el plan de la consulta. La instancia es la del primer registro (la más antigua).
+    .orderBy(asc(schema.organization.createdAt), asc(schema.organization.id))
     .limit(1);
   cachedOrgId = rows[0]?.id ?? null;
   return cachedOrgId;

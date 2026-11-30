@@ -484,6 +484,9 @@ export async function registerServiceSale(
       // El descuento de cumpleaños es de UNA vez por año por cliente.
       if (input.birthdayDiscount === true) {
         const year = (soldAt ?? new Date()).getUTCFullYear();
+        // Candado por cliente y año dentro de la transacción: dos cobros a la vez del mismo cliente esperan su turno
+        // y el segundo ya ve la venta del primero. Sin él, los dos pasaban la comprobación y el beneficio se usaba dos veces.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`birthday:${organizationId}:${c.id}:${year}`}))`);
         if (await birthdayUsedInYear(tx, organizationId, c.id, year)) {
           throw new SalonError(
             "birthday_already_used",
