@@ -1,8 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowDownRight, ArrowRight, ArrowUpRight } from "lucide-react";
 import { Section } from "@/components/results/section";
+import { DataTablePagination, DataTableToolbar } from "@/components/ui/data-table-pagination";
+import { SearchInput } from "@/components/ui/search-input";
+import { useDataTable } from "@/components/ui/use-data-table";
+import { matchesQuery } from "@/lib/search";
 import { money } from "@/lib/salon/format";
 import type { PaymentMethod } from "@/lib/salon/schemas";
 import type { SalesReportDto } from "@/lib/salon/types";
@@ -176,6 +180,16 @@ export function PaymentMix({
 
 /* ------------------------- servicios y ofertas top ------------------------- */
 
+const NO_ITEMS: SalesReportDto["byItem"] = [];
+const NO_STAFF: SalesReportDto["byStaff"] = [];
+const ITEM_NOUN = { one: "servicio u oferta", other: "servicios y ofertas" };
+const STAFF_NOUN = { one: "profesional", other: "profesionales" };
+
+/** «Sin resultados para «…»» cuando la búsqueda deja la lista vacía. */
+function NoMatches({ query }: { query: string }) {
+  return <p className="py-6 text-center text-sm text-text-3">Sin resultados para «{query.trim()}».</p>;
+}
+
 /** Los servicios y ofertas que más se piden y los que más dejan, en barras. */
 export function TopItems({
   report,
@@ -187,12 +201,24 @@ export function TopItems({
   loading: boolean;
 }) {
   const [by, setBy] = useState<"revenue" | "count">("revenue");
-  const items = [...(report?.byItem ?? [])]
-    .sort((a, b) =>
-      by === "revenue" ? b.revenueCents - a.revenueCents : b.count - a.count || b.revenueCents - a.revenueCents
-    )
-    .slice(0, 6);
-  const max = Math.max(1, ...items.map((i) => (by === "revenue" ? i.revenueCents : i.count)));
+  const [query, setQuery] = useState("");
+  // El puesto y el largo de la barra salen de la lista COMPLETA: buscar o pasar de página no cambia
+  // que el n.º 1 sea el n.º 1 ni la escala de las barras.
+  const ranked = useMemo(
+    () =>
+      [...(report?.byItem ?? NO_ITEMS)]
+        .sort((a, b) =>
+          by === "revenue" ? b.revenueCents - a.revenueCents : b.count - a.count || b.revenueCents - a.revenueCents
+        )
+        .map((it, i) => ({ ...it, rank: i + 1 })),
+    [report, by]
+  );
+  const max = Math.max(1, ...ranked.map((i) => (by === "revenue" ? i.revenueCents : i.count)));
+  const filtered = useMemo(
+    () => ranked.filter((it) => matchesQuery(query, { text: [it.name, it.kind === "combo" ? "oferta" : null] })),
+    [ranked, query]
+  );
+  const table = useDataTable(filtered, { view: "panel-top-servicios", defaultPageSize: 10, resetKey: `${by}|${query}` });
 
   return (
     <Section
@@ -200,7 +226,7 @@ export function TopItems({
       hint="Lo más vendido y lo más rentable del periodo."
       loading={loading}
       hasData={report !== null}
-      empty={items.length === 0}
+      empty={ranked.length === 0}
       emptyText="Sin ventas en este periodo."
       right={
         <div className="flex gap-1" role="group" aria-label="Ordenar por">
@@ -228,14 +254,22 @@ export function TopItems({
         </div>
       }
     >
+      <SearchInput
+        value={query}
+        onChange={setQuery}
+        placeholder="Buscar servicio u oferta…"
+        className="mb-3 max-w-none"
+      />
+      <DataTableToolbar {...table.pagination} noun={ITEM_NOUN} />
+      {filtered.length === 0 && <NoMatches query={query} />}
       <ul className="space-y-3">
-        {items.map((it, i) => {
+        {table.rows.map((it) => {
           const value = by === "revenue" ? it.revenueCents : it.count;
           return (
             <li key={`${it.kind}:${it.itemId}`}>
               <div className="flex items-baseline justify-between gap-2 text-sm">
                 <span className="min-w-0 truncate">
-                  <span className="mr-2 text-xs tabular-nums text-text-3">{i + 1}</span>
+                  <span className="mr-2 text-xs tabular-nums text-text-3">{it.rank}</span>
                   {it.name}
                   {it.kind === "combo" && (
                     <span className="ml-1.5 text-[11px] text-text-3">oferta</span>
@@ -262,6 +296,7 @@ export function TopItems({
           );
         })}
       </ul>
+      <DataTablePagination {...table.pagination} noun={ITEM_NOUN} label="Paginación de servicios y ofertas" />
     </Section>
   );
 }
@@ -278,8 +313,11 @@ export function TeamBars({
   currency: string;
   loading: boolean;
 }) {
-  const team = report?.byStaff ?? [];
+  const team = report?.byStaff ?? NO_STAFF;
   const max = Math.max(1, ...team.map((m) => m.revenueCents));
+  const [query, setQuery] = useState("");
+  const filtered = useMemo(() => team.filter((m) => matchesQuery(query, { text: [m.staffName] })), [team, query]);
+  const table = useDataTable(filtered, { view: "panel-equipo", defaultPageSize: 10, resetKey: query });
   // Sin equipo (ni ventas atribuidas a alguien) «Rendimiento del equipo» sería una sola barra «Sin asignar».
   if (report && !report.teamInUse) return null;
 
@@ -304,8 +342,16 @@ export function TeamBars({
         </p>
       }
     >
+      <SearchInput
+        value={query}
+        onChange={setQuery}
+        placeholder="Buscar profesional…"
+        className="mb-3 max-w-none"
+      />
+      <DataTableToolbar {...table.pagination} noun={STAFF_NOUN} />
+      {filtered.length === 0 && <NoMatches query={query} />}
       <ul className="space-y-4">
-        {team.map((m) => {
+        {table.rows.map((m) => {
           const width = Math.max(3, (m.revenueCents / max) * 100);
           const commissionPct = m.revenueCents > 0 ? (m.commissionCents / m.revenueCents) * 100 : 0;
           return (
@@ -337,6 +383,7 @@ export function TeamBars({
           );
         })}
       </ul>
+      <DataTablePagination {...table.pagination} noun={STAFF_NOUN} label="Paginación del equipo" />
     </Section>
   );
 }
