@@ -1,7 +1,5 @@
 import { redirect } from "next/navigation";
-import { headers } from "next/headers";
-import { getAuth } from "@/lib/auth";
-import { getSessionOrNull } from "@/lib/auth/session";
+import { getRequestAuthSession, getSessionOrNull } from "@/lib/auth/session";
 import { getBranding } from "@/server/branding";
 import { accentCssVariables } from "@/lib/branding";
 import { AppShell } from "@/components/app-shell";
@@ -30,31 +28,39 @@ export default async function AppLayout({
   // (lo normal) solo se muestra el aviso de la prueba. Un fallo de lectura jamás tumba la app.
   const suscripcion = await getSubscriptionAccess(session.organizationId).catch(() => null);
   if (suscripcion?.blocked && enforcementEnabled()) redirect("/suscripcion-inactiva");
-  const branding = await getBranding(session.organizationId);
-  const authSession = await getAuth().api.getSession({
-    headers: await headers(),
-  });
-  // El agente encendido y sin con qué pensar se ve desde fuera igual que un
-  // bot roto. Se resuelve en el servidor y en el layout para que se vea desde
-  // CUALQUIER pantalla, no solo desde el panel de un contacto (#85).
-  const aviso = await avisoIaDe(session.organizationId);
-  // Monedas: solo con el corte activo y sin saldo. Apagadas (lo normal) o en modo sombra, no consulta nada y no aparece.
-  const avisoMonedas = await avisoMonedasDe(session.organizationId);
-  // El menú personalizado baja ya resuelto desde el servidor: así la barra nace con su orden y sus nombres, sin
-  // parpadear del menú estándar al personalizado. Un fallo de lectura deja el menú estándar.
-  const menuConfig = await getMenuConfig(session.organizationId);
-  // Asistente de sector: solo quien configura, y solo mientras el negocio no haya elegido ni lo haya dejado
-  // para después. Un fallo aquí (p. ej. migración pendiente) nunca tumba la app: simplemente no se ofrece.
-  const sectorSetup = canConfigure(session.role)
-    ? await getSectorSetup(session.organizationId).catch(() => null)
-    : null;
-  const sectorsToOffer =
-    sectorSetup?.status === "pending" ? await listBusinessSectors().catch(() => []) : [];
-
-  // Sin zona horaria elegida, quien administra informa la de su país (la del navegador). Un fallo no tumba nada.
-  const detectTimezone = canConfigure(session.role)
-    ? !(await isTimezoneConfigured(session.organizationId).catch(() => true))
-    : false;
+  // Lo que sigue no depende entre sí: se lee EN PARALELO (antes iba una lectura tras otra). Cada pieza conserva su
+  // propia regla ante un fallo (las que no deben tumbar la app llevan su `.catch`, igual que antes).
+  const manager = canConfigure(session.role);
+  const [branding, authSession, aviso, avisoMonedas, menuConfig, sector, detectTimezone] = await Promise.all([
+    getBranding(session.organizationId),
+    // La misma sesión que ya leyó `getSessionOrNull` en esta petición (memorizada): no se vuelve a pedir.
+    getRequestAuthSession(),
+    // El agente encendido y sin con qué pensar se ve desde fuera igual que un
+    // bot roto. Se resuelve en el servidor y en el layout para que se vea desde
+    // CUALQUIER pantalla, no solo desde el panel de un contacto (#85).
+    avisoIaDe(session.organizationId),
+    // Monedas: solo con el corte activo y sin saldo. Apagadas (lo normal) o en modo sombra, no consulta nada y no aparece.
+    avisoMonedasDe(session.organizationId),
+    // El menú personalizado baja ya resuelto desde el servidor: así la barra nace con su orden y sus nombres, sin
+    // parpadear del menú estándar al personalizado. Un fallo de lectura deja el menú estándar.
+    getMenuConfig(session.organizationId),
+    // Asistente de sector: solo quien configura, y solo mientras el negocio no haya elegido ni lo haya dejado
+    // para después. Un fallo aquí (p. ej. migración pendiente) nunca tumba la app: simplemente no se ofrece.
+    manager
+      ? getSectorSetup(session.organizationId).catch(() => null).then(async (setup) => ({
+          setup,
+          offer: setup?.status === "pending" ? await listBusinessSectors().catch(() => []) : [],
+        }))
+      : Promise.resolve({ setup: null, offer: [] }),
+    // Sin zona horaria elegida, quien administra informa la de su país (la del navegador). Un fallo no tumba nada.
+    manager
+      ? isTimezoneConfigured(session.organizationId)
+          .catch(() => true)
+          .then((configured) => !configured)
+      : Promise.resolve(false),
+  ]);
+  const sectorSetup = sector.setup;
+  const sectorsToOffer = sector.offer;
 
   return (
     <>

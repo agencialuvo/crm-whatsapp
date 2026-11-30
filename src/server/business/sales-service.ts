@@ -251,24 +251,30 @@ async function computeSplit(
       source: "none" as CommissionSource,
     };
   }
+  // Lo pactado con este profesional para los servicios de la venta: UNA consulta (antes, una por línea). El par
+  // profesional × servicio es único (`staff_service_commission_uq`), así que el mapa da lo mismo que cada `limit 1`.
+  const lineServiceIds = [...new Set(lines.flatMap((l) => (l.serviceId ? [l.serviceId] : [])))];
+  const pactos =
+    lineServiceIds.length > 0
+      ? await tx
+          .select({
+            serviceId: schema.staffServiceCommission.serviceId,
+            percentage: schema.staffServiceCommission.percentage,
+          })
+          .from(schema.staffServiceCommission)
+          .where(
+            scoped(
+              schema.staffServiceCommission.organizationId,
+              organizationId,
+              eq(schema.staffServiceCommission.staffId, member.id),
+              inArray(schema.staffServiceCommission.serviceId, lineServiceIds)
+            )
+          )
+      : [];
+  const pactoBy = new Map(pactos.map((p) => [p.serviceId, p.percentage]));
   const itemSplits: { commission: number; pct: number; source: CommissionSource }[] = [];
   for (const [i, line] of lines.entries()) {
-    let staffServicePct: number | null = null;
-    if (line.serviceId) {
-      const [ov] = await tx
-        .select({ percentage: schema.staffServiceCommission.percentage })
-        .from(schema.staffServiceCommission)
-        .where(
-          scoped(
-            schema.staffServiceCommission.organizationId,
-            organizationId,
-            eq(schema.staffServiceCommission.staffId, member.id),
-            eq(schema.staffServiceCommission.serviceId, line.serviceId)
-          )
-        )
-        .limit(1);
-      staffServicePct = ov?.percentage ?? null;
-    }
+    const staffServicePct = line.serviceId ? (pactoBy.get(line.serviceId) ?? null) : null;
     const { percentage, source } = resolveCommissionPercentage({
       custom: customCommissionPercentage,
       staffService: staffServicePct,
