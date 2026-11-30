@@ -32,6 +32,7 @@ import { AgendaList } from "./agenda-list";
 import { BlockDialog } from "./block-dialog";
 import { BookingDrawer, type ActResult } from "./booking-drawer";
 import type { Booking } from "./booking-look";
+import { bookingMatches, useCitasQuery } from "@/components/negocio/citas-tabs";
 import { CalendarToolbar } from "./calendar-toolbar";
 import { MonthGrid } from "./month-grid";
 import { TimeGrid } from "./time-grid";
@@ -200,10 +201,12 @@ export function BookingsClient({
   const nowMinutes = now === null ? 0 : wallClock(new Date(now), timezone).minutes;
 
   const all = useMemo(() => loaded?.bookings ?? [], [loaded]);
-  const visible = useMemo(
-    () => calendarVisible(all, { showCancelled, showTests }),
-    [all, showCancelled, showTests]
-  );
+  // El buscador de Citas (`?q=`): oculta las citas que no coinciden; los bloqueos de horario se quedan.
+  const query = useCitasQuery().trim();
+  const visible = useMemo(() => {
+    const shown = calendarVisible(all, { showCancelled, showTests });
+    return query ? shown.filter((b) => b.kind !== "session" || bookingMatches(query, b)) : shown;
+  }, [all, showCancelled, showTests, query]);
   const counts = useMemo(() => {
     const inRange = all.filter((b) => {
       const day = dayIsoInTz(new Date(b.scheduledAtUtc), timezone);
@@ -394,7 +397,8 @@ export function BookingsClient({
             </div>
           )}
 
-          <div className="flex min-h-0 flex-1 flex-col px-2 pb-2 sm:px-4 sm:pb-4">
+          {/* Mismo margen lateral que la barra y los avisos (`px-4 sm:px-6`): la grilla queda en la línea del sistema. */}
+          <div className="flex min-h-0 flex-1 flex-col px-4 pb-4 sm:px-6 sm:pb-6">
             {view === "dia" || view === "semana" ? (
               <TimeGrid
                 days={days}

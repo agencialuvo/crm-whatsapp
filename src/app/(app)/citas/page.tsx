@@ -2,7 +2,8 @@ import { notFound, redirect } from "next/navigation";
 import { BookingsClient } from "@/components/bookings/bookings-client";
 import { BoardClient } from "@/components/negocio/board-client";
 import { NotificationBell } from "@/components/notifications/notification-bell";
-import { CitasTabs, type CitasTab } from "@/components/negocio/citas-tabs";
+import { CitasViewBar, type CitasTab } from "@/components/negocio/citas-tabs";
+import { PAGE_CONTAINER_PADDED } from "@/lib/page-container";
 import { canConfigure } from "@/lib/auth/roles";
 import { getSessionOrNull } from "@/lib/auth/session";
 import { clampListTo, isCalendarView, isIsoDate } from "@/lib/time/calendar";
@@ -91,15 +92,19 @@ export default async function BookingsPage({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="border-b px-4 pt-3 sm:px-6 sm:pt-4">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-[17px] font-bold tracking-tight">Citas</h2>
-          <NotificationBell />
-        </div>
-        <CitasTabs active={tab} />
+      {/* 1.ª fila: el título con su línea, idéntica al encabezado del resto de pantallas (`NegocioPage`).
+          2.ª fila: el selector de vista y el buscador. Después, el contenido. */}
+      <header className="flex items-center justify-between gap-3 border-b px-4 py-3 sm:px-6 sm:py-4">
+        <h2 className="text-[17px] font-bold tracking-tight">Citas</h2>
+        <NotificationBell />
       </header>
+      {/* Sin línea debajo, como en Servicios: la barra ya es parte del contenido. */}
+      <div className="px-4 pt-4 sm:px-6 sm:pt-6">
+        <CitasViewBar active={tab} />
+      </div>
       {tab === "calendario" ? (
-        <div className="min-h-0 flex-1">{calendar}</div>
+        // Mismo ancho y márgenes que el resto del sistema (ver `PAGE_CONTAINER_PADDED`).
+        <div className={`min-h-0 flex-1 ${PAGE_CONTAINER_PADDED}`}>{calendar}</div>
       ) : (
         <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
           <BoardClient

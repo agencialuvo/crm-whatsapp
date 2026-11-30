@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { BadgeCheck, Bot, CalendarOff, CalendarX2, ChevronLeft, ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +20,14 @@ import { longDayLabel } from "@/lib/time/calendar";
 import { addDaysISO, overlaps, timeInTz } from "@/lib/time/slots";
 import { cn } from "@/lib/utils";
 import { SearchSelect } from "@/components/ui/search-select";
+import { PAGE_CONTAINER } from "@/lib/page-container";
+import { bookingMatches, useCitasQuery } from "@/components/negocio/citas-tabs";
+
+/**
+ * El buscador de Citas en la vista por equipo: las citas que NO coinciden se atenúan en vez de ocultarse
+ * (ocultarlas haría ver su hueco como un cupo libre). `null` = sin búsqueda.
+ */
+const BoardQueryContext = createContext<string | null>(null);
 
 /** La agenda se refresca sola cada minuto aunque no llegue ningún evento. */
 const POLL_MS = 60_000;
@@ -129,6 +137,11 @@ export function BoardClient({
   }, [refresh]);
 
   const sessions = useMemo(() => board?.bookings.filter((b) => b.kind === "session") ?? [], [board]);
+  const query = useCitasQuery().trim();
+  const matchCount = useMemo(
+    () => (query ? sessions.filter((b) => bookingMatches(query, b)).length : 0),
+    [sessions, query]
+  );
   const unassigned = useMemo(() => sessions.filter((b) => !b.staffId), [sessions]);
   const showUnassigned = !!board && (unassigned.length > 0 || board.chairs.length === 0);
 
@@ -187,223 +200,233 @@ export function BoardClient({
   const isToday = date === today;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1">
+    <BoardQueryContext.Provider value={query || null}>
+      <div className={`${PAGE_CONTAINER} space-y-4`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1">
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="Día anterior"
+                onClick={() => setDate((d) => addDaysISO(d, -1))}
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden />
+              </Button>
+              <Button variant="outline" size="sm" disabled={isToday} onClick={() => setDate(today)}>
+                Hoy
+              </Button>
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="Día siguiente"
+                onClick={() => setDate((d) => addDaysISO(d, 1))}
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden />
+              </Button>
+            </div>
+            <DatePicker ariaLabel="Elegir el día" value={date} onChange={setDate} className="w-40" />
+            {/* Solo la primera letra: `capitalize` también pondría «De» en mayúscula. */}
+            <h3 className="text-[15px] font-bold tracking-tight first-letter:uppercase">
+              {longDayLabel(date)}
+            </h3>
+          </div>
+          <div className="flex items-center gap-2">
+            {updatedAt && (
+              <span className="hidden text-xs text-text-3 sm:inline">Actualizado {updatedAt}</span>
+            )}
             <Button
               variant="outline"
               size="icon"
-              aria-label="Día anterior"
-              onClick={() => setDate((d) => addDaysISO(d, -1))}
+              aria-label="Actualizar"
+              disabled={loading}
+              onClick={() => void load(date, false)}
             >
-              <ChevronLeft className="h-4 w-4" aria-hidden />
+              <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} aria-hidden />
             </Button>
-            <Button variant="outline" size="sm" disabled={isToday} onClick={() => setDate(today)}>
-              Hoy
-            </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Día siguiente"
-              onClick={() => setDate((d) => addDaysISO(d, 1))}
-            >
-              <ChevronRight className="h-4 w-4" aria-hidden />
+            <Button onClick={() => setNewBooking({})} disabled={!board || !board.open}>
+              <Plus className="h-4 w-4" aria-hidden />
+              Agendar cita
             </Button>
           </div>
-          <DatePicker ariaLabel="Elegir el día" value={date} onChange={setDate} className="w-40" />
-          {/* Solo la primera letra: `capitalize` también pondría «De» en mayúscula. */}
-          <h3 className="text-[15px] font-bold tracking-tight first-letter:uppercase">
-            {longDayLabel(date)}
-          </h3>
         </div>
-        <div className="flex items-center gap-2">
-          {updatedAt && (
-            <span className="hidden text-xs text-text-3 sm:inline">Actualizado {updatedAt}</span>
-          )}
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Actualizar"
-            disabled={loading}
-            onClick={() => void load(date, false)}
+
+        {notice && (
+          <p
+            role="status"
+            className="rounded-md border border-success-soft bg-success-tint px-3 py-2.5 text-sm text-success-text"
           >
-            <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} aria-hidden />
-          </Button>
-          <Button onClick={() => setNewBooking({})} disabled={!board || !board.open}>
-            <Plus className="h-4 w-4" aria-hidden />
-            Agendar cita
-          </Button>
-        </div>
-      </div>
+            {notice}
+          </p>
+        )}
 
-      {notice && (
-        <p
-          role="status"
-          className="rounded-md border border-success-soft bg-success-tint px-3 py-2.5 text-sm text-success-text"
-        >
-          {notice}
-        </p>
-      )}
-
-      {error ? (
-        <div className="rounded-lg border border-danger-soft bg-danger-tint p-4 text-sm text-danger-text">
-          <p>{error}</p>
-          <Button variant="outline" size="sm" className="mt-3" onClick={() => void load(date, false)}>
-            Reintentar
-          </Button>
-        </div>
-      ) : !board ? (
-        <div className="space-y-2" aria-busy aria-label="Cargando la agenda">
-          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-            {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="h-20 animate-pulse rounded-md border bg-subtle" />
-            ))}
+        {error ? (
+          <div className="rounded-lg border border-danger-soft bg-danger-tint p-4 text-sm text-danger-text">
+            <p>{error}</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => void load(date, false)}>
+              Reintentar
+            </Button>
           </div>
-          <div className="h-72 animate-pulse rounded-lg border bg-subtle" />
-        </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
-            <StatCard label="Sillas activas" value={String(board.chairs.length)} hint="profesionales con agenda" />
-            <StatCard
-              label="Citas del día"
-              value={String(sessions.length)}
-              hint={unassigned.length > 0 ? `${unassigned.length} sin asignar` : "todas asignadas"}
-            />
-            <StatCard
-              label="Cupos libres"
-              value={stats ? String(stats.free) : "—"}
-              hint={stats ? `de ${stats.capacity} en lo que resta del día` : undefined}
-            />
-            <StatCard
-              label="Ahora"
-              value={
-                stats?.current
-                  ? `${stats.current.free} de ${stats.current.capacity}`
-                  : "—"
-              }
-              hint={
-                stats?.current ? "sillas libres en esta franja" : isToday ? "fuera de horario" : "solo para hoy"
-              }
-            />
+        ) : !board ? (
+          <div className="space-y-2" aria-busy aria-label="Cargando la agenda">
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-20 animate-pulse rounded-md border bg-subtle" />
+              ))}
+            </div>
+            <div className="h-72 animate-pulse rounded-lg border bg-subtle" />
           </div>
-
-          {board.chairs.length === 0 && (
-            <p className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2.5 text-sm text-warning-text">
-              Aún no hay profesionales dados de alta, así que la agenda tiene una sola silla.
-              {canManage && (
-                <>
-                  {" "}
-                  <Link href="/equipo" className="font-semibold underline">
-                    Agrégalos en Equipo
-                  </Link>{" "}
-                  para repartir las citas.
-                </>
-              )}
-            </p>
-          )}
-
-          {!board.open || board.slots.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border-strong bg-card py-8">
-              <EmptyState
-                icon={CalendarOff}
-                title="El negocio no abre este día"
-                description="No hay franjas en el horario del negocio. Cambia el día o ajusta el horario en Ajustes → Agenda."
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+              <StatCard label="Sillas activas" value={String(board.chairs.length)} hint="profesionales con agenda" />
+              <StatCard
+                label="Citas del día"
+                value={String(sessions.length)}
+                hint={unassigned.length > 0 ? `${unassigned.length} sin asignar` : "todas asignadas"}
+              />
+              <StatCard
+                label="Cupos libres"
+                value={stats ? String(stats.free) : "—"}
+                hint={stats ? `de ${stats.capacity} en lo que resta del día` : undefined}
+              />
+              <StatCard
+                label="Ahora"
+                value={
+                  stats?.current
+                    ? `${stats.current.free} de ${stats.current.capacity}`
+                    : "—"
+                }
+                hint={
+                  stats?.current ? "sillas libres en esta franja" : isToday ? "fuera de horario" : "solo para hoy"
+                }
               />
             </div>
-          ) : (
-            <div className="overflow-x-auto rounded-lg border border-border-strong bg-card shadow-sm">
-              <table className="w-full min-w-[640px] border-collapse text-sm">
-                <thead>
-                  <tr className="border-b bg-subtle text-left text-xs font-semibold text-text-2">
-                    <th scope="col" className="sticky left-0 z-10 w-16 bg-subtle px-3 py-2.5">
-                      Hora
-                    </th>
-                    {board.chairs.map((c) => (
-                      <th key={c.id} scope="col" className="min-w-36 border-l px-3 py-2.5">
-                        {c.name}
+
+            {board.chairs.length === 0 && (
+              <p className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2.5 text-sm text-warning-text">
+                Aún no hay profesionales dados de alta, así que la agenda tiene una sola silla.
+                {canManage && (
+                  <>
+                    {" "}
+                    <Link href="/equipo" className="font-semibold underline">
+                      Agrégalos en Equipo
+                    </Link>{" "}
+                    para repartir las citas.
+                  </>
+                )}
+              </p>
+            )}
+
+            {query && (
+              <p className="text-xs text-text-3" aria-live="polite">
+                {matchCount === 0
+                  ? `Ninguna cita de este día coincide con «${query}».`
+                  : `${matchCount} de ${sessions.length} cita${sessions.length === 1 ? "" : "s"} coincide${matchCount === 1 ? "" : "n"} con «${query}»; las demás se ven atenuadas.`}
+              </p>
+            )}
+
+            {!board.open || board.slots.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border-strong bg-card py-8">
+                <EmptyState
+                  icon={CalendarOff}
+                  title="El negocio no abre este día"
+                  description="No hay franjas en el horario del negocio. Cambia el día o ajusta el horario en Ajustes → Agenda."
+                />
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-lg border border-border-strong bg-card shadow-sm">
+                <table className="w-full min-w-[640px] border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b bg-subtle text-left text-xs font-semibold text-text-2">
+                      <th scope="col" className="sticky left-0 z-10 w-16 bg-subtle px-3 py-2.5">
+                        Hora
                       </th>
+                      {board.chairs.map((c) => (
+                        <th key={c.id} scope="col" className="min-w-36 border-l px-3 py-2.5">
+                          {c.name}
+                        </th>
+                      ))}
+                      {showUnassigned && (
+                        <th scope="col" className="min-w-36 border-l px-3 py-2.5 text-text-3">
+                          Sin asignar
+                        </th>
+                      )}
+                      <th scope="col" className="w-24 border-l px-3 py-2.5 text-right">
+                        Cupos
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {board.slots.map((slot, rowIndex) => (
+                      <SlotRow
+                        key={slot.startUtc}
+                        slot={slot}
+                        rowIndex={rowIndex}
+                        chairs={board.chairs}
+                        plans={plans.byChair}
+                        unassignedPlan={plans.unassigned}
+                        blocks={blocks}
+                        showUnassigned={showUnassigned}
+                        isNow={stats?.current?.startUtc === slot.startUtc}
+                        timezone={board.timezone}
+                        onOpen={setSelectedId}
+                        onBook={(startUtc, staffId) => setNewBooking({ startUtc, staffId })}
+                      />
                     ))}
-                    {showUnassigned && (
-                      <th scope="col" className="min-w-36 border-l px-3 py-2.5 text-text-3">
-                        Sin asignar
-                      </th>
-                    )}
-                    <th scope="col" className="w-24 border-l px-3 py-2.5 text-right">
-                      Cupos
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {board.slots.map((slot, rowIndex) => (
-                    <SlotRow
-                      key={slot.startUtc}
-                      slot={slot}
-                      rowIndex={rowIndex}
-                      chairs={board.chairs}
-                      plans={plans.byChair}
-                      unassignedPlan={plans.unassigned}
-                      blocks={blocks}
-                      showUnassigned={showUnassigned}
-                      isNow={stats?.current?.startUtc === slot.startUtc}
-                      timezone={board.timezone}
-                      onOpen={setSelectedId}
-                      onBook={(startUtc, staffId) => setNewBooking({ startUtc, staffId })}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
-          <Legend />
-        </>
-      )}
+            <Legend />
+          </>
+        )}
 
-      {selected && selected.kind === "session" && board && (
-        <BookingPanel
-          booking={selected}
-          chairs={board.chairs}
-          onClose={() => setSelectedId(null)}
-          onChanged={() => {
-            setSelectedId(null);
-            refresh();
-          }}
-          onCharge={() => setChargeFor(selected)}
-        />
-      )}
+        {selected && selected.kind === "session" && board && (
+          <BookingPanel
+            booking={selected}
+            chairs={board.chairs}
+            onClose={() => setSelectedId(null)}
+            onChanged={() => {
+              setSelectedId(null);
+              refresh();
+            }}
+            onCharge={() => setChargeFor(selected)}
+          />
+        )}
 
-      {newBooking && board && (
-        <NewBookingDialog
-          board={board}
-          currency={currency}
-          initialStartUtc={newBooking.startUtc}
-          initialStaffId={newBooking.staffId}
-          onClose={() => setNewBooking(null)}
-          onSaved={(message) => {
-            setNewBooking(null);
-            setNotice(message);
-            refresh();
-          }}
-        />
-      )}
+        {newBooking && board && (
+          <NewBookingDialog
+            board={board}
+            currency={currency}
+            initialStartUtc={newBooking.startUtc}
+            initialStaffId={newBooking.staffId}
+            onClose={() => setNewBooking(null)}
+            onSaved={(message) => {
+              setNewBooking(null);
+              setNotice(message);
+              refresh();
+            }}
+          />
+        )}
 
-      {chargeFor && (
-        <SaleDialog
-          currency={currency}
-          canAdjustCommission={canManage}
-          today={today}
-          initial={{
-            bookingId: chargeFor.id,
-            contact: chargeFor.contact,
-            staffId: chargeFor.staffId,
-          }}
-          onClose={() => setChargeFor(null)}
-          onSaved={onCharged}
-        />
-      )}
-    </div>
+        {chargeFor && (
+          <SaleDialog
+            currency={currency}
+            canAdjustCommission={canManage}
+            today={today}
+            initial={{
+              bookingId: chargeFor.id,
+              contact: chargeFor.contact,
+              staffId: chargeFor.staffId,
+            }}
+            onClose={() => setChargeFor(null)}
+            onSaved={onCharged}
+          />
+        )}
+      </div>
+    </BoardQueryContext.Provider>
   );
 }
 
@@ -655,6 +678,8 @@ function Chip({
 }) {
   const name = booking.contact?.name ?? "Sin nombre";
   const endTime = timeInTz(booking.endUtc, timezone);
+  const query = useContext(BoardQueryContext);
+  const dimmed = query !== null && !bookingMatches(query, booking);
 
   return (
     <button
@@ -668,7 +693,8 @@ function Chip({
           ? "border-success-soft bg-success-tint text-success-text"
           : "border-brand-soft bg-brand-tint text-brand-text hover:border-brand",
         span > 1 && "h-full",
-        continues ? "py-0.5 text-[11px] opacity-80" : "py-1.5 text-xs"
+        continues ? "py-0.5 text-[11px] opacity-80" : "py-1.5 text-xs",
+        dimmed && "opacity-30"
       )}
     >
       {continues ? (
