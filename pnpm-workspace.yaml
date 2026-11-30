@@ -8,3 +8,7 @@ allowBuilds:
 # (vitest/drizzle-kit, solo de desarrollo). Fija la mínima sin CVEs conocidos.
 overrides:
   sharp: ^0.35.5
+  # Indirectas con avisos de seguridad (auditoría): se fuerza la versión corregida dentro de la MISMA mayor.
+  # fast-xml-parser llega por @aws-sdk/client-s3 (conector R2); brace-expansion 1.x por exceljs.
+  fast-xml-parser@<4.5.5: ^4.5.5
+  brace-expansion@<1.1.20: ^1.1.20
