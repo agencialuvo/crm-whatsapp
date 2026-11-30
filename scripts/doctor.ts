@@ -17,6 +17,7 @@ import {
   checkAi,
   checkDispatch,
   checkGoogleWatch,
+  checkWebhookSignature,
   checkDatabase,
   checkMediaDir,
   checkMercadoPago,
@@ -84,6 +85,7 @@ if (!env) {
       skip("WhatsApp", "sin base de datos no se pueden leer las conexiones guardadas"),
     ]);
   }
+  section("Firma de los webhooks de Meta", [checkWebhookSignature(process.env)]);
   section("IA (opcional)", [checkAi(env)]);
   section("Cerebro externo (opcional)", [checkDispatch(process.env)]);
   section("Cobro con Mercado Pago (opcional)", await checkMercadoPago(process.env));

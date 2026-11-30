@@ -21,20 +21,37 @@ export function isValidWebhookToken(
 }
 
 /**
+ * Los App Secrets de `META_APP_SECRET`: uno, o varios separados por comas cuando los negocios de la instancia
+ * llegan por MÁS de una app de Meta (cada app firma sus avisos con su propio secreto). Vacío = sin firma.
+ */
+export function appSecretsOf(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
+/**
  * Capa 2 (opcional): firma HMAC-SHA256 de Meta sobre el body CRUDO.
- * Devuelve true si no hay secreto configurado (capa desactivada).
+ * Devuelve true si no hay secreto configurado (capa desactivada). Con varios secretos basta con que la firma
+ * corresponda a UNO (el de la app que mandó el aviso); cada comparación es en tiempo constante.
  */
 export function isValidSignature(
   rawBody: string,
   signatureHeader: string | null,
   appSecret: string | undefined
 ): boolean {
-  if (!appSecret) return true;
+  const secrets = appSecretsOf(appSecret);
+  if (secrets.length === 0) return true;
   if (!signatureHeader?.startsWith("sha256=")) return false;
-  const expected = createHmac("sha256", appSecret)
-    .update(rawBody, "utf8")
-    .digest("hex");
-  return safeEqual(signatureHeader.slice("sha256=".length), expected);
+  const given = signatureHeader.slice("sha256=".length);
+  let valid = false;
+  for (const secret of secrets) {
+    const expected = createHmac("sha256", secret).update(rawBody, "utf8").digest("hex");
+    // Sin cortar al primer acierto: el tiempo no revela cuál de los secretos coincidió.
+    if (safeEqual(given, expected)) valid = true;
+  }
+  return valid;
 }
 
 /* ---------- Tipos del payload de Meta (subconjunto soportado) ---------- */

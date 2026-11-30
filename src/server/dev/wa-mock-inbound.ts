@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { getEnv } from "@/lib/env";
+import { appSecretsOf } from "@/server/inbox/webhook";
 import { nextN } from "@/server/dev/wa-mock-state";
 
 /**
@@ -17,8 +18,10 @@ export async function deliverToWebhook(payload: unknown): Promise<Response> {
   const headers: Record<string, string> = {
     "content-type": "application/json",
   };
-  if (env.META_APP_SECRET) {
-    const sig = createHmac("sha256", env.META_APP_SECRET)
+  // Con varios secretos (varias apps de Meta), el simulador firma con el primero.
+  const secret = appSecretsOf(env.META_APP_SECRET)[0];
+  if (secret) {
+    const sig = createHmac("sha256", secret)
       .update(raw, "utf8")
       .digest("hex");
     headers["x-hub-signature-256"] = `sha256=${sig}`;

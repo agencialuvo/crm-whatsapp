@@ -1,3 +1,4 @@
+import { appSecretsOf } from "@/server/inbox/webhook";
 import path from "node:path";
 import postgres from "postgres";
 import type { ZodIssue } from "zod";
@@ -670,4 +671,26 @@ export function checkGoogleWatch(source: Record<string, string | undefined>): Ch
   }
   out.push({ status: "ok", label: "GOOGLE_CALENDAR_WATCH", detail: `Google avisará a ${address}` });
   return out;
+}
+
+/**
+ * Firma de los webhooks de Meta (WhatsApp, Instagram, Messenger). Sin `META_APP_SECRET` el webhook solo lo protege
+ * el token de la URL: quien lo conozca puede enviar avisos falsos (y el agente contestar de verdad). Con el App
+ * Secret, cada aviso se comprueba con la firma de Meta. Varias apps de Meta: sus secretos separados por comas.
+ */
+export function checkWebhookSignature(source: Record<string, string | undefined>): CheckResult {
+  const secrets = appSecretsOf(source.META_APP_SECRET).filter((s) => !hasPlaceholder(s));
+  if (secrets.length === 0) {
+    return {
+      status: "warn",
+      label: "META_APP_SECRET",
+      detail: "sin firma: el webhook solo lo protege el token de la URL",
+      fix: "pega el App Secret de tu app de Meta (developers.facebook.com → tu app → Configuración → Básica → Secreto de la app) en META_APP_SECRET; si los negocios llegan por varias apps, sus secretos separados por comas",
+    };
+  }
+  return {
+    status: "ok",
+    label: "META_APP_SECRET",
+    detail: secrets.length === 1 ? "cada aviso se comprueba con la firma de Meta" : `firma comprobada con ${secrets.length} apps de Meta`,
+  };
 }

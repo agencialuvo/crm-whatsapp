@@ -1,6 +1,18 @@
 # HTTPS automático con el dominio de la variable DOMAIN.
 # Para pruebas locales usa DOMAIN=localhost (certificado interno).
 {$DOMAIN} {
+	# Tope del cuerpo de cada petición: frena el envío de cuerpos gigantes que agotan la memoria del servidor.
+	# Medios (subida desde el dispositivo) admite hasta 250 MB de video con MEDIA_VIDEO_OPTIMIZE; la app aplica
+	# después el tope fino de cada formato. Todo lo demás (JSON, webhooks, carga masiva de 2 MB) cabe en 10 MB.
+	@medios path /api/medios /api/medios/*
+	request_body @medios {
+		max_size 260MB
+	}
+	@resto not path /api/medios /api/medios/*
+	request_body @resto {
+		max_size 10MB
+	}
+
 	reverse_proxy app:3000 {
 		# SSE: sin buffering ni timeouts cortos en el proxy
 		flush_interval -1

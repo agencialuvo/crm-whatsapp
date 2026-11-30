@@ -294,6 +294,14 @@ variables con el mismo esquema que el arranque, prueba la base de datos, el
 directorio de adjuntos y, si ya hay un número conectado, el token de WhatsApp:
 cada ✗ sale con el comando que la arregla, y nunca imprime un secreto.
 
+**Tope de tamaño de las peticiones.** El `Caddyfile` de la Ruta B corta en el
+proxy (413) cualquier petición de más de 10 MB, salvo la subida de Medios
+(`/api/medios`, hasta 260 MB para el video que se optimiza): así nadie puede
+agotar la memoria del servidor mandando cuerpos gigantes. En Coolify (Ruta A)
+el proxy es Traefik, que solo limita el tamaño con su middleware `buffering`,
+y ese middleware también retiene las respuestas y corta el tiempo real (SSE);
+si quieres el tope ahí, ponlo delante, por ejemplo en Cloudflare.
+
 `docker-compose.yml` declara las dos cosas: la imagen publicada (`image`) y el
 código (`build: .`). Sin `pull_policy`, la
 [especificación de Compose](https://docs.docker.com/reference/compose-file/build/#using-build-and-image)
@@ -424,8 +432,12 @@ Embedded Signup. Hay dos formas de obtenerlo:
    Meta no envía esas respuestas y no aparecen en la bandeja. Se marca en el
    mismo lugar (WhatsApp → Configuration → Webhook fields) y aplica aunque el
    webhook ya estuviera configurado.
-5. Recomendado: agrega `META_APP_SECRET` (App Secret de tu app) a las
-   variables de la instancia para la verificación de firma de cada evento.
+5. Recomendado: agrega `META_APP_SECRET` (App Secret de tu app: Configuración →
+   Básica → «Secreto de la app») a las variables de la instancia para la
+   verificación de firma de cada evento. Si los negocios llegan por varias apps
+   de Meta, pon sus secretos separados por comas. Después manda un mensaje de
+   prueba al número: si no llega, el secreto no es el de la app que firma.
+   `pnpm doctor` avisa si falta.
 
 ### Modo agencia (Tech Provider) — para agencias
 
@@ -483,8 +495,9 @@ del cliente se conecta con el **override de callback por WABA**:
 
 > ⚠️ **Seguridad**: la URL del webhook contiene el verify token como segmento
 > secreto — trátala como una contraseña (no la publiques ni la mandes por
-> canales inseguros). En modo directo puedes añadir la capa extra de firma con
-> `META_APP_SECRET`.
+> canales inseguros). Añade la capa de firma con `META_APP_SECRET` (en modo
+> agencia, el secreto de la app con que se conectaron los números; varias apps:
+> sus secretos separados por comas).
 >
 > ℹ️ **Limitación conocida de Meta**: los eventos de estado de PLANTILLAS
 > (`message_template_status_update`) no siguen el override de callback — van a
