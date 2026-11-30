@@ -23,6 +23,7 @@ import { dateTimeFullLabel, money } from "@/lib/salon/format";
 import { PAYMENT_LABELS } from "@/lib/salon/schemas";
 import { addDaysISO } from "@/lib/time/slots";
 import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/lib/page-container";
 
 const DEFAULT_PAGE_SIZE = 25;
 
@@ -115,7 +116,7 @@ export function ShiftHistoryClient({
   const total = data?.total ?? 0;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className={`${PAGE_CONTAINER} space-y-5`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RangePicker
           value={range}

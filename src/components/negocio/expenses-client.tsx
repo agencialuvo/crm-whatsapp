@@ -19,7 +19,9 @@ import {
 } from "@/lib/salon/expenses";
 import { matchesQuery } from "@/lib/search";
 import { money } from "@/lib/salon/format";
+import { endOfMonth } from "@/lib/salon/period-presets";
 import { addDaysISO } from "@/lib/time/slots";
+import { PAGE_CONTAINER } from "@/lib/page-container";
 import { cn } from "@/lib/utils";
 
 /** Gastos por página por defecto; cada persona puede elegir otro número. */
@@ -36,26 +38,17 @@ function dayLabel(day: string): string {
   return `${d}/${m}/${y}`;
 }
 
-/** Último día del mes de un día AAAA-MM-DD (sin pasar por la zona del navegador). */
-function endOfMonth(day: string): string {
-  const y = Number(day.slice(0, 4));
-  const m = Number(day.slice(5, 7)); // 1-12
-  const nextFirst = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
-  return addDaysISO(nextFirst, -1);
-}
-
 /**
- * Atajos de Gastos. «Este mes» es lo mismo que en el Panel: del día 1 a hoy. «Mes completo» llega al
- * último día: los gastos se devengan, y uno fechado más adelante en el mes ya cuenta ahí (es el mes
- * con el que se calcula el punto de equilibrio del Panel). Las ventas no cambian: aún no existen las futuras.
+ * Atajos de Gastos. «Este mes» es el mes COMPLETO (del 1 al último día), igual que en el Panel: los gastos se
+ * devengan, y uno fechado más adelante en el mes ya cuenta ahí (es el mes con el que se calcula el punto de
+ * equilibrio del Panel). Las ventas no cambian: aún no existen las futuras.
  */
 function expensePresets(today: string): { label: string; range: Range }[] {
   const first = `${today.slice(0, 8)}01`;
   const prevEnd = addDaysISO(first, -1);
   const nextFirst = addDaysISO(endOfMonth(today), 1);
   return [
-    { label: "Este mes", range: { from: first, to: today } },
-    { label: "Mes completo", range: { from: first, to: endOfMonth(today) } },
+    { label: "Este mes", range: { from: first, to: endOfMonth(today) } },
     { label: "Mes pasado", range: { from: `${prevEnd.slice(0, 8)}01`, to: prevEnd } },
     { label: "Próximo mes", range: { from: nextFirst, to: endOfMonth(nextFirst) } },
     { label: "7 días", range: { from: addDaysISO(today, -6), to: today } },
@@ -80,8 +73,8 @@ export function ExpensesClient({
   initialRange?: Range;
 }) {
   const [range, setRange] = useState<Range>(
-    // Abre en el mes completo: un gasto recién registrado con fecha de fin de mes no debe «desaparecer» de la lista.
-    () => initialRange ?? expensePresets(today).find((p) => p.label === "Mes completo")!.range
+    // Abre en «Este mes» (completo): un gasto recién registrado con fecha de fin de mes no debe «desaparecer» de la lista.
+    () => initialRange ?? expensePresets(today).find((p) => p.label === "Este mes")!.range
   );
   const presetList = useMemo(() => expensePresets(today), [today]);
   const [kindFilter, setKindFilter] = useState("");
@@ -154,7 +147,7 @@ export function ExpensesClient({
   const realPct = Math.max(0, 100 - commissionsPct - expensesPct);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className={`${PAGE_CONTAINER} space-y-5`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RangePicker value={range} onChange={setRange} today={today} presets={presetList} />
         <div className="flex gap-2">

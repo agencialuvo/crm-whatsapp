@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, lt, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
@@ -83,25 +83,40 @@ function likePattern(q: string): string {
   return `%${q.replace(/[\\%_]/g, "\\$&")}%`;
 }
 
-/** Contacto + sus ventas (si las hay), acotado a la organización. */
-function clientsQuery(organizationId: string) {
+/** Un tramo de tiempo en instantes UTC: `start` inclusivo, `end` EXCLUSIVO (como `ResolvedPeriod`). */
+export type ClientVisitWindow = { start: Date; end: Date };
+
+/**
+ * Contacto + sus ventas (si las hay), acotado a la organización. Con `window`, solo se suman las ventas de
+ * ese tramo (visitas, última visita y total invertido cuentan solo el periodo).
+ */
+function clientsQuery(organizationId: string, window?: ClientVisitWindow) {
   return getDb()
     .select(clientColumns)
     .from(c)
     .leftJoin(
       sale,
-      and(eq(sale.contactId, c.id), eq(sale.organizationId, organizationId)),
+      and(
+        eq(sale.contactId, c.id),
+        eq(sale.organizationId, organizationId),
+        window ? gte(sale.createdAt, window.start) : undefined,
+        window ? lt(sale.createdAt, window.end) : undefined,
+      ),
     );
 }
 
-/** Los clientes de la organización, la última visita primero. */
+/**
+ * Los clientes de la organización, la última visita primero. Con `window` («Hoy», «Esta semana»…), solo
+ * quienes compraron en ese tramo, con sus visitas y su total DEL tramo.
+ */
 export async function listSalonClients(
   organizationId: string,
   q?: string,
   max: number = CLIENT_LIST_LIMIT,
+  window?: ClientVisitWindow,
 ): Promise<{ clients: SalonClientDto[]; truncated: boolean }> {
   const text = q?.trim().slice(0, 80);
-  const rows = await clientsQuery(organizationId)
+  const rows = await clientsQuery(organizationId, window)
     .where(
       scoped(
         c.organizationId,
@@ -116,6 +131,8 @@ export async function listSalonClients(
       ),
     )
     .groupBy(c.id)
+    // Con periodo, quien no compró en él no aparece.
+    .having(window ? sql`count(${sale.id}) > 0` : undefined)
     .orderBy(sql`max(${sale.createdAt}) desc nulls last`, c.name)
     .limit(max + 1);
   return {

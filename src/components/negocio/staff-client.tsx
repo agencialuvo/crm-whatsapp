@@ -23,6 +23,7 @@ import { matchesQuery } from "@/lib/search";
 import { scheduleSummary } from "@/lib/salon/format";
 import { formatStaffPhone } from "@/lib/salon/staff-fields";
 import type { ServiceDto, StaffDto } from "@/lib/salon/types";
+import { PAGE_CONTAINER } from "@/lib/page-container";
 import { cn } from "@/lib/utils";
 
 type Dialog =
@@ -143,7 +144,7 @@ export function StaffClient({ businessHours }: { businessHours: Record<number, s
     dialog?.kind === "config" ? (staff?.find((s) => s.id === dialog.item.id) ?? dialog.item) : null;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
+    <div className={`${PAGE_CONTAINER} space-y-5`}>
       <p className="max-w-xl text-sm text-text-3">
         Quienes atienden a tus clientes. Cada uno es una silla en la agenda, con su horario y su
         comisión.

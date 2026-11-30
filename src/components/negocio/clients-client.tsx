@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Eye, History, Pencil, Plus, Trash2, Upload, X } from "lucide-react";
 import { SearchInput } from "@/components/ui/search-input";
+import { RangePicker, type Range } from "@/components/results/range-picker";
 import { Button } from "@/components/ui/button";
 import { DataTablePagination, DataTableToolbar } from "@/components/ui/data-table-pagination";
 import { useDataTable } from "@/components/ui/use-data-table";
@@ -12,6 +13,22 @@ import { ClientDialog } from "@/components/negocio/client-dialog";
 import { ClientHistoryDialog } from "@/components/negocio/client-history-dialog";
 import { ConfirmDialog } from "@/components/negocio/modal";
 import { birthdayLabel, dateNumeric, formatPeruPhone, money } from "@/lib/salon/format";
+import { dashboardPresets, endOfMonth } from "@/lib/salon/period-presets";
+import {
+  BIRTHDAY_FILTER_LABELS,
+  BIRTHDAY_FILTERS,
+  clientFiltersActive,
+  filterClients,
+  NO_CLIENT_FILTERS,
+  VISIT_FILTER_LABELS,
+  VISIT_FILTERS,
+  type BirthdayFilter,
+  type ClientFilters,
+  type VisitFilter,
+} from "@/lib/salon/clients-filter";
+import { FiltersButton, FiltersPanel } from "@/components/negocio/filters-disclosure";
+import { SearchSelect } from "@/components/ui/search-select";
+import { PAGE_CONTAINER } from "@/lib/page-container";
 import type { SalonClientDto } from "@/lib/salon/types";
 
 /** Clientes por página por defecto; cada persona puede elegir otro número. */
@@ -39,6 +56,14 @@ export function ClientsClient({
   today: string;
 }) {
   const [query, setQuery] = useState("");
+  // Como en el Panel: arranca en «Este mes» (del 1 al último día, en la zona del negocio). Solo quienes
+  // compraron en el rango, con visitas, última visita y total de ese periodo.
+  const [range, setRange] = useState<Range>({ from: `${today.slice(0, 8)}01`, to: endOfMonth(today) });
+  // Filtros propios de Clientes (bajo «Filtros»): afinan la lista ya cargada, sin pedir de nuevo.
+  const [filters, setFilters] = useState<ClientFilters>(NO_CLIENT_FILTERS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersId = useId();
+  const filtersActive = clientFiltersActive(filters);
   const [data, setData] = useState<Listing | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -54,17 +79,19 @@ export function ClientsClient({
   const [notice, setNotice] = useState<string | null>(null);
   const ctrlRef = useRef<AbortController | null>(null);
 
-  const load = useCallback(async (q: string) => {
+  const load = useCallback(async (q: string, period: Range) => {
     ctrlRef.current?.abort();
     const ctrl = new AbortController();
     ctrlRef.current = ctrl;
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch<Listing>(
-        `/api/negocio/clientes${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ""}`,
-        { signal: ctrl.signal }
-      );
+      const params = new URLSearchParams();
+      if (q.trim()) params.set("q", q.trim());
+      params.set("from", period.from);
+      params.set("to", period.to);
+      const qs = params.toString();
+      const res = await apiFetch<Listing>(`/api/negocio/clientes${qs ? `?${qs}` : ""}`, { signal: ctrl.signal });
       if (ctrl.signal.aborted) return;
       setData(res);
       // Lo marcado que ya no está en la lista (eliminado, fuera de la búsqueda) se suelta.
@@ -83,14 +110,28 @@ export function ClientsClient({
 
   // La búsqueda espera un instante para no pedir en cada tecla.
   useEffect(() => {
-    const t = setTimeout(() => void load(query), query ? 250 : 0);
+    const t = setTimeout(() => void load(query, range), query ? 250 : 0);
     return () => clearTimeout(t);
-  }, [query, load]);
+  }, [query, range, load]);
 
   useEffect(() => () => ctrlRef.current?.abort(), []);
 
-  const clients = useMemo(() => data?.clients ?? [], [data]);
-  const table = useDataTable(clients, { view: "clientes", defaultPageSize: DEFAULT_PAGE_SIZE, resetKey: query });
+  const loaded = useMemo(() => data?.clients ?? [], [data]);
+  const clients = useMemo(() => filterClients(loaded, filters, today), [loaded, filters, today]);
+  // Lo marcado que un filtro esconde se suelta: «Eliminar seleccionados» nunca toca a quien no se ve.
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev;
+      const visible = new Set(clients.map((x) => x.id));
+      const keep = [...prev].filter((id) => visible.has(id));
+      return keep.length === prev.size ? prev : new Set(keep);
+    });
+  }, [clients]);
+  const table = useDataTable(clients, {
+    view: "clientes",
+    defaultPageSize: DEFAULT_PAGE_SIZE,
+    resetKey: `${query}|${range.from}|${range.to}|${filters.visits}|${filters.birthday}`,
+  });
   const rows = table.rows;
   const allOnPage = rows.length > 0 && rows.every((x) => selected.has(x.id));
   const someOnPage = rows.some((x) => selected.has(x.id));
@@ -132,17 +173,64 @@ export function ClientsClient({
     if (res.deleted > 0)
       parts.push(`${res.deleted} sin historial ${res.deleted === 1 ? "se eliminó" : "se eliminaron"} por completo`);
     setNotice(parts.length > 0 ? `${parts.join("; ")}.` : "No había nada que eliminar.");
-    await load(query);
+    await load(query, range);
   }
 
   async function removeClient(c: SalonClientDto) {
     await apiFetch(`/api/negocio/clientes/${c.id}`, { method: "DELETE" });
     setNotice(`${c.name} ya no está en Clientes. Su contacto y sus ventas se conservan.`);
-    await load(query);
+    await load(query, range);
   }
 
   return (
-    <div className="space-y-4">
+    <div className={`${PAGE_CONTAINER} space-y-5`}>
+      {/* La misma barra y el mismo contenedor del Panel (`mx-auto max-w-6xl space-y-5`): fechas siempre a la vista
+          y «Filtros» a la derecha, que pliega los filtros propios de Clientes. */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <RangePicker value={range} onChange={setRange} today={today} presets={dashboardPresets(today)} />
+        <FiltersButton
+          open={filtersOpen}
+          onToggle={() => setFiltersOpen((o) => !o)}
+          active={filtersActive}
+          controls={filtersId}
+        />
+      </div>
+
+      {/* Plegada, `-mb-5` anula el hueco del `space-y-5` alrededor de una altura 0 (igual que en el Panel). */}
+      <FiltersPanel id={filtersId} open={filtersOpen} collapsedClassName="-mb-5">
+        <div className="flex items-center gap-2">
+          <label htmlFor="clientes-visitas" className="text-sm font-medium text-text-2">
+            Visitas:
+          </label>
+          <SearchSelect
+            id="clientes-visitas"
+            value={filters.visits}
+            onChange={(v) => setFilters((f) => ({ ...f, visits: (v || "todas") as VisitFilter }))}
+            options={VISIT_FILTERS.map((v) => ({ value: v, label: VISIT_FILTER_LABELS[v] }))}
+            searchPlaceholder="Buscar…"
+            className="w-52"
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          <label htmlFor="clientes-cumple" className="text-sm font-medium text-text-2">
+            Cumpleaños:
+          </label>
+          <SearchSelect
+            id="clientes-cumple"
+            value={filters.birthday}
+            onChange={(v) => setFilters((f) => ({ ...f, birthday: (v || "todos") as BirthdayFilter }))}
+            options={BIRTHDAY_FILTERS.map((v) => ({ value: v, label: BIRTHDAY_FILTER_LABELS[v] }))}
+            searchPlaceholder="Buscar…"
+            className="w-48"
+          />
+        </div>
+        {filtersActive && (
+          <Button variant="ghost" size="sm" onClick={() => setFilters(NO_CLIENT_FILTERS)}>
+            Restablecer
+          </Button>
+        )}
+      </FiltersPanel>
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SearchInput
           value={query}
@@ -166,6 +254,10 @@ export function ClientsClient({
           </Button>
         </div>
       </div>
+
+      <p className="-mt-3 text-xs text-text-3">
+        Clientes que compraron en el periodo; «Visitas», «Última visita» y «Total invertido» cuentan solo esas fechas.
+      </p>
 
       {data?.truncated && clients.length > 0 && (
         <p className="text-xs text-text-3">Hay más clientes de los que se muestran: afina con la búsqueda.</p>
@@ -208,7 +300,7 @@ export function ClientsClient({
           className="flex items-center justify-between gap-3 rounded-md border border-danger-soft bg-danger-tint px-3 py-2.5 text-sm text-danger-text"
         >
           <span>{error}</span>
-          <Button variant="outline" size="sm" onClick={() => void load(query)}>
+          <Button variant="outline" size="sm" onClick={() => void load(query, range)}>
             Reintentar
           </Button>
         </div>
@@ -220,9 +312,9 @@ export function ClientsClient({
         </div>
       ) : clients.length === 0 ? (
         <p className="rounded-md border border-dashed px-4 py-8 text-center text-sm text-text-2">
-          {query.trim()
-            ? "Ningún cliente coincide con la búsqueda."
-            : "Aún no hay clientes. Crea uno con «Nuevo cliente»; también pasa a serlo quien realiza su primera compra en Caja."}
+          {query.trim() || filtersActive
+            ? "Ningún cliente coincide con la búsqueda o los filtros en este periodo."
+            : "Ningún cliente compró en este periodo. Elige otras fechas, o crea uno con «Nuevo cliente»."}
         </p>
       ) : (
         <>
@@ -377,7 +469,7 @@ export function ClientsClient({
       )}
 
       {bulkOpen && (
-        <BulkImportDialog module="clientes" onClose={() => setBulkOpen(false)} onImported={() => void load(query)} />
+        <BulkImportDialog module="clientes" onClose={() => setBulkOpen(false)} onImported={() => void load(query, range)} />
       )}
 
       {openId !== undefined && (
@@ -388,7 +480,7 @@ export function ClientsClient({
           timezone={timezone}
           today={today}
           onClose={() => setOpenId(undefined)}
-          onChanged={() => void load(query)}
+          onChanged={() => void load(query, range)}
         />
       )}
 

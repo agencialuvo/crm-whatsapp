@@ -13,6 +13,7 @@ import { BotSection } from "./bot-section";
 import { HygieneSection } from "./hygiene-section";
 import { defaultRange, RangePicker, type Range } from "./range-picker";
 import { SalesSection } from "./sales-section";
+import { PAGE_CONTAINER } from "@/lib/page-container";
 
 type Block<T> = { data: T | null; loading: boolean; error: string | null };
 
@@ -144,11 +145,13 @@ export function ResultsClient({
         <RangePicker value={range} onChange={setRange} today={today} />
       </header>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 sm:p-6">
-        <SalesSection {...sales} currency={currency} />
-        <AdsSection {...ads} view={adsView} onViewChange={setAdsView} />
-        <BotSection {...bot} agenda={agenda} />
-        <HygieneSection {...hygiene} currency={currency} />
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+        <div className={`${PAGE_CONTAINER} space-y-4`}>
+          <SalesSection {...sales} currency={currency} />
+          <AdsSection {...ads} view={adsView} onViewChange={setAdsView} />
+          <BotSection {...bot} agenda={agenda} />
+          <HygieneSection {...hygiene} currency={currency} />
+        </div>
       </div>
     </div>
   );

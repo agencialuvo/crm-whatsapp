@@ -18,6 +18,7 @@ import {
   validarMedio,
   type MedioDto,
 } from "@/lib/medios";
+import { PAGE_CONTAINER } from "@/lib/page-container";
 import { cn } from "@/lib/utils";
 
 type Filtro = "todos" | "image" | "video" | "document";
@@ -216,7 +217,7 @@ export function MediosClient({ optimizarVideo = false }: { /** La bandera `MEDIA
 
   return (
     <div
-      className="relative min-h-full"
+      className={`relative min-h-full ${PAGE_CONTAINER}`}
       onDragEnter={(e) => {
         if (e.dataTransfer.types.includes("Files")) setArrastrando(true);
       }}

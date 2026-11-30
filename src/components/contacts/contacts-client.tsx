@@ -34,6 +34,7 @@ import { StartConversation } from "./start-conversation";
 import { DialogCloseButton } from "@/components/ui/dialog-close";
 import { SearchSelect } from "@/components/ui/search-select";
 import { NotificationBell } from "@/components/notifications/notification-bell";
+import { PAGE_CONTAINER } from "@/lib/page-container";
 
 export function ContactsClient() {
   const router = useRouter();
@@ -153,133 +154,137 @@ export function ContactsClient() {
       </header>
 
       <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-        {contacts.length === 0 ? (
-          query.trim() || stage !== "all" ? (
-            <EmptyState
-              icon={Search}
-              className="h-full"
-              title="Sin resultados"
-              description={
-                <>
-                  Nadie coincide con
-                  {query.trim() ? ` «${query.trim()}»` : ""}
-                  {query.trim() && stage !== "all" ? " en" : ""}
-                  {stage !== "all" ? ` la etapa «${stage}»` : ""}.
-                </>
-              }
-            />
+        {/* Mismo ancho y centrado que el resto de pantallas (ver `PAGE_CONTAINER`). `h-full`: el estado vacío
+            sigue centrado en el alto disponible. */}
+        <div className={`${PAGE_CONTAINER} h-full`}>
+          {contacts.length === 0 ? (
+            query.trim() || stage !== "all" ? (
+              <EmptyState
+                icon={Search}
+                className="h-full"
+                title="Sin resultados"
+                description={
+                  <>
+                    Nadie coincide con
+                    {query.trim() ? ` «${query.trim()}»` : ""}
+                    {query.trim() && stage !== "all" ? " en" : ""}
+                    {stage !== "all" ? ` la etapa «${stage}»` : ""}.
+                  </>
+                }
+              />
+            ) : (
+              <EmptyState
+                icon={Users}
+                className="h-full"
+                title="Sin contactos"
+                description="Cada persona que escriba a tu WhatsApp quedará registrada aquí automáticamente."
+              />
+            )
           ) : (
-            <EmptyState
-              icon={Users}
-              className="h-full"
-              title="Sin contactos"
-              description="Cada persona que escriba a tu WhatsApp quedará registrada aquí automáticamente."
-            />
-          )
-        ) : (
-          <>
-          <DataTableToolbar {...table.pagination} noun={{ one: "contacto", other: "contactos" }} />
-          <ul className="space-y-2">
-            {table.rows.map((c) => (
-              <li
-                key={c.id}
-                className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-card px-3 py-3 sm:flex-nowrap sm:gap-x-4 sm:px-4"
-              >
-                <ContactAvatar name={c.name} seed={c.id} />
-                {/* El 60% mínimo es lo que empuja los botones a su propio
-                    renglón en el teléfono en vez de exprimir el nombre. */}
-                <div className="min-w-[60%] flex-1 sm:min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-sm font-medium">
-                      {c.name}
-                    </span>
-                    {c.priority && <PriorityBadge value={c.priority} />}
-                    {c.stageName && (
-                      <Badge variant="outline">{c.stageName}</Badge>
-                    )}
-                    {c.archivedAt && (
-                      <Badge variant="secondary">Archivado</Badge>
-                    )}
-                    {c.optedOut && (
-                      <Badge
-                        variant="warning"
-                        title="Pidió no recibir mensajes automáticos: las automatizaciones no le envían"
-                      >
-                        Dado de baja
-                      </Badge>
-                    )}
-                    {c.aiPaused && (
-                      <Badge
-                        variant="warning"
-                        title="El agente no le responde a este contacto: lo atiendes tú"
-                      >
-                        <BotOff className="mr-1 h-3 w-3" strokeWidth={1.8} />
-                        Sin agente
-                      </Badge>
-                    )}
-                    {/* Solo la fuente que alguien capturó: presentar una
-                        deducción como dato la volvería un número inventado en
-                        cuanto se cuente por fuente. */}
-                    {c.source?.source === "capturada" && (
-                      <Badge variant="secondary">
-                        {SOURCE_LABELS[c.source.value]}
-                      </Badge>
-                    )}
+            <>
+            <DataTableToolbar {...table.pagination} noun={{ one: "contacto", other: "contactos" }} />
+            <ul className="space-y-2">
+              {table.rows.map((c) => (
+                <li
+                  key={c.id}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-card px-3 py-3 sm:flex-nowrap sm:gap-x-4 sm:px-4"
+                >
+                  <ContactAvatar name={c.name} seed={c.id} />
+                  {/* El 60% mínimo es lo que empuja los botones a su propio
+                      renglón en el teléfono en vez de exprimir el nombre. */}
+                  <div className="min-w-[60%] flex-1 sm:min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-sm font-medium">
+                        {c.name}
+                      </span>
+                      {c.priority && <PriorityBadge value={c.priority} />}
+                      {c.stageName && (
+                        <Badge variant="outline">{c.stageName}</Badge>
+                      )}
+                      {c.archivedAt && (
+                        <Badge variant="secondary">Archivado</Badge>
+                      )}
+                      {c.optedOut && (
+                        <Badge
+                          variant="warning"
+                          title="Pidió no recibir mensajes automáticos: las automatizaciones no le envían"
+                        >
+                          Dado de baja
+                        </Badge>
+                      )}
+                      {c.aiPaused && (
+                        <Badge
+                          variant="warning"
+                          title="El agente no le responde a este contacto: lo atiendes tú"
+                        >
+                          <BotOff className="mr-1 h-3 w-3" strokeWidth={1.8} />
+                          Sin agente
+                        </Badge>
+                      )}
+                      {/* Solo la fuente que alguien capturó: presentar una
+                          deducción como dato la volvería un número inventado en
+                          cuanto se cuente por fuente. */}
+                      {c.source?.source === "capturada" && (
+                        <Badge variant="secondary">
+                          {SOURCE_LABELS[c.source.value]}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {formatPhone(c.phone)}
+                      {c.notes ? ` · ${c.notes.slice(0, 60)}` : ""}
+                    </p>
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    {formatPhone(c.phone)}
-                    {c.notes ? ` · ${c.notes.slice(0, 60)}` : ""}
-                  </p>
-                </div>
-                <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setEditing(c)}
-                  >
-                    Editar
-                  </Button>
-                  {/* A quien nunca escribió hay que abrirle la conversación con
-                      una plantilla: es regla de Meta, no del CRM. */}
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Escribir primero"
-                    title="Escribir primero (con plantilla)"
-                    onClick={() => setEscribiendo(c)}
-                  >
-                    <Send className="h-4 w-4" />
-                  </Button>
-                  <Link href={`/bandeja?contact=${c.id}`}>
-                    <Button variant="ghost" size="icon" aria-label="Abrir conversación">
-                      <MessageSquareText className="h-4 w-4" />
+                  <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setEditing(c)}
+                    >
+                      Editar
                     </Button>
-                  </Link>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={c.archivedAt ? "Desarchivar" : "Archivar"}
-                    onClick={() => void patch(c.id, { archived: !c.archivedAt })}
-                  >
-                    {c.archivedAt ? (
-                      <ArchiveRestore className="h-4 w-4" />
-                    ) : (
-                      <Archive className="h-4 w-4" />
-                    )}
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-          </>
-        )}
-        {contacts.length > 0 && (
-          <DataTablePagination
-            {...table.pagination}
-            noun={{ one: "contacto", other: "contactos" }}
-            label="Paginación de contactos"
-          />
-        )}
+                    {/* A quien nunca escribió hay que abrirle la conversación con
+                        una plantilla: es regla de Meta, no del CRM. */}
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Escribir primero"
+                      title="Escribir primero (con plantilla)"
+                      onClick={() => setEscribiendo(c)}
+                    >
+                      <Send className="h-4 w-4" />
+                    </Button>
+                    <Link href={`/bandeja?contact=${c.id}`}>
+                      <Button variant="ghost" size="icon" aria-label="Abrir conversación">
+                        <MessageSquareText className="h-4 w-4" />
+                      </Button>
+                    </Link>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={c.archivedAt ? "Desarchivar" : "Archivar"}
+                      onClick={() => void patch(c.id, { archived: !c.archivedAt })}
+                    >
+                      {c.archivedAt ? (
+                        <ArchiveRestore className="h-4 w-4" />
+                      ) : (
+                        <Archive className="h-4 w-4" />
+                      )}
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            </>
+          )}
+          {contacts.length > 0 && (
+            <DataTablePagination
+              {...table.pagination}
+              noun={{ one: "contacto", other: "contactos" }}
+              label="Paginación de contactos"
+            />
+          )}
+        </div>
       </div>
 
       {editing && (

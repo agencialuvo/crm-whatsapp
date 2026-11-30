@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { BirthdaysSection } from "@/components/negocio/dashboard-birthdays";
+import { FiltersButton, FiltersPanel } from "@/components/negocio/filters-disclosure";
 import { BreakEvenCard } from "@/components/negocio/dashboard-break-even";
 import { FunnelCards } from "@/components/negocio/dashboard-funnel";
 import { RepurchaseCard } from "@/components/negocio/dashboard-insights";
@@ -21,37 +21,12 @@ import { Section } from "@/components/results/section";
 import { TimeBars } from "@/components/results/time-bars";
 import { itemFilterOptions } from "@/lib/salon/funnel";
 import { money } from "@/lib/salon/format";
-import { addDaysISO } from "@/lib/time/slots";
+import { dashboardPresets, endOfMonth } from "@/lib/salon/period-presets";
 import type { SaleOptionsDto, SalonDashboardDto } from "@/lib/salon/types";
 import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/lib/page-container";
 import { SearchSelect } from "@/components/ui/search-select";
 
-
-/** Último día del mes de un día AAAA-MM-DD (sin pasar por la zona del navegador). */
-function endOfMonth(day: string): string {
-  const y = Number(day.slice(0, 4));
-  const m = Number(day.slice(5, 7)); // 1-12
-  const nextFirst = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
-  return addDaysISO(nextFirst, -1);
-}
-
-/**
- * Atajos del Panel: hoy, la semana (de lunes a hoy), el mes y el mes pasado. Las fechas sueltas están en el selector.
- * «Este mes» es el mes COMPLETO (del 1 al último día), igual que «Mes completo» en Gastos: así la «Ganancia neta»
- * incluye los gastos fechados más adelante en el mes y coincide con la de Gastos.
- */
-function dashboardPresets(today: string): { label: string; range: Range }[] {
-  const weekday = new Date(`${today}T00:00:00Z`).getUTCDay(); // 0 = domingo
-  const monday = addDaysISO(today, -((weekday + 6) % 7));
-  const monthStart = `${today.slice(0, 8)}01`;
-  const lastMonthEnd = addDaysISO(monthStart, -1);
-  return [
-    { label: "Hoy", range: { from: today, to: today } },
-    { label: "Esta semana", range: { from: monday, to: today } },
-    { label: "Este mes", range: { from: monthStart, to: endOfMonth(today) } },
-    { label: "Mes pasado", range: { from: `${lastMonthEnd.slice(0, 8)}01`, to: lastMonthEnd } },
-  ];
-}
 
 const FILTERS_OPEN_KEY = "panel-filtros-abiertos";
 
@@ -165,85 +140,55 @@ export function DashboardClient({
   const netName = filtersActive ? "ganancia antes de gastos" : "ganancia neta";
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className={`${PAGE_CONTAINER} space-y-5`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RangePicker value={range} onChange={setRange} today={today} presets={dashboardPresets(today)} />
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={toggleFilters}
-          aria-expanded={filtersOpen}
-          aria-controls={filtersId}
-        >
-          <SlidersHorizontal className="h-4 w-4" aria-hidden />
-          Filtros
-          {filtersActive && (
-            <>
-              <span className="h-2 w-2 rounded-full bg-brand" aria-hidden />
-              <span className="sr-only">(hay filtros activos)</span>
-            </>
-          )}
-        </Button>
+        <FiltersButton open={filtersOpen} onToggle={toggleFilters} active={filtersActive} controls={filtersId} />
       </div>
 
-      {/* Solo profesional y servicio se pliegan, con una transición de altura (grid 0fr → 1fr). Plegado es
-          `inert`: sus controles no se alcanzan con el teclado ni los lee el lector de pantalla. Los
-          desplegables se pintan en el body, así que el recorte no los afecta. */}
-      <div
-        id={filtersId}
-        inert={!filtersOpen}
-        className={cn(
-          "grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out motion-reduce:transition-none",
-          // Plegada, `-mb-5` anula el hueco que el `space-y-5` del panel dejaría alrededor de una altura 0.
-          filtersOpen ? "grid-rows-[1fr] opacity-100" : "-mb-5 grid-rows-[0fr] opacity-0"
-        )}
-      >
-        <div className="min-h-0 overflow-hidden">
-          <div className="flex justify-start p-1">
-            <div className="flex flex-wrap items-center justify-start gap-x-4 gap-y-2">
-              {staffOptions.length > 1 && (
-                <div className="flex items-center gap-2">
-                  <label htmlFor="panel-staff" className="text-sm font-medium text-text-2">
-                    Profesional:
-                  </label>
-                  <SearchSelect
-                    id="panel-staff"
-                    value={staffId}
-                    onChange={setStaffId}
-                    options={staffOptions.map((m) => ({ value: m.id, label: m.name }))}
-                    emptyLabel="Todo el equipo"
-                    placeholder="Todo el equipo"
-                    searchPlaceholder="Buscar profesional…"
-                    className="w-48"
-                  />
-                </div>
-              )}
-              {itemOptions.length > 2 && (
-                <div className="flex items-center gap-2">
-                  <label htmlFor="panel-item" className="text-sm font-medium text-text-2">
-                    Servicio:
-                  </label>
-                  <SearchSelect
-                    id="panel-item"
-                    value={item}
-                    onChange={setItem}
-                    options={itemOptions}
-                    emptyLabel="Todos los servicios y ofertas"
-                    placeholder="Todos los servicios y ofertas"
-                    searchPlaceholder="Buscar servicio u oferta…"
-                    className="w-64"
-                  />
-                </div>
-              )}
-              {filtersActive && (
-                <Button variant="ghost" size="sm" onClick={resetFilters}>
-                  Restablecer
-                </Button>
-              )}
-            </div>
+      {/* Solo profesional y servicio se pliegan (ver `FiltersPanel`). Plegada, `-mb-5` anula el hueco que el
+          `space-y-5` del panel dejaría alrededor de una altura 0. */}
+      <FiltersPanel id={filtersId} open={filtersOpen} collapsedClassName="-mb-5">
+        {staffOptions.length > 1 && (
+          <div className="flex items-center gap-2">
+            <label htmlFor="panel-staff" className="text-sm font-medium text-text-2">
+              Profesional:
+            </label>
+            <SearchSelect
+              id="panel-staff"
+              value={staffId}
+              onChange={setStaffId}
+              options={staffOptions.map((m) => ({ value: m.id, label: m.name }))}
+              emptyLabel="Todo el equipo"
+              placeholder="Todo el equipo"
+              searchPlaceholder="Buscar profesional…"
+              className="w-48"
+            />
           </div>
-        </div>
-      </div>
+        )}
+        {itemOptions.length > 2 && (
+          <div className="flex items-center gap-2">
+            <label htmlFor="panel-item" className="text-sm font-medium text-text-2">
+              Servicio:
+            </label>
+            <SearchSelect
+              id="panel-item"
+              value={item}
+              onChange={setItem}
+              options={itemOptions}
+              emptyLabel="Todos los servicios y ofertas"
+              placeholder="Todos los servicios y ofertas"
+              searchPlaceholder="Buscar servicio u oferta…"
+              className="w-64"
+            />
+          </div>
+        )}
+        {filtersActive && (
+          <Button variant="ghost" size="sm" onClick={resetFilters}>
+            Restablecer
+          </Button>
+        )}
+      </FiltersPanel>
 
       {item && (
         <p className="-mt-2 text-xs text-text-3">

@@ -14,6 +14,7 @@ import { useDataTable } from "@/components/ui/use-data-table";
 import { RefreshButton, StatsPanel, useAutomationStats } from "@/components/automatizaciones/stats-panel";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { ConfirmDialog } from "@/components/negocio/modal";
+import { PAGE_CONTAINER } from "@/lib/page-container";
 import { NEW_FLOW_NAME, NEW_FLOW_TRIGGER, activationBlock, flowMatchesQuery, triggerLabel, type FlowDto, type FlowListItem } from "@/lib/automation-dto";
 
 /** Lista vacía estable mientras los flujos cargan. */
@@ -122,7 +123,7 @@ export function AutomationsClient() {
   );
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
+    <div className={`${PAGE_CONTAINER} space-y-5`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-xl text-sm text-text-3">
           Mensajes y esperas que se ejecutan solos cuando pasa algo con un cliente: su cumpleaños, un cambio de

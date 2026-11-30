@@ -24,6 +24,7 @@ import { loyaltyNotice } from "@/lib/loyalty";
 import { matchesQuery } from "@/lib/search";
 import type { CashReportDto, RegisteredSaleDto, SaleRowDto } from "@/lib/salon/types";
 import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/lib/page-container";
 
 /** Ventas por página por defecto; cada persona puede elegir otro número. */
 const PAGE = 50;
@@ -194,7 +195,7 @@ export function CashClient({
     : `Cierre del ${range.from} al ${range.to}`;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className={`${PAGE_CONTAINER} space-y-5`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RangePicker
           value={range}

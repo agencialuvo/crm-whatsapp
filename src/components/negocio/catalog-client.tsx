@@ -20,6 +20,7 @@ import { matchesQuery } from "@/lib/search";
 import { durationLabel, money, priceLabel } from "@/lib/salon/format";
 import type { ComboDto, ServiceDto, StaffDto } from "@/lib/salon/types";
 import { cn } from "@/lib/utils";
+import { PAGE_CONTAINER } from "@/lib/page-container";
 
 type Tab = "servicios" | "combos";
 
@@ -187,7 +188,7 @@ export function CatalogClient({ currency }: { currency: string }) {
   const loading = services === null && combos === null && !loadError;
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
+    <div className={`${PAGE_CONTAINER} space-y-5`}>
       <div className="flex flex-wrap items-center gap-3">
         <div role="tablist" aria-label="Catálogo" className="flex gap-1 rounded-md bg-secondary p-1">
           <TabButton

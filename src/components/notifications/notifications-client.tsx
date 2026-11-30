@@ -16,6 +16,7 @@ import {
   type NotificationFilter,
   type NotificationListDto,
 } from "@/lib/notifications";
+import { PAGE_CONTAINER } from "@/lib/page-container";
 import { cn } from "@/lib/utils";
 
 const PAGE = 20;
@@ -95,7 +96,7 @@ export function NotificationsClient({ timezone }: { timezone: string }) {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className={`${PAGE_CONTAINER} space-y-4`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav aria-label="Filtros" className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-0.5">
           {NOTIFICATION_FILTERS.map((f) => (
