@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { monthBounds } from "@/lib/salon/break-even";
 
 /**
  * Módulo SALON — egresos y gastos operativos: contratos compartidos entre la
@@ -238,3 +239,62 @@ export function buildExpenseSummary(input: {
     byKind: input.byKind,
   };
 }
+
+/* --------------------------- copiar fijos del mes anterior --------------------------- */
+
+/** Cuántos gastos fijos se copian de una vez. */
+export const COPY_FIXED_MAX_ITEMS = 100;
+
+/** Llave de comparación de un nombre: sin espacios sobrantes ni mayúsculas (la misma de las sugerencias). */
+export function expenseNameKey(name: string): string {
+  return name.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/**
+ * El día que toma un gasto copiado en el mes destino: el mismo día del mes que tenía (el 31 en un mes de 30
+ * días cae el 30). Siempre dentro del mes destino: copiar nunca toca otro mes.
+ */
+export function carryOverDate(sourceDay: string, targetMonthFirstDay: string): string {
+  const target = monthBounds(targetMonthFirstDay);
+  const day = Math.min(Number(sourceDay.slice(8, 10)), target.days);
+  return `${target.from.slice(0, 8)}${String(day).padStart(2, "0")}`;
+}
+
+export const copyFixedInputSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        /** El gasto fijo del mes anterior del que se copia. */
+        sourceId: z.string().min(1).max(64),
+        /** Monto con que se crea (editable antes de copiar). */
+        totalPriceCents: z
+          .number({ invalid_type_error: "Escribe el monto" })
+          .int("El monto debe estar en centavos enteros")
+          .min(0, "El monto no puede ser negativo")
+          .max(EXPENSE_MAX_TOTAL_CENTS, "El monto es demasiado grande"),
+      })
+    )
+    .min(1, "Elige al menos un gasto")
+    .max(COPY_FIXED_MAX_ITEMS, `Se copian hasta ${COPY_FIXED_MAX_ITEMS} a la vez`),
+  /** Confirma que se copien también los que ya tienen un gasto con el mismo nombre este mes. */
+  confirmDuplicates: z.boolean().optional(),
+});
+export type CopyFixedInput = z.infer<typeof copyFixedInputSchema>;
+
+export type CarryOverItemDto = {
+  sourceId: string;
+  name: string;
+  totalPriceCents: number;
+  notes: string | null;
+  /** Fecha del gasto en el mes anterior y la que tendría la copia. */
+  sourceDate: string;
+  newDate: string;
+  /** Ya hay un gasto con ese nombre en el mes en curso. */
+  duplicate: boolean;
+};
+
+export type CarryOverPreviewDto = {
+  sourceMonth: string;
+  targetMonth: string;
+  items: CarryOverItemDto[];
+};

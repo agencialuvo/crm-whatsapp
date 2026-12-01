@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Section } from "@/components/results/section";
 import { MONTH_NAMES, money } from "@/lib/salon/format";
-import type { BreakEvenDto, BreakEvenProgress } from "@/lib/salon/break-even";
+import { fixedExpensesHref, type BreakEvenDto, type BreakEvenProgress } from "@/lib/salon/break-even";
 import { cn } from "@/lib/utils";
 
 /**
@@ -29,6 +29,59 @@ const plural = (n: number, one: string, other: string) => `${n} ${n === 1 ? one 
 function monthLabel(month: string): string {
   const name = MONTH_NAMES[Number(month.slice(5, 7)) - 1] ?? month;
   return `${name} ${month.slice(0, 4)}`;
+}
+
+/** dd/mm a partir de AAAA-MM-DD (sin pasar por Date). */
+function shortDay(day: string): string {
+  return `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+}
+
+/**
+ * De dónde salen los gastos fijos de la cuenta: los gastos del mes usado (el en curso o, de referencia, el
+ * anterior), desplegables, y el enlace a Gastos con ese mes exacto y solo los fijos.
+ */
+function FixedExpensesOrigin({ data, currency }: { data: BreakEvenDto; currency: string }) {
+  const o = data.fixedExpenses;
+  if (o.count === 0) return null;
+  return (
+    <div className="space-y-2 text-xs text-text-2">
+      {o.reference && (
+        <p className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-warning-text">
+          Aún no cargas gastos fijos de este mes: se usa {monthLabel(o.month)} como referencia ({plural(o.count, "gasto", "gastos")}, {money(data.fixedExpensesMonthCents, currency)}).
+          Cárgalos en{" "}
+          <Link href="/gastos" className="font-semibold underline-offset-2 hover:underline">
+            Gastos
+          </Link>{" "}
+          y la cuenta pasa a usar los de este mes.
+        </p>
+      )}
+      <details className="group rounded-md border bg-subtle px-3 py-2">
+        <summary className="cursor-pointer select-none font-medium text-foreground">
+          {o.reference ? `Gastos fijos de ${monthLabel(o.month)} (referencia)` : `Gastos fijos de ${monthLabel(o.month)}`} ·{" "}
+          {plural(o.count, "gasto", "gastos")} · {money(data.fixedExpensesMonthCents, currency)}
+        </summary>
+        <ul className="mt-2 divide-y">
+          {o.lines.map((l) => (
+            <li key={l.id} className="flex items-baseline justify-between gap-3 py-1">
+              <span className="min-w-0 truncate">
+                {l.name} <span className="text-text-3">· {shortDay(l.date)}</span>
+              </span>
+              <span className="shrink-0 tabular-nums font-medium text-foreground">{money(l.amountCents, currency)}</span>
+            </li>
+          ))}
+        </ul>
+        {o.truncated && (
+          <p className="mt-1 text-text-3">Se listan los {o.lines.length} más grandes; la suma incluye los {o.count}.</p>
+        )}
+        <Link
+          href={fixedExpensesHref(o)}
+          className="mt-2 inline-block font-semibold text-primary underline-offset-2 hover:underline"
+        >
+          Ver en Gastos
+        </Link>
+      </details>
+    </div>
+  );
 }
 
 function Stat({ label, value, hint, strong }: { label: string; value: string; hint?: string; strong?: boolean }) {
@@ -155,9 +208,7 @@ export function BreakEvenCard({
               de «Gastos operativos», que solo suma las fechas del rango.
             </p>
           )}
-          {d.usingPreviousMonthFixedExpenses && (
-            <p className="text-xs text-text-3">Calculado con gastos fijos del mes pasado: aún no cargas los de este mes.</p>
-          )}
+          {(d.state === "ok" || d.state === "invalid_margin") && <FixedExpensesOrigin data={d} currency={currency} />}
           {d.state === "ok" && d.operationalDaysSource !== "schedule" && (
             <p className="text-xs text-text-3">
               {d.operationalDaysSource === "sales"

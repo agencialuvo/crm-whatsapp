@@ -30,6 +30,42 @@ export const RECENT_DAYS = 30;
 export const SALES_WEEKDAYS_DAYS = 60;
 /** Lunes a sábado: lo que se supone de una cuenta nueva sin horario ni ventas. */
 export const DEFAULT_OPERATIONAL_WEEKDAYS: readonly number[] = [0, 1, 2, 3, 4, 5];
+/** Un gasto fijo que entró en la cuenta del punto de equilibrio. */
+export type FixedExpenseLine = {
+  id: string;
+  name: string;
+  amountCents: number;
+  /** Día del gasto en la zona del negocio (AAAA-MM-DD). */
+  date: string;
+};
+
+/** Cuántos gastos fijos se listan en la tarjeta; el total de la cuenta siempre cuenta todos. */
+export const FIXED_EXPENSE_LINES_LIMIT = 50;
+
+/**
+ * De dónde salen los gastos fijos de la cuenta: el mes que se usó, sus gastos y adónde mirarlos en Gastos.
+ * Sin fijos en el mes en curso se toma el mes anterior como referencia (`reference = true`).
+ */
+export type FixedExpensesOrigin = {
+  /** Mes (`AAAA-MM`) de donde salen los gastos. */
+  month: string;
+  /** `true` cuando es el mes anterior usado como referencia porque el en curso no tiene fijos. */
+  reference: boolean;
+  /** Rango del mes entero (inclusivo): el que abre «Ver en Gastos». */
+  from: string;
+  to: string;
+  /** Cuántos gastos fijos suma la cuenta (pueden ser más que `lines`). */
+  count: number;
+  lines: FixedExpenseLine[];
+  /** Hay más gastos que los listados. */
+  truncated: boolean;
+};
+
+/** El enlace «Ver en Gastos»: el mes exacto de la cuenta, solo los fijos. */
+export function fixedExpensesHref(origin: Pick<FixedExpensesOrigin, "from" | "to">): string {
+  return `/gastos?${new URLSearchParams({ from: origin.from, to: origin.to, kind: "fixed" })}`;
+}
+
 export type BreakEvenDto = {
   state: BreakEvenState;
   /** El mes calendario que se cubre (`AAAA-MM`): el del último día del rango consultado. */
@@ -43,6 +79,8 @@ export type BreakEvenDto = {
   fixedExpensesMonthCents: number;
   /** `true` cuando el mes no tenía gastos fijos cargados y se usaron los del mes pasado. */
   usingPreviousMonthFixedExpenses: boolean;
+  /** El desglose de esos gastos fijos y el mes del que salen. */
+  fixedExpenses: FixedExpensesOrigin;
   /** Comisiones ÷ ingresos (0-1). */
   commissionRate: number;
   commissionRateSource: CommissionRateSource;
@@ -156,12 +194,26 @@ export function computeBreakEven(input: {
   weekdaysSource: OperationalDaysSource;
   fixedExpensesMonthCents: number;
   usingPreviousMonthFixedExpenses: boolean;
+  /** Los gastos fijos listados y cuántos hay en total; sin ellos, el desglose sale vacío. */
+  fixedExpenseLines?: { lines: FixedExpenseLine[]; count: number };
   commissionRate: number;
   commissionRateSource: CommissionRateSource;
   avgTicketCents: number | null;
   revenueCents: number;
 }): BreakEvenDto {
   const month = monthBounds(input.to);
+  const sourceMonth = input.usingPreviousMonthFixedExpenses ? monthBounds(previousMonthStart(month.from)) : month;
+  const lines = (input.fixedExpenseLines?.lines ?? []).slice(0, FIXED_EXPENSE_LINES_LIMIT);
+  const lineCount = input.fixedExpenseLines?.count ?? lines.length;
+  const fixedExpenses: FixedExpensesOrigin = {
+    month: sourceMonth.from.slice(0, 7),
+    reference: input.usingPreviousMonthFixedExpenses,
+    from: sourceMonth.from,
+    to: sourceMonth.to,
+    count: lineCount,
+    lines,
+    truncated: lineCount > lines.length,
+  };
   const weekdays = [...input.weekdays];
   const operationalDaysInMonth = countOperationalDays(month.from, month.to, weekdays);
   const operationalDaysInRange = countOperationalDays(input.from, input.to, weekdays);
@@ -202,6 +254,7 @@ export function computeBreakEven(input: {
     coversWholeMonth: input.from <= month.from && input.to >= month.to,
     fixedExpensesMonthCents: input.fixedExpensesMonthCents,
     usingPreviousMonthFixedExpenses: input.usingPreviousMonthFixedExpenses,
+    fixedExpenses,
     commissionRate: input.commissionRate,
     commissionRateSource: input.commissionRateSource,
     contributionMargin,

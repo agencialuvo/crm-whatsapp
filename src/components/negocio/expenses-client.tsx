@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pencil, Plus, Trash2, X } from "lucide-react";
+import { Copy, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DataTablePagination, DataTableToolbar } from "@/components/ui/data-table-pagination";
 import { SearchInput } from "@/components/ui/search-input";
 import { SearchSelect } from "@/components/ui/search-select";
 import { useDataTable } from "@/components/ui/use-data-table";
 import { apiFetch, describeError } from "@/components/negocio/api";
+import { CopyFixedDialog } from "@/components/negocio/copy-fixed-dialog";
 import { ExpenseDialog } from "@/components/negocio/expense-dialogs";
 import { ConfirmDialog } from "@/components/negocio/modal";
 import { RangePicker, type Range } from "@/components/results/range-picker";
@@ -66,23 +67,27 @@ export function ExpensesClient({
   currency,
   today,
   initialRange,
+  initialKind,
 }: {
   currency: string;
   today: string;
   /** Llega desde Caja: el periodo que se estaba revisando. */
   initialRange?: Range;
+  /** Llega desde el Panel (Punto de equilibrio): «fixed» abre la lista solo con los fijos. */
+  initialKind?: "fixed" | "variable";
 }) {
   const [range, setRange] = useState<Range>(
     // Abre en «Este mes» (completo): un gasto recién registrado con fecha de fin de mes no debe «desaparecer» de la lista.
     () => initialRange ?? expensePresets(today).find((p) => p.label === "Este mes")!.range
   );
   const presetList = useMemo(() => expensePresets(today), [today]);
-  const [kindFilter, setKindFilter] = useState("");
+  const [kindFilter, setKindFilter] = useState(initialKind ?? "");
   const [query, setQuery] = useState("");
   const [report, setReport] = useState<ExpensesReportDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [copying, setCopying] = useState(false);
   const [editing, setEditing] = useState<ExpenseItemDto | "new" | null>(null);
   const [deleting, setDeleting] = useState<ExpenseItemDto | null>(null);
   const ctrlRef = useRef<AbortController | null>(null);
@@ -151,6 +156,10 @@ export function ExpensesClient({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RangePicker value={range} onChange={setRange} today={today} presets={presetList} />
         <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setCopying(true)}>
+            <Copy className="h-4 w-4" aria-hidden />
+            Copiar fijos del mes anterior
+          </Button>
           <Button onClick={() => setEditing("new")}>
             <Plus className="h-4 w-4" aria-hidden />
             Registrar gasto
@@ -443,6 +452,18 @@ export function ExpensesClient({
             const wasNew = editing === "new";
             setEditing(null);
             setNotice(wasNew ? "Gasto registrado." : "Gasto actualizado.");
+            reload();
+          }}
+        />
+      )}
+
+      {copying && (
+        <CopyFixedDialog
+          currency={currency}
+          onClose={() => setCopying(false)}
+          onCopied={(n) => {
+            setCopying(false);
+            setNotice(n === 1 ? "Se copió 1 gasto fijo al mes en curso." : `Se copiaron ${n} gastos fijos al mes en curso.`);
             reload();
           }}
         />

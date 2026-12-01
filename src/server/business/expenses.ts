@@ -1,9 +1,13 @@
-import { and, desc, eq, gte, lt, notExists, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, notExists, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
+import { monthBounds, previousMonthStart } from "@/lib/salon/break-even";
 import {
   buildExpenseSummary,
+  carryOverDate,
+  type CarryOverPreviewDto,
+  type CopyFixedInput,
   expenseItemInputSchema,
   EXPENSE_MEASURE_UNITS,
   type ExpenseItemDto,
@@ -12,8 +16,8 @@ import {
   type ExpenseItemInput,
   type ExpensesReportDto,
 } from "@/lib/salon/expenses";
-import { dayIsoInTz, zonedWallClockToUtc } from "@/lib/time/slots";
-import { businessTimezone, type ResolvedPeriod } from "@/server/analytics/period";
+import { dayIsoInTz, todayInTz, zonedWallClockToUtc } from "@/lib/time/slots";
+import { businessTimezone, resolvePeriod, type ResolvedPeriod } from "@/server/analytics/period";
 import { SalonError } from "@/server/business/http";
 import { getSalesReport } from "@/server/business/sales-service";
 
@@ -253,7 +257,7 @@ export async function getExpensesReport(
 export async function listExpenseNames(
   organizationId: string,
   kind: "fixed" | "variable"
-): Promise<{ name: string; unitsPerPackage: number | null }[]> {
+): Promise<{ name: string; unitsPerPackage: number | null; lastTotalCents: number }[]> {
   const rows = await getDb()
     .select({
       name: sql<string>`(array_agg(${item.name} order by ${item.createdAt} desc))[1]`,
@@ -261,6 +265,8 @@ export async function listExpenseNames(
       unitsPerPackage: sql<
         number | null
       >`(array_agg(${item.unitsPerPackage} order by ${item.createdAt} desc) filter (where ${item.presentation} = 'package' and ${item.unitsPerPackage} is not null))[1]`,
+      // El monto del último gasto de ese nombre (el de la fecha más reciente), para precargarlo en los fijos.
+      lastTotalCents: sql<number>`(array_agg(${item.totalPriceCents} order by ${item.expenseDate} desc, ${item.createdAt} desc))[1]`,
     })
     .from(item)
     .where(
@@ -304,4 +310,142 @@ export async function hideExpenseName(
     .insert(hidden)
     .values({ organizationId, isFixed: kind === "fixed", nameKey: key })
     .onConflictDoNothing();
+}
+
+/* --------------------------- copiar fijos del mes anterior --------------------------- */
+
+/** El mes en curso (donde caen las copias) y el anterior (de donde salen), en la zona del negocio. */
+function carryOverMonths(today: string): { target: ReturnType<typeof monthBounds>; source: ReturnType<typeof monthBounds> } {
+  const target = monthBounds(today);
+  return { target, source: monthBounds(previousMonthStart(target.from)) };
+}
+
+/** Los gastos fijos de un mes, por el día del gasto en la zona del negocio. */
+async function fixedOfMonth(organizationId: string, month: { from: string; to: string }, timezone: string, ids?: string[]) {
+  const p = resolvePeriod({ from: month.from, to: month.to, timezone });
+  return getDb()
+    .select({
+      id: item.id,
+      name: item.name,
+      totalPriceCents: item.totalPriceCents,
+      notes: item.notes,
+      expenseDate: item.expenseDate,
+    })
+    .from(item)
+    .where(
+      scoped(
+        item.organizationId,
+        organizationId,
+        eq(item.isFixed, true),
+        gte(item.expenseDate, p.start),
+        lt(item.expenseDate, p.end),
+        ids ? inArray(item.id, ids) : undefined
+      )
+    )
+    .orderBy(item.name, item.expenseDate, item.id)
+    .limit(200);
+}
+
+/** Las llaves de nombre de TODO lo gastado en el mes (fijo o variable), para avisar de repetidos. */
+async function namesOfMonth(organizationId: string, month: { from: string; to: string }, timezone: string): Promise<Set<string>> {
+  const p = resolvePeriod({ from: month.from, to: month.to, timezone });
+  const rows = await getDb()
+    .select({ name: item.name })
+    .from(item)
+    .where(scoped(item.organizationId, organizationId, gte(item.expenseDate, p.start), lt(item.expenseDate, p.end)));
+  return new Set(rows.map((r) => nameKey(r.name)));
+}
+
+/**
+ * Qué se copiaría: los gastos fijos del mes anterior con la fecha que tendrían este mes y si ya hay uno con
+ * el mismo nombre en el mes en curso. No escribe nada. `today` solo se inyecta en pruebas.
+ */
+export async function previewFixedCarryOver(organizationId: string, today?: string): Promise<CarryOverPreviewDto> {
+  const tz = await businessTimezone(organizationId);
+  const { target, source } = carryOverMonths(today ?? todayInTz(new Date(), tz));
+  const [rows, existing] = await Promise.all([fixedOfMonth(organizationId, source, tz), namesOfMonth(organizationId, target, tz)]);
+  return {
+    sourceMonth: source.from.slice(0, 7),
+    targetMonth: target.from.slice(0, 7),
+    items: rows.map((r) => {
+      const sourceDate = dayIsoInTz(r.expenseDate, tz);
+      return {
+        sourceId: r.id,
+        name: r.name,
+        totalPriceCents: r.totalPriceCents,
+        notes: r.notes,
+        sourceDate,
+        newDate: carryOverDate(sourceDate, target.from),
+        duplicate: existing.has(nameKey(r.name)),
+      };
+    }),
+  };
+}
+
+/**
+ * Crea, en el mes en curso, una copia de los gastos fijos del mes anterior que se eligieron, con el monto que
+ * viene (editable). Solo se copian gastos FIJOS de la organización y del mes anterior; los originales no se
+ * tocan y todo cae dentro del mes en curso, así que ningún total de meses anteriores cambia. Si ya hay un gasto con
+ * el mismo nombre este mes, exige `confirmDuplicates` (409 `duplicate_name`). Todo o nada, y serializado por
+ * negocio para que un doble clic no duplique. `today` solo se inyecta en pruebas.
+ */
+export async function copyFixedExpenses(
+  organizationId: string,
+  input: CopyFixedInput,
+  today?: string
+): Promise<{ created: number; ids: string[] }> {
+  const tz = await businessTimezone(organizationId);
+  const { target, source } = carryOverMonths(today ?? todayInTz(new Date(), tz));
+  const amounts = new Map<string, number>();
+  for (const i of input.items) if (!amounts.has(i.sourceId)) amounts.set(i.sourceId, i.totalPriceCents);
+  const ids = [...amounts.keys()];
+
+  return getDb().transaction(async (tx) => {
+    // Un solo copiado a la vez por negocio: la revisión de repetidos y la inserción no se pisan.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`expense-copy:${organizationId}`}))`);
+    const rows = await fixedOfMonth(organizationId, source, tz, ids);
+    if (rows.length !== ids.length) {
+      throw new SalonError("not_found", 404, "Alguno de los gastos ya no está entre los fijos del mes anterior. Vuelve a abrir la lista.");
+    }
+    const existing = await namesOfMonth(organizationId, target, tz);
+    const repeated = rows.filter((r) => existing.has(nameKey(r.name))).map((r) => r.name);
+    if (repeated.length > 0 && !input.confirmDuplicates) {
+      throw new SalonError(
+        "duplicate_name",
+        409,
+        `Este mes ya hay un gasto con el mismo nombre: ${[...new Set(repeated)].join(", ")}. Confirma para copiarlos de todos modos.`
+      );
+    }
+
+    const created: string[] = [];
+    for (const r of rows) {
+      const newDate = carryOverDate(dayIsoInTz(r.expenseDate, tz), target.from);
+      const parsed = expenseItemInputSchema.safeParse({
+        isFixed: true,
+        name: r.name,
+        totalPriceCents: amounts.get(r.id),
+        expenseDate: newDate,
+        notes: r.notes,
+      });
+      if (!parsed.success) {
+        throw new SalonError("invalid_expense", 422, `${r.name}: ${parsed.error.issues[0]?.message ?? "gasto no válido"}`);
+      }
+      const at = zonedWallClockToUtc(newDate, "12:00", tz);
+      if (!at) throw new SalonError("invalid_date", 422, "Fecha no válida");
+      const id = newId("expenseItem");
+      await tx.insert(item).values({
+        id,
+        organizationId,
+        isFixed: true,
+        name: parsed.data.name,
+        ...purchaseDetail(parsed.data),
+        totalPriceCents: parsed.data.totalPriceCents,
+        notes: parsed.data.notes ?? null,
+        expenseDate: at,
+      });
+      await unhideName(tx, organizationId, true, parsed.data.name);
+      created.push(id);
+    }
+    return { created: created.length, ids: created };
+  });
 }

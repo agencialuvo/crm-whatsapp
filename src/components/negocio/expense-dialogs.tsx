@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ComboboxInput } from "@/components/ui/combobox-input";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -16,6 +16,7 @@ import {
   EXPENSE_PRESENTATION_LABELS,
   EXPENSE_PRESENTATIONS,
   expenseItemInputSchema,
+  expenseNameKey,
   expenseTotalUnits,
   expenseUnitCostCents,
   type ExpenseItemDto,
@@ -66,6 +67,10 @@ export function ExpenseDialog({
   const [measureUnit, setMeasureUnit] = useState<ExpenseMeasureUnit>(item?.measureUnit ?? "kg");
   // Unidades por paquete de la última compra de cada nombre, para autocompletar.
   const [packSizes, setPackSizes] = useState<Record<string, number>>({});
+  // Monto del último gasto fijo de cada nombre (centavos), para precargarlo; siempre editable.
+  const [amounts, setAmounts] = useState<Record<string, number>>({});
+  // Quien escribe un monto a mano no vuelve a ser pisado por la sugerencia.
+  const priceTouched = useRef(item !== null);
   const [quantity, setQuantity] = useState(item?.quantity ? String(item.quantity) : "");
   const [perPackage, setPerPackage] = useState(item?.unitsPerPackage ? String(item.unitsPerPackage) : "");
   const [price, setPrice] = useState(item ? centsToInput(item.totalPriceCents) : "");
@@ -79,13 +84,14 @@ export function ExpenseDialog({
   // Los nombres que el negocio ya usó, para autocompletar y no duplicarlos con otra ortografía.
   useEffect(() => {
     let alive = true;
-    apiFetch<{ names: string[]; packSizes?: Record<string, number> }>(
+    apiFetch<{ names: string[]; packSizes?: Record<string, number>; amounts?: Record<string, number> }>(
       `/api/negocio/gastos/nombres?kind=${isFixed ? "fixed" : "variable"}`
     )
       .then((r) => {
         if (!alive) return;
         setNames(r.names);
         setPackSizes(r.packSizes ?? {});
+        setAmounts(r.amounts ?? {});
       })
       .catch(() => undefined);
     return () => {
@@ -99,6 +105,13 @@ export function ExpenseDialog({
     const known = packSizes[name.trim().toLowerCase()];
     if (known) setPerPackage(String(known));
   }, [name, presentation, packSizes, isFixed, perPackage]);
+
+  // En un gasto fijo NUEVO, si ese nombre ya se pagó antes, se propone su último monto (el campo sigue editable).
+  useEffect(() => {
+    if (item || !isFixed || priceTouched.current) return;
+    const known = amounts[expenseNameKey(name)];
+    if (known !== undefined) setPrice(centsToInput(known));
+  }, [name, amounts, isFixed, item]);
 
   const qtyNum = quantity.trim() === "" ? null : toInt(quantity);
   const perNum = perPackage.trim() === "" ? null : toInt(perPackage);
@@ -272,12 +285,15 @@ export function ExpenseDialog({
             required
             htmlFor="exp-price"
             error={errors.totalPriceCents}
-            hint={isFixed ? undefined : "Lo que costó toda la compra."}
+            hint={isFixed ? "Si ya lo pagaste antes, se propone el último monto: puedes cambiarlo." : "Lo que costó toda la compra."}
           >
             <MoneyInput
               id="exp-price"
               value={price}
-              onChange={setPrice}
+              onChange={(v) => {
+                priceTouched.current = true;
+                setPrice(v);
+              }}
               currency={currency}
               disabled={busy}
               invalid={!!errors.totalPriceCents}

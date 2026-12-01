@@ -14,11 +14,11 @@ export const dynamic = "force-dynamic";
 export default async function GastosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ from?: string; to?: string }>;
+  searchParams: Promise<{ from?: string; to?: string; kind?: string }>;
 }) {
   const session = await requireSalonPage({ manage: true, module: "finances" });
   // Desde Caja llega el periodo que se estaba revisando.
-  const { from, to } = await searchParams;
+  const { from, to, kind } = await searchParams;
   const isDay = (v?: string): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
   const initialRange = isDay(from) && isDay(to) && from <= to ? { from, to } : undefined;
   const [{ currency }, timezone] = await Promise.all([
@@ -27,7 +27,8 @@ export default async function GastosPage({
   ]);
   return (
     <NegocioPage title="Gastos">
-      <ExpensesClient currency={currency} today={todayInTz(new Date(), timezone)} initialRange={initialRange} />
+      <ExpensesClient currency={currency} today={todayInTz(new Date(), timezone)} initialRange={initialRange}
+        initialKind={kind === "fixed" || kind === "variable" ? kind : undefined} />
     </NegocioPage>
   );
 }

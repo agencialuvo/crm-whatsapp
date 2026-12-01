@@ -1,8 +1,9 @@
-import { eq, gte, isNotNull, lt, sql } from "drizzle-orm";
+import { desc, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import {
   DEFAULT_OPERATIONAL_WEEKDAYS,
+  FIXED_EXPENSE_LINES_LIMIT,
   RECENT_DAYS,
   SALES_WEEKDAYS_DAYS,
   computeBreakEven,
@@ -12,10 +13,11 @@ import {
   previousMonthStart,
   weekdaysFromWeeklyHours,
   type BreakEvenDto,
+  type FixedExpenseLine,
   type OperationalDaysSource,
   type SalesTotals,
 } from "@/lib/salon/break-even";
-import { addDaysISO } from "@/lib/time/slots";
+import { addDaysISO, dayIsoInTz } from "@/lib/time/slots";
 import { resolvePeriod, type ResolvedPeriod } from "@/server/analytics/period";
 import { agendaEnabled } from "@/server/agenda/flag";
 import { tzLiteral } from "@/server/business/financial-funnel";
@@ -41,23 +43,40 @@ async function salesTotals(organizationId: string, start: Date, end: Date): Prom
   return { revenueCents: row?.revenue ?? 0, commissionsCents: row?.commissions ?? 0, count: row?.count ?? 0 };
 }
 
-/** Los gastos FIJOS de un mes calendario (por el día del gasto en la zona del negocio): total y cuántos hay. */
-async function fixedExpensesOfMonth(
+/**
+ * Los gastos FIJOS de un mes calendario (por el día del gasto en la zona del negocio): total, cuántos hay y los
+ * más grandes (hasta `FIXED_EXPENSE_LINES_LIMIT`) para mostrar de dónde sale la cuenta.
+ */
+export async function fixedExpensesOfMonth(
   organizationId: string,
   monthFrom: string,
   timezone: string
-): Promise<{ cents: number; rows: number }> {
+): Promise<{ cents: number; rows: number; lines: FixedExpenseLine[] }> {
   const { from, to } = monthBounds(monthFrom);
   const p = resolvePeriod({ from, to, timezone });
   const e = schema.expenseItem;
-  const [row] = await getDb()
-    .select({
-      total: sql<number>`coalesce(sum(${e.totalPriceCents}), 0)::float8`,
-      rows: sql<number>`count(*)::int`,
-    })
-    .from(e)
-    .where(scoped(e.organizationId, organizationId, eq(e.isFixed, true), gte(e.expenseDate, p.start), lt(e.expenseDate, p.end)));
-  return { cents: row?.total ?? 0, rows: row?.rows ?? 0 };
+  const where = scoped(e.organizationId, organizationId, eq(e.isFixed, true), gte(e.expenseDate, p.start), lt(e.expenseDate, p.end));
+  const db = getDb();
+  const [[row], lines] = await Promise.all([
+    db
+      .select({
+        total: sql<number>`coalesce(sum(${e.totalPriceCents}), 0)::float8`,
+        rows: sql<number>`count(*)::int`,
+      })
+      .from(e)
+      .where(where),
+    db
+      .select({ id: e.id, name: e.name, amount: e.totalPriceCents, at: e.expenseDate })
+      .from(e)
+      .where(where)
+      .orderBy(desc(e.totalPriceCents), desc(e.expenseDate), e.id)
+      .limit(FIXED_EXPENSE_LINES_LIMIT),
+  ]);
+  return {
+    cents: row?.total ?? 0,
+    rows: row?.rows ?? 0,
+    lines: lines.map((l) => ({ id: l.id, name: l.name, amountCents: l.amount, date: dayIsoInTz(l.at, timezone) })),
+  };
 }
 
 /** Porcentajes de comisión configurados en profesionales activos y servicios (la última red de seguridad de la tasa). */
@@ -145,6 +164,7 @@ export async function getBreakEven(organizationId: string, period: ResolvedPerio
     weekdaysSource: days.source,
     fixedExpensesMonthCents: fixed.cents,
     usingPreviousMonthFixedExpenses: usingPrevious,
+    fixedExpenseLines: { lines: fixed.lines, count: fixed.rows },
     commissionRate: rate.rate,
     commissionRateSource: rate.source,
     avgTicketCents: pickAvgTicket(periodTotals, recentTotals),

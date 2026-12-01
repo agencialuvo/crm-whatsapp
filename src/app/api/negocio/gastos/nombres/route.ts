@@ -21,6 +21,11 @@ export const GET = withAuth(async (session, req: Request) => {
       packSizes: Object.fromEntries(
         rows.filter((r) => r.unitsPerPackage).map((r) => [r.name.toLowerCase(), r.unitsPerPackage])
       ),
+      // Monto del último gasto FIJO de cada nombre, para precargarlo (siempre editable). Los variables cambian en cada compra.
+      amounts:
+        kind === "fixed"
+          ? Object.fromEntries(rows.map((r) => [r.name.toLowerCase(), r.lastTotalCents]))
+          : {},
     });
   } catch (err) {
     return salonErrorResponse(err);
