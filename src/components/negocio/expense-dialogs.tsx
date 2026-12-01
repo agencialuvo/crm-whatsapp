@@ -58,7 +58,7 @@ export function ExpenseDialog({
   currency: string;
   today: string;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (info: { date: string; templateUpdated: boolean }) => void;
 }) {
   const [isFixed, setIsFixed] = useState(item?.isFixed ?? false);
   const [name, setName] = useState(item?.name ?? "");
@@ -83,6 +83,8 @@ export function ExpenseDialog({
   const [names, setNames] = useState<string[]>([]);
   // Repetición: solo un gasto fijo NUEVO puede repetirse (uno existente se hace recurrente desde la lista).
   const [repeat, setRepeat] = useState<RepeatState>(NO_REPEAT);
+  // Al editar un gasto que viene de una repetición: ¿aplicar también a los meses siguientes?
+  const [applyToFollowing, setApplyToFollowing] = useState(false);
 
   // Los nombres que el negocio ya usó, para autocompletar y no duplicarlos con otra ortografía.
   useEffect(() => {
@@ -156,6 +158,7 @@ export function ExpenseDialog({
       expenseDate: date,
       notes,
       repeat: !item && isFixed ? repeatPayload(repeat) : null,
+      applyToFollowing: !!item?.recurrence?.canStop && applyToFollowing,
     });
     if (!parsed.success) {
       setErrors(fieldErrors(parsed.error.issues));
@@ -168,7 +171,7 @@ export function ExpenseDialog({
         method: item ? "PUT" : "POST",
         json: parsed.data,
       });
-      onSaved();
+      onSaved({ date: parsed.data.expenseDate, templateUpdated: !!item?.recurrence?.canStop && applyToFollowing });
     } catch (err) {
       setFormError(describeError(err));
       setBusy(false);
@@ -336,6 +339,31 @@ export function ExpenseDialog({
             disabled={busy}
             error={errors.repeat ?? errors["repeat.untilMonth"]}
           />
+        )}
+
+        {item?.recurrence && (
+          <div className="space-y-2 rounded-md border border-brand-soft bg-brand-tint px-3 py-2.5 text-xs text-brand-text">
+            <p>
+              Este gasto viene de una <strong>repetición</strong>. Lo que cambies aquí vale solo para este mes; su fecha puede cambiar
+              de día, pero no se puede mover a otro mes.
+            </p>
+            {item.recurrence.canStop ? (
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+                  checked={applyToFollowing}
+                  onChange={(e) => setApplyToFollowing(e.target.checked)}
+                  disabled={busy}
+                />
+                <span>
+                  Aplicar también a los meses siguientes (nombre, monto, día y notas). No cambia los gastos que ya existen.
+                </span>
+              </label>
+            ) : (
+              <p>Es su último mes: no se crearán más, así que no hay meses siguientes que actualizar.</p>
+            )}
+          </div>
         )}
 
         <Field label="Notas" htmlFor="exp-notes" error={errors.notes} hint="Opcional.">

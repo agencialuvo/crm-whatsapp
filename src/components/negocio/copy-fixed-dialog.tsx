@@ -49,7 +49,7 @@ export function CopyFixedDialog({
         if (!alive) return;
         setPreview(r);
         // Lo repetido nace sin marcar: copiarlo es una decisión explícita.
-        setRows(r.items.map((item) => ({ item, checked: !item.duplicate, amount: centsToInput(item.totalPriceCents) })));
+        setRows(r.items.map((item) => ({ item, checked: !item.duplicate && !item.autoCreated, amount: centsToInput(item.totalPriceCents) })));
       })
       .catch((err) => alive && setLoadError(describeError(err)));
     return () => {
@@ -57,7 +57,9 @@ export function CopyFixedDialog({
     };
   }, []);
 
-  const selected = useMemo(() => rows.filter((r) => r.checked), [rows]);
+  // Lo que viene de una repetición vigente se crea solo: no se puede elegir para copiar.
+  const copyable = useMemo(() => rows.filter((r) => !r.item.autoCreated), [rows]);
+  const selected = useMemo(() => rows.filter((r) => r.checked && !r.item.autoCreated), [rows]);
   const repeatedSelected = selected.filter((r) => r.item.duplicate);
   const needsConfirm = repeatedSelected.length > 0;
 
@@ -133,14 +135,14 @@ export function CopyFixedDialog({
                 <input
                   type="checkbox"
                   className="h-4 w-4 accent-primary"
-                  checked={selected.length === rows.length}
-                  onChange={(e) => setRows((list) => list.map((r) => ({ ...r, checked: e.target.checked })))}
+                  checked={copyable.length > 0 && selected.length === copyable.length}
+                  onChange={(e) => setRows((list) => list.map((r) => (r.item.autoCreated ? r : { ...r, checked: e.target.checked })))}
                   disabled={busy}
                 />
                 Elegir todos
               </label>
               <span>
-                {selected.length} de {rows.length} elegidos
+                {selected.length} de {copyable.length} elegidos
               </span>
             </div>
             <ul className="divide-y rounded-md border">
@@ -150,9 +152,9 @@ export function CopyFixedDialog({
                     <input
                       type="checkbox"
                       className="mt-1 h-4 w-4 shrink-0 accent-primary"
-                      checked={r.checked}
+                      checked={r.checked && !r.item.autoCreated}
                       onChange={(e) => patch(r.item.sourceId, { checked: e.target.checked })}
-                      disabled={busy}
+                      disabled={busy || r.item.autoCreated}
                       aria-label={`Copiar ${r.item.name}`}
                     />
                     <span className="min-w-0">
@@ -160,7 +162,12 @@ export function CopyFixedDialog({
                       <span className="block text-xs text-text-3">
                         {dayLabel(r.item.sourceDate)} → {dayLabel(r.item.newDate)}
                       </span>
-                      {r.item.duplicate && (
+                      {r.item.autoCreated && (
+                        <span className="mt-0.5 inline-block rounded-full border border-brand-soft bg-brand-tint px-2 py-0.5 text-[11px] font-semibold text-brand-text">
+                          Se crea sola (es una repetición)
+                        </span>
+                      )}
+                      {r.item.duplicate && !r.item.autoCreated && (
                         <span className="mt-0.5 inline-block rounded-full border border-warning-soft bg-warning-tint px-2 py-0.5 text-[11px] font-semibold text-warning-text">
                           Ya hay un gasto con este nombre este mes
                         </span>
@@ -173,7 +180,7 @@ export function CopyFixedDialog({
                       value={r.amount}
                       onChange={(v) => patch(r.item.sourceId, { amount: v })}
                       currency={currency}
-                      disabled={busy || !r.checked}
+                      disabled={busy || !r.checked || r.item.autoCreated}
                     />
                   </div>
                 </li>

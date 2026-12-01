@@ -96,6 +96,8 @@ export function ExpensesClient({
   const [recurring, setRecurring] = useState<ExpenseItemDto | null>(null);
   const [stopping, setStopping] = useState<{ id: string; name: string } | null>(null);
   const [recurrences, setRecurrences] = useState<RecurrenceDto[]>([]);
+  // Un gasto guardado con una fecha fuera del rango que se está viendo: se avisa, sin mover el rango.
+  const [moved, setMoved] = useState<string | null>(null);
   const ctrlRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async (r: Range, kind: string) => {
@@ -124,6 +126,10 @@ export function ExpensesClient({
     void load(range, kindFilter);
     return () => ctrlRef.current?.abort();
   }, [range, kindFilter, load]);
+
+  useEffect(() => {
+    setMoved(null);
+  }, [range]);
 
   const items = useMemo(() => report?.items ?? [], [report]);
   // Búsqueda local por concepto o nota, sobre los gastos ya cargados del periodo.
@@ -156,13 +162,16 @@ export function ExpensesClient({
   }, [load, range, kindFilter, loadRecurrences]);
 
   async function stopRepeat(id: string) {
-    const r = await apiFetch<{ result: "ended" | "deleted" | "already_ended" }>(`/api/negocio/gastos/recurrentes/${id}/detener`, {
-      method: "POST",
-    });
+    const r = await apiFetch<{ result: "ended" | "deleted" | "already_ended"; endMonth: string | null }>(
+      `/api/negocio/gastos/recurrentes/${id}/detener`,
+      { method: "POST" }
+    );
     setNotice(
       r.result === "already_ended"
-        ? "Esa repetición ya había terminado."
-        : "Repetición detenida. Los gastos ya creados no cambian y no se crearán más."
+        ? "Esa repetición ya no crea más gastos."
+        : r.result === "deleted"
+          ? "Repetición eliminada: aún no había empezado y no había creado ningún gasto."
+          : `Repetición detenida. El gasto de ${monthLabel(r.endMonth ?? today.slice(0, 7))} ya existe y se queda; desde el mes siguiente ya no se crearán más.`
     );
     reload();
   }
@@ -213,6 +222,38 @@ export function ExpensesClient({
           >
             <X className="h-4 w-4" aria-hidden />
           </button>
+        </div>
+      )}
+
+      {moved && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning-soft bg-warning-tint px-3 py-2.5 text-sm text-warning-text"
+        >
+          <p>
+            El gasto quedó con fecha del <strong>{dayLabel(moved)}</strong>, fuera del rango que estás viendo, por eso no aparece en
+            esta lista.
+          </p>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setRange({ from: `${moved.slice(0, 8)}01`, to: endOfMonth(moved) });
+                setMoved(null);
+              }}
+            >
+              Ver ese mes
+            </Button>
+            <button
+              type="button"
+              aria-label="Cerrar el aviso"
+              onClick={() => setMoved(null)}
+              className="rounded-sm p-0.5 hover:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
         </div>
       )}
 
@@ -350,21 +391,38 @@ export function ExpensesClient({
               loading={false}
               hasData
             >
+              {recurrences.some((r) => r.duplicateName) && (
+                <p role="alert" className="mb-3 rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-xs text-warning-text">
+                  Hay repeticiones con el mismo nombre: cada mes se crearía un gasto por cada una. Detén las que sobren.
+                </p>
+              )}
               <ul className="divide-y">
                 {recurrences.map((r) => (
                   <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm">
                     <span className="min-w-0">
-                      <span className="block truncate font-medium">{r.name}</span>
+                      <span className="block truncate font-medium">
+                        {r.name}
+                        {r.duplicateName && (
+                          <span className="ml-2 rounded-full border border-warning-soft bg-warning-tint px-1.5 py-0.5 align-middle text-[10px] font-semibold text-warning-text">
+                            Nombre repetido
+                          </span>
+                        )}
+                      </span>
                       <span className="block text-xs text-text-3">
                         Día {r.dayOfMonth} · desde {monthLabel(r.startMonth)} ·{" "}
-                        {r.endMonth ? `hasta ${monthLabel(r.endMonth)}` : "hasta detenerlo"}
-                        {r.status === "ended" && " · terminada"}
-                        {r.status === "upcoming" && " · aún no empieza"}
+                        {r.endMonth ? `hasta ${monthLabel(r.endMonth)}` : "hasta detenerla"} ·{" "}
+                        {r.generated === 1 ? "1 mes creado" : `${r.generated} meses creados`}
+                      </span>
+                      <span className="block text-xs text-text-3">
+                        {r.status === "upcoming" && "Aún no empieza."}
+                        {r.status === "active" && "Vigente."}
+                        {r.status === "ending" && r.endMonth && `Último mes: ${monthLabel(r.endMonth)}. Desde el siguiente ya no se crean más.`}
+                        {r.status === "ended" && "Terminada: ya no crea gastos."}
                       </span>
                     </span>
                     <span className="flex items-center gap-3">
                       <span className="tabular-nums font-semibold">{money(r.totalPriceCents, currency)}</span>
-                      {r.status !== "ended" && (
+                      {(r.status === "active" || r.status === "upcoming") && (
                         <Button variant="outline" size="sm" onClick={() => setStopping({ id: r.id, name: r.name })}>
                           Detener repetición
                         </Button>
@@ -457,9 +515,17 @@ export function ExpensesClient({
                               {g.recurrence && (
                                 <span
                                   className="ml-1 rounded-full border border-brand-soft bg-brand-tint px-1.5 py-0.5 align-middle text-[10px] font-semibold text-brand-text"
-                                  title={g.recurrence.endMonth ? `Se repite hasta ${monthLabel(g.recurrence.endMonth)}` : "Se repite cada mes hasta detenerlo"}
+                                  title={
+                                    g.recurrence.ending
+                                      ? "Es su último mes: el gasto de este mes ya existe y desde el siguiente no se crean más"
+                                      : g.recurrence.endMonth
+                                        ? `Se repite hasta ${monthLabel(g.recurrence.endMonth)}`
+                                        : "Se repite cada mes hasta detenerlo"
+                                  }
                                 >
-                                  Recurrente
+                                  {g.recurrence.ending && g.recurrence.endMonth
+                                    ? `Recurrente · último mes: ${monthLabel(g.recurrence.endMonth)}`
+                                    : "Recurrente"}
                                 </span>
                               )}
                             </span>
@@ -493,7 +559,7 @@ export function ExpensesClient({
                                 <Repeat className="h-4 w-4" aria-hidden />
                               </Button>
                             )}
-                            {g.recurrence?.active && (
+                            {g.recurrence?.canStop && (
                               <Button
                                 variant="ghost"
                                 size="icon"
@@ -543,10 +609,14 @@ export function ExpensesClient({
           currency={currency}
           today={today}
           onClose={() => setEditing(null)}
-          onSaved={() => {
+          onSaved={({ date, templateUpdated }) => {
             const wasNew = editing === "new";
             setEditing(null);
-            setNotice(wasNew ? "Gasto registrado." : "Gasto actualizado.");
+            setNotice(
+              (wasNew ? "Gasto registrado." : "Gasto actualizado.") +
+                (templateUpdated ? " La repetición también se actualizó para los meses siguientes." : "")
+            );
+            setMoved(date < range.from || date > range.to ? date : null);
             reload();
           }}
         />

@@ -38,6 +38,8 @@ export type RecurrenceDto = {
   status: RecurrenceStatus;
   /** Cuántos meses tienen hoy su gasto (los borrados no cuentan). */
   generated: number;
+  /** Hay otra repetición vigente con el mismo nombre (se crearían dos gastos iguales cada mes). */
+  duplicateName: boolean;
 };
 
 export type RecurrenceRule = { startMonth: string; endMonth: string | null };
@@ -87,13 +89,38 @@ export function isActiveInMonth(rule: RecurrenceRule, month: string): boolean {
   return month >= rule.startMonth && (rule.endMonth === null || month <= rule.endMonth);
 }
 
-/** Estado de una plantilla frente al mes en curso. */
-export type RecurrenceStatus = "upcoming" | "active" | "ended";
+/**
+ * Estado de una plantilla frente al mes en curso. «ending» = este es su ÚLTIMO mes (ya se creó el gasto de hoy y desde
+ * el mes siguiente no se crean más): detenerla ya no tendría efecto.
+ */
+export type RecurrenceStatus = "upcoming" | "active" | "ending" | "ended";
 
 export function recurrenceStatus(rule: RecurrenceRule, currentMonth: string): RecurrenceStatus {
   if (currentMonth < rule.startMonth) return "upcoming";
   if (rule.endMonth !== null && rule.endMonth < currentMonth) return "ended";
+  if (rule.endMonth !== null && rule.endMonth === currentMonth) return "ending";
   return "active";
+}
+
+/** ¿Detenerla todavía tiene efecto? Solo si seguiría creando gastos después del mes en curso (o aún no empezó). */
+export function canStopRecurrence(rule: RecurrenceRule, currentMonth: string): boolean {
+  return rule.endMonth === null || rule.endMonth > currentMonth;
+}
+
+/**
+ * Llave de comparación de un nombre: sin espacios sobrantes ni mayúsculas. Es la misma que usan las sugerencias de
+ * gastos, para que «Alquiler», «alquiler » y «ALQUILER» sean el mismo gasto.
+ */
+export function nameKey(name: string): string {
+  return name.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/**
+ * ¿Una plantilla existente choca con una repetición NUEVA que empieza en `newStartMonth`? Choca si seguiría vigente
+ * cuando la nueva empieza (continua, o con fin en ese mes o después): habría dos gastos del mismo nombre ese mes.
+ */
+export function conflictsWithNewRecurrence(existing: { endMonth: string | null }, newStartMonth: string): boolean {
+  return existing.endMonth === null || existing.endMonth >= newStartMonth;
 }
 
 /**

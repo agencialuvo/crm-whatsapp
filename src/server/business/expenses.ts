@@ -3,6 +3,7 @@ import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
 import { monthBounds, previousMonthStart } from "@/lib/salon/break-even";
+import { isActiveInMonth } from "@/lib/salon/recurrence";
 import {
   buildExpenseSummary,
   carryOverDate,
@@ -18,7 +19,7 @@ import {
 } from "@/lib/salon/expenses";
 import { dayIsoInTz, todayInTz, zonedWallClockToUtc } from "@/lib/time/slots";
 import { businessTimezone, resolvePeriod, type ResolvedPeriod } from "@/server/analytics/period";
-import { forgetMaterialized, startRecurrence } from "@/server/business/expense-recurrence";
+import { forgetMaterialized, startRecurrence, syncRecurringEdit } from "@/server/business/expense-recurrence";
 import { SalonError } from "@/server/business/http";
 import { getSalesReport } from "@/server/business/sales-service";
 
@@ -126,11 +127,30 @@ export async function createExpense(
 export async function updateExpense(
   organizationId: string,
   id: string,
-  input: ExpenseItemInput
+  input: ExpenseItemInput,
+  /** Solo se inyecta en pruebas: «hoy» del negocio. */
+  today?: string
 ): Promise<void> {
   const isFixed = input.isFixed ?? false;
   const expenseDate = await expenseInstant(organizationId, input.expenseDate);
+  const tz = await businessTimezone(organizationId);
+  const currentMonth = (today ?? todayInTz(new Date(), tz)).slice(0, 7);
   await getDb().transaction(async (tx) => {
+    // Un gasto que viene de una repetición: sigue fijo, no cambia de mes y, si se pide, actualiza la plantilla.
+    await syncRecurringEdit(
+      tx,
+      organizationId,
+      id,
+      {
+        name: input.name.replace(/\s+/g, " ").trim(),
+        totalPriceCents: input.totalPriceCents,
+        notes: input.notes ?? null,
+        isFixed,
+        expenseDate: input.expenseDate,
+        applyToFollowing: input.applyToFollowing === true,
+      },
+      currentMonth
+    );
     const rows = await tx
       .update(item)
       .set({
@@ -190,7 +210,9 @@ function kindTotal(rows: { isFixed: boolean; count: number; totalCents: number }
 export async function getExpensesReport(
   organizationId: string,
   period: ResolvedPeriod,
-  filters: { kind?: "fixed" | "variable" | null } = {}
+  filters: { kind?: "fixed" | "variable" | null } = {},
+  /** Solo se inyecta en pruebas: «hoy» del negocio. */
+  today?: string
 ): Promise<ExpensesReportDto> {
   const db = getDb();
   const inRange = scoped(
@@ -200,7 +222,7 @@ export async function getExpensesReport(
     lt(item.expenseDate, period.end)
   );
   const tz = period.timezone;
-  const currentMonth = todayInTz(new Date(), tz).slice(0, 7);
+  const currentMonth = (today ?? todayInTz(new Date(), tz)).slice(0, 7);
 
   const [sales, rows, totals, byKindRows] = await Promise.all([
     getSalesReport(organizationId, period, null, false),
@@ -276,7 +298,12 @@ export async function getExpensesReport(
         notes: r.notes,
         expenseDate: dayIsoInTz(r.expenseDate, tz),
         recurrence: r.recurrenceId
-          ? { id: r.recurrenceId, endMonth: r.recurrenceEnd, active: r.recurrenceEnd === null || r.recurrenceEnd >= currentMonth }
+          ? {
+              id: r.recurrenceId,
+              endMonth: r.recurrenceEnd,
+              canStop: r.recurrenceEnd === null || r.recurrenceEnd > currentMonth,
+              ending: r.recurrenceEnd === currentMonth,
+            }
           : null,
       })
     ),
@@ -365,8 +392,13 @@ async function fixedOfMonth(organizationId: string, month: { from: string; to: s
       totalPriceCents: item.totalPriceCents,
       notes: item.notes,
       expenseDate: item.expenseDate,
+      recurrenceId: recurrenceT.id,
+      recurrenceStart: recurrenceT.startMonth,
+      recurrenceEnd: recurrenceT.endMonth,
     })
     .from(item)
+    .leftJoin(runT, and(eq(runT.expenseId, item.id), eq(runT.organizationId, item.organizationId)))
+    .leftJoin(recurrenceT, and(eq(recurrenceT.id, runT.recurrenceId), eq(recurrenceT.organizationId, runT.organizationId)))
     .where(
       scoped(
         item.organizationId,
@@ -391,6 +423,11 @@ async function namesOfMonth(organizationId: string, month: { from: string; to: s
   return new Set(rows.map((r) => nameKey(r.name)));
 }
 
+/** ¿Este gasto del mes anterior viene de una repetición que también crea el gasto en el mes destino? */
+function createdByItself(r: { recurrenceId: string | null; recurrenceStart: string | null; recurrenceEnd: string | null }, targetMonth: string): boolean {
+  return r.recurrenceId !== null && r.recurrenceStart !== null && isActiveInMonth({ startMonth: r.recurrenceStart, endMonth: r.recurrenceEnd }, targetMonth);
+}
+
 /**
  * Qué se copiaría: los gastos fijos del mes anterior con la fecha que tendrían este mes y si ya hay uno con
  * el mismo nombre en el mes en curso. No escribe nada. `today` solo se inyecta en pruebas.
@@ -406,6 +443,7 @@ export async function previewFixedCarryOver(organizationId: string, today?: stri
       const sourceDate = dayIsoInTz(r.expenseDate, tz);
       return {
         sourceId: r.id,
+        autoCreated: createdByItself(r, target.from.slice(0, 7)),
         name: r.name,
         totalPriceCents: r.totalPriceCents,
         notes: r.notes,
@@ -441,6 +479,15 @@ export async function copyFixedExpenses(
     const rows = await fixedOfMonth(organizationId, source, tz, ids);
     if (rows.length !== ids.length) {
       throw new SalonError("not_found", 404, "Alguno de los gastos ya no está entre los fijos del mes anterior. Vuelve a abrir la lista.");
+    }
+    // Lo que viene de una repetición vigente se crea solo: copiarlo lo duplicaría.
+    const auto = rows.filter((r) => createdByItself(r, target.from.slice(0, 7))).map((r) => r.name);
+    if (auto.length > 0) {
+      throw new SalonError(
+        "auto_created",
+        409,
+        `${[...new Set(auto)].join(", ")} se crea${auto.length > 1 ? "n" : ""} sola${auto.length > 1 ? "s" : ""} cada mes (es una repetición): no hace falta copiar${auto.length > 1 ? "las" : "la"}.`
+      );
     }
     const existing = await namesOfMonth(organizationId, target, tz);
     const repeated = rows.filter((r) => existing.has(nameKey(r.name))).map((r) => r.name);

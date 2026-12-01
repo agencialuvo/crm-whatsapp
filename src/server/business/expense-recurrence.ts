@@ -1,12 +1,15 @@
-import { and, count, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
+import { and, count, eq, gte, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
-import { expenseNameKey } from "@/lib/salon/expenses";
+import { monthBounds } from "@/lib/salon/break-even";
 import {
   addMonths,
+  canStopRecurrence,
+  conflictsWithNewRecurrence,
   dateInMonth,
   dueMonths,
+  nameKey,
   recurrenceStatus,
   resolveRepeat,
   stopPlan,
@@ -16,7 +19,7 @@ import {
   type RepeatInput,
 } from "@/lib/salon/recurrence";
 import { dayIsoInTz, todayInTz, zonedWallClockToUtc } from "@/lib/time/slots";
-import { businessTimezone } from "@/server/analytics/period";
+import { businessTimezone, resolvePeriod } from "@/server/analytics/period";
 import { SalonError } from "@/server/business/http";
 
 /**
@@ -58,16 +61,46 @@ function noonOf(date: string, tz: string): Date {
 }
 
 /**
- * Crea el gasto de UN mes de una plantilla, si ese mes aún no estaba registrado. `true` si lo creó.
- * El registro del mes se reclama primero: si otro proceso ya lo tenía, no se hace nada.
+ * Un gasto FIJO ya cargado en ese mes con el mismo nombre y que todavía no pertenece a ninguna repetición: en vez de
+ * crear otro igual, la repetición lo adopta. Evita duplicar los meses que alguien ya había escrito a mano.
  */
-async function materializeMonth(tx: Tx, rule: RuleRow, period: string, tz: string): Promise<boolean> {
+async function findAdoptable(tx: Tx, rule: RuleRow, period: string, tz: string): Promise<string | null> {
+  const { from, to } = monthBounds(`${period}-01`);
+  const p = resolvePeriod({ from, to, timezone: tz });
+  const rows = await tx
+    .select({ id: item.id, name: item.name })
+    .from(item)
+    .leftJoin(run, and(eq(run.expenseId, item.id), eq(run.organizationId, item.organizationId)))
+    .where(
+      scoped(item.organizationId, rule.organizationId, eq(item.isFixed, true), gte(item.expenseDate, p.start), lt(item.expenseDate, p.end), isNull(run.recurrenceId))
+    )
+    .orderBy(item.expenseDate, item.id);
+  const key = nameKey(rule.name);
+  return rows.find((r) => nameKey(r.name) === key)?.id ?? null;
+}
+
+/**
+ * Registra el mes de una plantilla, si aún no estaba: adopta el gasto fijo del mismo nombre que ya exista ese mes o crea
+ * uno. `created` / `adopted`, o `skipped` si otro proceso ya lo tenía. El registro del mes se reclama primero.
+ */
+async function materializeMonth(tx: Tx, rule: RuleRow, period: string, tz: string): Promise<"created" | "adopted" | "skipped"> {
   const claimed = await tx
     .insert(run)
     .values({ organizationId: rule.organizationId, recurrenceId: rule.id, period })
     .onConflictDoNothing()
     .returning({ period: run.period });
-  if (claimed.length === 0) return false;
+  if (claimed.length === 0) return "skipped";
+  const setExpense = (expenseId: string) =>
+    tx
+      .update(run)
+      .set({ expenseId })
+      .where(scoped(run.organizationId, rule.organizationId, eq(run.recurrenceId, rule.id), eq(run.period, period)));
+
+  const adoptable = await findAdoptable(tx, rule, period, tz);
+  if (adoptable) {
+    await setExpense(adoptable);
+    return "adopted";
+  }
   const at = noonOf(dateInMonth(period, rule.dayOfMonth), tz);
   const id = newId("expenseItem");
   await tx.insert(item).values({
@@ -80,15 +113,12 @@ async function materializeMonth(tx: Tx, rule: RuleRow, period: string, tz: strin
     expenseDate: at,
     createdAt: at,
   });
-  await tx
-    .update(run)
-    .set({ expenseId: id })
-    .where(scoped(run.organizationId, rule.organizationId, eq(run.recurrenceId, rule.id), eq(run.period, period)));
+  await setExpense(id);
   // Usar un nombre otra vez lo devuelve a las sugerencias (como un gasto manual).
   await tx
     .delete(hidden)
-    .where(scoped(hidden.organizationId, rule.organizationId, eq(hidden.isFixed, true), eq(hidden.nameKey, expenseNameKey(rule.name))));
-  return true;
+    .where(scoped(hidden.organizationId, rule.organizationId, eq(hidden.isFixed, true), eq(hidden.nameKey, nameKey(rule.name))));
+  return "created";
 }
 
 /**
@@ -112,6 +142,21 @@ export async function startRecurrence(
   if (!resolved.ok) {
     throw new SalonError(resolved.code === "past_start" ? "past_start" : "invalid_repeat", resolved.code === "past_start" ? 409 : 422, resolved.message);
   }
+  // Un solo alta de repeticiones a la vez por negocio: la revisión de nombres repetidos y el insert no se pisan.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`expense-recurrence:${organizationId}`}))`);
+  const existing = await tx
+    .select({ name: rec.name, startMonth: rec.startMonth, endMonth: rec.endMonth })
+    .from(rec)
+    .where(scoped(rec.organizationId, organizationId));
+  const key = nameKey(expense.name);
+  const clash = existing.find((e) => nameKey(e.name) === key && conflictsWithNewRecurrence(e, startMonth));
+  if (clash) {
+    throw new SalonError(
+      "recurrence_exists",
+      409,
+      `Ya hay una repetición vigente de «${clash.name}» (desde ${clash.startMonth}). Deténla o edítala antes de crear otra con el mismo nombre.`
+    );
+  }
   const rule: RuleRow = {
     id: newId("expenseRecurrence"),
     organizationId,
@@ -127,7 +172,7 @@ export async function startRecurrence(
   await tx.insert(run).values({ organizationId, recurrenceId: rule.id, period: startMonth, expenseId: expense.id });
   let created = 0;
   for (const period of dueMonths(rule, currentMonth, new Set([startMonth]))) {
-    if (await materializeMonth(tx, rule, period, tz)) created += 1;
+    if ((await materializeMonth(tx, rule, period, tz)) === "created") created += 1;
   }
   return { recurrenceId: rule.id, created };
 }
@@ -231,8 +276,18 @@ export async function listRecurrences(organizationId: string, today?: string): P
     .groupBy(rec.id)
     .orderBy(rec.name, rec.id)
     .limit(200);
-  const dto = rows.map((r): RecurrenceDto => ({ ...r, status: recurrenceStatus(r, currentMonth), generated: Number(r.generated) }));
-  const rank: Record<RecurrenceStatus, number> = { active: 0, upcoming: 1, ended: 2 };
+  // Dos repeticiones que todavía crean gastos con el mismo nombre = se crearían dos gastos iguales cada mes.
+  const live = new Map<string, number>();
+  for (const r of rows) if (canStopRecurrence(r, currentMonth)) live.set(nameKey(r.name), (live.get(nameKey(r.name)) ?? 0) + 1);
+  const dto = rows.map(
+    (r): RecurrenceDto => ({
+      ...r,
+      status: recurrenceStatus(r, currentMonth),
+      generated: Number(r.generated),
+      duplicateName: canStopRecurrence(r, currentMonth) && (live.get(nameKey(r.name)) ?? 0) > 1,
+    })
+  );
+  const rank: Record<RecurrenceStatus, number> = { active: 0, upcoming: 1, ending: 2, ended: 3 };
   return dto.sort((a, b) => rank[a.status] - rank[b.status]);
 }
 
@@ -284,7 +339,7 @@ export async function materializeRecurrences(organizationId: string, today?: str
     const due = dueMonths(rule, currentMonth, new Set(done.map((d) => d.period)));
     if (due.length === 0) continue;
     await db.transaction(async (tx) => {
-      for (const period of due) if (await materializeMonth(tx, rule, period, tz)) created += 1;
+      for (const period of due) if ((await materializeMonth(tx, rule, period, tz)) === "created") created += 1;
     });
   }
   return { created };
@@ -341,4 +396,64 @@ export async function sweepExpenseRecurrences(now: Date = new Date()): Promise<{
     }
   }
   return out;
+}
+
+/* ------------------------------ editar un gasto que viene de una repetición ------------------------------ */
+
+/**
+ * Reglas al editar un gasto que pertenece a una repetición (si no pertenece a ninguna, no hace nada):
+ * - sigue siendo fijo;
+ * - no se mueve a OTRO mes: el gasto es el de su mes en la repetición (409 `recurrence_month_change`); el día sí cambia;
+ * - con `applyToFollowing`, el nombre, monto, día y notas pasan a la plantilla para los meses siguientes. No toca
+ *   ningún gasto ya creado. Si la repetición ya no crea más gastos, no hay nada que actualizar.
+ */
+export async function syncRecurringEdit(
+  tx: Tx,
+  organizationId: string,
+  expenseId: string,
+  edit: { name: string; totalPriceCents: number; notes: string | null; isFixed: boolean; expenseDate: string; applyToFollowing: boolean },
+  currentMonth: string
+): Promise<{ linked: boolean; templateUpdated: boolean }> {
+  const [link] = await tx
+    .select({ recurrenceId: run.recurrenceId, period: run.period })
+    .from(run)
+    .where(scoped(run.organizationId, organizationId, eq(run.expenseId, expenseId)))
+    .limit(1);
+  if (!link) return { linked: false, templateUpdated: false };
+  if (!edit.isFixed) {
+    throw new SalonError("recurrence_not_fixed", 422, "Este gasto viene de una repetición: tiene que seguir siendo un gasto fijo.");
+  }
+  if (edit.expenseDate.slice(0, 7) !== link.period) {
+    throw new SalonError(
+      "recurrence_month_change",
+      409,
+      `Este gasto es el de ${link.period} de una repetición y no se puede mover a otro mes. Puedes cambiar el día dentro de ese mes, o borrarlo y registrar uno nuevo.`
+    );
+  }
+  if (!edit.applyToFollowing) return { linked: true, templateUpdated: false };
+
+  const [t] = await tx
+    .select()
+    .from(rec)
+    .where(scoped(rec.organizationId, organizationId, eq(rec.id, link.recurrenceId)))
+    .for("update")
+    .limit(1);
+  if (!t || !canStopRecurrence(t, currentMonth)) return { linked: true, templateUpdated: false };
+
+  const key = nameKey(edit.name);
+  if (key !== nameKey(t.name)) {
+    const others = await tx
+      .select({ id: rec.id, name: rec.name, endMonth: rec.endMonth })
+      .from(rec)
+      .where(scoped(rec.organizationId, organizationId));
+    const clash = others.find((o) => o.id !== t.id && nameKey(o.name) === key && (o.endMonth === null || o.endMonth > currentMonth));
+    if (clash) {
+      throw new SalonError("recurrence_exists", 409, `Ya hay otra repetición vigente llamada «${clash.name}». Cambia el nombre o deténla antes.`);
+    }
+  }
+  await tx
+    .update(rec)
+    .set({ name: edit.name, totalPriceCents: edit.totalPriceCents, notes: edit.notes, dayOfMonth: Number(edit.expenseDate.slice(8, 10)) })
+    .where(scoped(rec.organizationId, organizationId, eq(rec.id, t.id)));
+  return { linked: true, templateUpdated: true };
 }

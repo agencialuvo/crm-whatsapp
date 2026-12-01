@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { monthBounds } from "@/lib/salon/break-even";
-import { repeatInputSchema } from "@/lib/salon/recurrence";
+import { nameKey, repeatInputSchema } from "@/lib/salon/recurrence";
 
 /**
  * Módulo SALON — egresos y gastos operativos: contratos compartidos entre la
@@ -90,6 +90,14 @@ export const expenseItemInputSchema = z
       .transform((v) => (v ? v : null)),
     /** Repetición (solo gastos fijos): cada mes hasta un mes límite o hasta detenerla. Solo al registrar. */
     repeat: repeatInputSchema.nullish().transform((v) => v ?? null),
+    /**
+     * Solo al EDITAR un gasto que viene de una repetición: aplica también el monto, el día, el nombre y las notas a la
+     * plantilla, para los meses siguientes. No toca ningún gasto ya creado.
+     */
+    applyToFollowing: z
+      .boolean()
+      .nullish()
+      .transform((v) => v ?? false),
   })
   // Solo un gasto fijo se repite, y con «hasta el mes» el mes no puede ser anterior al del gasto.
   .superRefine((v, ctx) => {
@@ -210,7 +218,14 @@ export type ExpenseItemDto = {
   /** Día del gasto en la zona del negocio (AAAA-MM-DD). */
   expenseDate: string;
   /** Si viene de una repetición: su plantilla y si todavía se puede detener. */
-  recurrence: { id: string; endMonth: string | null; active: boolean } | null;
+  recurrence: {
+    id: string;
+    endMonth: string | null;
+    /** Detenerla todavía tiene efecto (seguiría creando gastos después de este mes). */
+    canStop: boolean;
+    /** Este es su último mes: el de hoy ya existe y desde el siguiente no se crean más. */
+    ending: boolean;
+  } | null;
 };
 
 /**
@@ -268,9 +283,7 @@ export function buildExpenseSummary(input: {
 export const COPY_FIXED_MAX_ITEMS = 100;
 
 /** Llave de comparación de un nombre: sin espacios sobrantes ni mayúsculas (la misma de las sugerencias). */
-export function expenseNameKey(name: string): string {
-  return name.replace(/\s+/g, " ").trim().toLowerCase();
-}
+export const expenseNameKey = nameKey;
 
 /**
  * El día que toma un gasto copiado en el mes destino: el mismo día del mes que tenía (el 31 en un mes de 30
@@ -305,6 +318,8 @@ export type CopyFixedInput = z.infer<typeof copyFixedInputSchema>;
 
 export type CarryOverItemDto = {
   sourceId: string;
+  /** Viene de una repetición vigente en el mes destino: se crea sola, no se copia. */
+  autoCreated: boolean;
   name: string;
   totalPriceCents: number;
   notes: string | null;

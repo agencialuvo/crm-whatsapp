@@ -5,11 +5,14 @@ import {
   MAX_AHEAD_MONTHS,
   MAX_BACKFILL_MONTHS,
   addMonths,
+  canStopRecurrence,
+  conflictsWithNewRecurrence,
   dateInMonth,
   dueMonths,
   isActiveInMonth,
   monthsBetween,
   monthsInRange,
+  nameKey,
   projectMonth,
   recurrenceStatus,
   resolveRepeat,
@@ -64,7 +67,7 @@ describe("vigencia", () => {
   it("estado frente al mes en curso", () => {
     expect(recurrenceStatus(until, "2026-08")).toBe("upcoming");
     expect(recurrenceStatus(until, "2026-11")).toBe("active");
-    expect(recurrenceStatus(until, "2026-12")).toBe("active");
+    expect(recurrenceStatus(until, "2026-12")).toBe("ending"); // su último mes
     expect(recurrenceStatus(until, "2027-01")).toBe("ended");
     expect(recurrenceStatus(forever, "2040-01")).toBe("active");
   });
@@ -238,5 +241,49 @@ describe("punto de equilibrio: origen de los fijos con repeticiones", () => {
   it("sin datos de origen se comporta como antes (mes en curso, sin recurrentes)", () => {
     const d = computeBreakEven({ ...input });
     expect(d.fixedExpenses).toMatchObject({ source: "month", recurringCount: 0, manualCount: 0, endedRecurrences: 0 });
+  });
+});
+
+describe("detener: cuándo todavía tiene efecto", () => {
+  it("solo si seguiría creando gastos después del mes en curso", () => {
+    expect(canStopRecurrence({ startMonth: "2026-09", endMonth: null }, "2026-11")).toBe(true);
+    expect(canStopRecurrence({ startMonth: "2026-09", endMonth: "2027-03" }, "2026-11")).toBe(true);
+    expect(canStopRecurrence({ startMonth: "2026-09", endMonth: "2026-11" }, "2026-11")).toBe(false); // último mes
+    expect(canStopRecurrence({ startMonth: "2026-09", endMonth: "2026-10" }, "2026-11")).toBe(false);
+    expect(canStopRecurrence({ startMonth: "2027-01", endMonth: null }, "2026-11")).toBe(true); // aún no empieza
+  });
+
+  it("detener una vez la deja en su último mes: ya no se puede detener otra vez", () => {
+    const rule = { startMonth: "2026-09", endMonth: null as string | null };
+    const plan = stopPlan(rule, "2026-11");
+    expect(plan).toEqual({ action: "end", endMonth: "2026-11" });
+    const stopped = { ...rule, endMonth: "2026-11" };
+    expect(recurrenceStatus(stopped, "2026-11")).toBe("ending");
+    expect(canStopRecurrence(stopped, "2026-11")).toBe(false);
+    expect(stopPlan(stopped, "2026-11")).toEqual({ action: "noop" });
+    expect(recurrenceStatus(stopped, "2026-12")).toBe("ended");
+  });
+});
+
+describe("nombres de gastos", () => {
+  it("la llave ignora mayúsculas y espacios", () => {
+    expect(nameKey("  Alquiler   Local ")).toBe(nameKey("alquiler local"));
+  });
+
+  it("una repetición vigente choca con una nueva del mismo nombre; una que terminó antes, no", () => {
+    expect(conflictsWithNewRecurrence({ endMonth: null }, "2026-11")).toBe(true);
+    expect(conflictsWithNewRecurrence({ endMonth: "2027-03" }, "2026-11")).toBe(true);
+    expect(conflictsWithNewRecurrence({ endMonth: "2026-11" }, "2026-11")).toBe(true); // mismo mes: serían dos gastos
+    expect(conflictsWithNewRecurrence({ endMonth: "2026-11" }, "2026-12")).toBe(false);
+    expect(conflictsWithNewRecurrence({ endMonth: "2026-08" }, "2026-11")).toBe(false);
+  });
+});
+
+describe("editar una fila de repetición: el formulario", () => {
+  const base = { name: "Alquiler", totalPriceCents: 80_000, expenseDate: "2026-11-05", isFixed: true };
+
+  it("applyToFollowing es opcional y por defecto falso", () => {
+    expect(expenseItemInputSchema.parse(base).applyToFollowing).toBe(false);
+    expect(expenseItemInputSchema.parse({ ...base, applyToFollowing: true }).applyToFollowing).toBe(true);
   });
 });
