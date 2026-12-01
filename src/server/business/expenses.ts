@@ -18,6 +18,7 @@ import {
 } from "@/lib/salon/expenses";
 import { dayIsoInTz, todayInTz, zonedWallClockToUtc } from "@/lib/time/slots";
 import { businessTimezone, resolvePeriod, type ResolvedPeriod } from "@/server/analytics/period";
+import { forgetMaterialized, startRecurrence } from "@/server/business/expense-recurrence";
 import { SalonError } from "@/server/business/http";
 import { getSalesReport } from "@/server/business/sales-service";
 
@@ -33,6 +34,8 @@ import { getSalesReport } from "@/server/business/sales-service";
 
 const item = schema.expenseItem;
 const hidden = schema.expenseNameHidden;
+const runT = schema.expenseRecurrenceRun;
+const recurrenceT = schema.expenseRecurrence;
 
 /** Llave de comparación de un nombre: sin espacios sobrantes ni mayúsculas. */
 function nameKey(name: string): string {
@@ -74,12 +77,18 @@ function purchaseDetail(input: ExpenseItemInput) {
  */
 export async function createExpense(
   organizationId: string,
-  input: ExpenseItemInput
-): Promise<{ id: string }> {
+  input: ExpenseItemInput,
+  /** Solo se inyecta en pruebas: «hoy» del negocio. */
+  today?: string
+): Promise<{ id: string; recurrenceId?: string; generated?: number }> {
   const isFixed = input.isFixed ?? false;
   const id = newId("expenseItem");
   const expenseDate = await expenseInstant(organizationId, input.expenseDate);
+  const repeat = expenseItemInputSchema.parse(input).repeat;
+  const repeating = repeat !== null && repeat.mode !== "none" && isFixed;
+  const tz = await businessTimezone(organizationId);
   const db = getDb();
+  let recurrence: { recurrenceId: string; created: number } | null = null;
   await db.transaction(async (tx) => {
     await tx.insert(item).values({
       id,
@@ -92,8 +101,26 @@ export async function createExpense(
       expenseDate,
     });
     await unhideName(tx, organizationId, isFixed, input.name);
+    // Un gasto fijo que se repite: este es el primer mes de la plantilla y se generan los que falten hasta hoy.
+    if (repeating) {
+      recurrence = await startRecurrence(tx, {
+        organizationId,
+        tz,
+        today: today ?? todayInTz(new Date(), tz),
+        expense: {
+          id,
+          name: input.name.replace(/\s+/g, " ").trim(),
+          totalPriceCents: input.totalPriceCents,
+          notes: input.notes ?? null,
+          date: input.expenseDate,
+        },
+        repeat,
+      });
+    }
   });
-  return { id };
+  forgetMaterialized(organizationId);
+  const made = recurrence as { recurrenceId: string; created: number } | null;
+  return made ? { id, recurrenceId: made.recurrenceId, generated: made.created } : { id };
 }
 
 export async function updateExpense(
@@ -173,6 +200,7 @@ export async function getExpensesReport(
     lt(item.expenseDate, period.end)
   );
   const tz = period.timezone;
+  const currentMonth = todayInTz(new Date(), tz).slice(0, 7);
 
   const [sales, rows, totals, byKindRows] = await Promise.all([
     getSalesReport(organizationId, period, null, false),
@@ -188,8 +216,12 @@ export async function getExpensesReport(
         totalPriceCents: item.totalPriceCents,
         notes: item.notes,
         expenseDate: item.expenseDate,
+        recurrenceId: recurrenceT.id,
+        recurrenceEnd: recurrenceT.endMonth,
       })
       .from(item)
+      .leftJoin(runT, and(eq(runT.expenseId, item.id), eq(runT.organizationId, item.organizationId)))
+      .leftJoin(recurrenceT, and(eq(recurrenceT.id, runT.recurrenceId), eq(recurrenceT.organizationId, runT.organizationId)))
       .where(
         and(
           inRange,
@@ -243,6 +275,9 @@ export async function getExpensesReport(
         totalPriceCents: r.totalPriceCents,
         notes: r.notes,
         expenseDate: dayIsoInTz(r.expenseDate, tz),
+        recurrence: r.recurrenceId
+          ? { id: r.recurrenceId, endMonth: r.recurrenceEnd, active: r.recurrenceEnd === null || r.recurrenceEnd >= currentMonth }
+          : null,
       })
     ),
     truncated,

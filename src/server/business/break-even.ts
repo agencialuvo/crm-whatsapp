@@ -1,4 +1,4 @@
-import { desc, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import {
@@ -14,12 +14,15 @@ import {
   weekdaysFromWeeklyHours,
   type BreakEvenDto,
   type FixedExpenseLine,
+  type FixedExpensesSource,
   type OperationalDaysSource,
   type SalesTotals,
 } from "@/lib/salon/break-even";
+import { projectMonth } from "@/lib/salon/recurrence";
 import { addDaysISO, dayIsoInTz } from "@/lib/time/slots";
 import { resolvePeriod, type ResolvedPeriod } from "@/server/analytics/period";
 import { agendaEnabled } from "@/server/agenda/flag";
+import { countEndedBefore, loadProjectableRules } from "@/server/business/expense-recurrence";
 import { tzLiteral } from "@/server/business/financial-funnel";
 
 /**
@@ -44,30 +47,45 @@ async function salesTotals(organizationId: string, start: Date, end: Date): Prom
 }
 
 /**
- * Los gastos FIJOS de un mes calendario (por el día del gasto en la zona del negocio): total, cuántos hay y los
- * más grandes (hasta `FIXED_EXPENSE_LINES_LIMIT`) para mostrar de dónde sale la cuenta.
+ * Los gastos FIJOS de un mes calendario (por el día del gasto en la zona del negocio): total, cuántos hay (y cuántos
+ * vienen de una repetición) y los más grandes (hasta `FIXED_EXPENSE_LINES_LIMIT`) para mostrar de dónde sale la
+ * cuenta. Con `manualOnly` se ignoran los que vienen de una repetición (para la referencia del mes anterior: lo
+ * recurrente se rige por su vigencia, no se arrastra).
  */
 export async function fixedExpensesOfMonth(
   organizationId: string,
   monthFrom: string,
-  timezone: string
-): Promise<{ cents: number; rows: number; lines: FixedExpenseLine[] }> {
+  timezone: string,
+  options: { manualOnly?: boolean } = {}
+): Promise<{ cents: number; rows: number; recurringRows: number; lines: FixedExpenseLine[] }> {
   const { from, to } = monthBounds(monthFrom);
   const p = resolvePeriod({ from, to, timezone });
   const e = schema.expenseItem;
-  const where = scoped(e.organizationId, organizationId, eq(e.isFixed, true), gte(e.expenseDate, p.start), lt(e.expenseDate, p.end));
+  const r = schema.expenseRecurrenceRun;
+  const where = scoped(
+    e.organizationId,
+    organizationId,
+    eq(e.isFixed, true),
+    gte(e.expenseDate, p.start),
+    lt(e.expenseDate, p.end),
+    options.manualOnly ? isNull(r.recurrenceId) : undefined
+  );
+  const joinOn = and(eq(r.expenseId, e.id), eq(r.organizationId, e.organizationId));
   const db = getDb();
   const [[row], lines] = await Promise.all([
     db
       .select({
         total: sql<number>`coalesce(sum(${e.totalPriceCents}), 0)::float8`,
         rows: sql<number>`count(*)::int`,
+        recurring: sql<number>`(count(*) filter (where ${r.recurrenceId} is not null))::int`,
       })
       .from(e)
+      .leftJoin(r, joinOn)
       .where(where),
     db
-      .select({ id: e.id, name: e.name, amount: e.totalPriceCents, at: e.expenseDate })
+      .select({ id: e.id, name: e.name, amount: e.totalPriceCents, at: e.expenseDate, recurring: sql<boolean>`${r.recurrenceId} is not null` })
       .from(e)
+      .leftJoin(r, joinOn)
       .where(where)
       .orderBy(desc(e.totalPriceCents), desc(e.expenseDate), e.id)
       .limit(FIXED_EXPENSE_LINES_LIMIT),
@@ -75,7 +93,14 @@ export async function fixedExpensesOfMonth(
   return {
     cents: row?.total ?? 0,
     rows: row?.rows ?? 0,
-    lines: lines.map((l) => ({ id: l.id, name: l.name, amountCents: l.amount, date: dayIsoInTz(l.at, timezone) })),
+    recurringRows: row?.recurring ?? 0,
+    lines: lines.map((l) => ({
+      id: l.id,
+      name: l.name,
+      amountCents: l.amount,
+      date: dayIsoInTz(l.at, timezone),
+      recurring: l.recurring,
+    })),
   };
 }
 
@@ -136,22 +161,45 @@ export async function getBreakEven(organizationId: string, period: ResolvedPerio
   const monthFrom = monthBounds(to).from;
   const recentWindow = resolvePeriod({ from: addDaysISO(to, -(RECENT_DAYS - 1)), to, timezone: period.timezone });
 
-  const [currentFixed, periodTotals, recentTotals, configured, days] = await Promise.all([
+  const currentMonth = today.slice(0, 7);
+  const [currentFixed, periodTotals, recentTotals, configured, days, rules, ended] = await Promise.all([
     fixedExpensesOfMonth(organizationId, monthFrom, period.timezone),
     salesTotals(organizationId, period.start, period.end),
     salesTotals(organizationId, recentWindow.start, recentWindow.end),
     configuredCommissionPercentages(organizationId),
     operationalWeekdays(organizationId, period.timezone, today),
+    // Meses futuros: las repeticiones vigentes se proyectan (no se crean filas).
+    monthFrom.slice(0, 7) > currentMonth ? loadProjectableRules(organizationId, monthFrom.slice(0, 7)) : Promise.resolve([]),
+    countEndedBefore(organizationId, monthFrom.slice(0, 7)),
   ]);
 
-  // Sin gastos fijos cargados este mes, se toman los del mes pasado (y se avisa).
-  let fixed = currentFixed;
-  let usingPrevious = false;
-  if (currentFixed.rows === 0) {
-    const previous = await fixedExpensesOfMonth(organizationId, previousMonthStart(monthFrom), period.timezone);
+  let fixed: { cents: number; rows: number; recurringRows: number; lines: FixedExpenseLine[] } = currentFixed;
+  let source: FixedExpensesSource = "month";
+  if (monthFrom.slice(0, 7) > currentMonth) {
+    // Mes futuro: lo que ya se cargó a mano + lo que aportan las repeticiones que rigen ese mes.
+    const projected = projectMonth(rules, monthFrom.slice(0, 7));
+    if (projected.length > 0) {
+      const lines = [
+        ...currentFixed.lines,
+        ...projected.map((p) => ({ id: p.id, name: p.name, amountCents: p.amountCents, date: p.date, recurring: true, projected: true })),
+      ]
+        .sort((a, b) => b.amountCents - a.amountCents || a.id.localeCompare(b.id))
+        .slice(0, FIXED_EXPENSE_LINES_LIMIT);
+      fixed = {
+        cents: currentFixed.cents + projected.reduce((n, p) => n + p.amountCents, 0),
+        rows: currentFixed.rows + projected.length,
+        recurringRows: currentFixed.recurringRows + projected.length,
+        lines,
+      };
+      source = "projection";
+    }
+  } else if (currentFixed.rows === 0) {
+    // Sin gastos fijos este mes, se toman los MANUALES del mes pasado como referencia (y se avisa). Lo que viene de una
+    // repetición no se arrastra: si sigue vigente ya tiene su gasto este mes; si terminó, no cuenta.
+    const previous = await fixedExpensesOfMonth(organizationId, previousMonthStart(monthFrom), period.timezone, { manualOnly: true });
     if (previous.rows > 0) {
       fixed = previous;
-      usingPrevious = true;
+      source = "reference";
     }
   }
 
@@ -163,8 +211,15 @@ export async function getBreakEven(organizationId: string, period: ResolvedPerio
     weekdays: days.weekdays,
     weekdaysSource: days.source,
     fixedExpensesMonthCents: fixed.cents,
-    usingPreviousMonthFixedExpenses: usingPrevious,
-    fixedExpenseLines: { lines: fixed.lines, count: fixed.rows },
+    usingPreviousMonthFixedExpenses: source === "reference",
+    fixedSource: source,
+    endedRecurrences: ended,
+    fixedExpenseLines: {
+      lines: fixed.lines,
+      count: fixed.rows,
+      recurringCount: fixed.recurringRows,
+      manualCount: fixed.rows - fixed.recurringRows,
+    },
     commissionRate: rate.rate,
     commissionRateSource: rate.source,
     avgTicketCents: pickAvgTicket(periodTotals, recentTotals),

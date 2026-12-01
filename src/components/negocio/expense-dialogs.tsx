@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { Field, fieldErrors, MoneyInput, toInt } from "@/components/negocio/fields";
 import { Modal, ModalFooter } from "@/components/negocio/modal";
+import { NO_REPEAT, RepeatFields, repeatPayload, type RepeatState } from "@/components/negocio/repeat-fields";
 import { parseMoneyToCents } from "@/lib/money";
 import {
   EXPENSE_MEASURE_UNITS,
@@ -80,6 +81,8 @@ export function ExpenseDialog({
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [names, setNames] = useState<string[]>([]);
+  // Repetición: solo un gasto fijo NUEVO puede repetirse (uno existente se hace recurrente desde la lista).
+  const [repeat, setRepeat] = useState<RepeatState>(NO_REPEAT);
 
   // Los nombres que el negocio ya usó, para autocompletar y no duplicarlos con otra ortografía.
   useEffect(() => {
@@ -152,6 +155,7 @@ export function ExpenseDialog({
       totalPriceCents: parseMoneyToCents(price) ?? Number.NaN,
       expenseDate: date,
       notes,
+      repeat: !item && isFixed ? repeatPayload(repeat) : null,
     });
     if (!parsed.success) {
       setErrors(fieldErrors(parsed.error.issues));
@@ -321,6 +325,17 @@ export function ExpenseDialog({
             Costo estimado: {money(unitCost, currency)} por {unitSuffix(presentation, measureUnit)}
             {totalUnits !== null && presentation === "package" ? ` · ${totalUnits} und en total` : ""}
           </p>
+        )}
+
+        {isFixed && !item && (
+          <RepeatFields
+            value={repeat}
+            onChange={setRepeat}
+            startMonth={date.slice(0, 7)}
+            currentMonth={today.slice(0, 7)}
+            disabled={busy}
+            error={errors.repeat ?? errors["repeat.untilMonth"]}
+          />
         )}
 
         <Field label="Notas" htmlFor="exp-notes" error={errors.notes} hint="Opcional.">

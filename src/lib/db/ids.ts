@@ -77,6 +77,8 @@ const prefixes = {
   notification: "ntf",
   // Egresos y gastos operativos
   expenseItem: "exi",
+  // Gasto fijo recurrente (la plantilla)
+  expenseRecurrence: "exr",
   // Fidelización virtual
   loyaltySettings: "lgs",
   customerLoyaltyCard: "clc",

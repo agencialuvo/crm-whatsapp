@@ -6,6 +6,7 @@ import * as queue from "@/server/automation/queue";
 import { applyTag, contactFacts, moveContactToStage } from "@/server/automation/actions";
 import { runBirthdayTrigger } from "@/server/automation/triggers";
 import { runBirthdayMonitor } from "@/server/business/birthday-monitor";
+import { sweepExpenseRecurrences } from "@/server/business/expense-recurrence";
 import { salonEnabled } from "@/server/business/flag";
 import { loadMediaFile } from "@/server/automation/media";
 import { handoffConversation } from "@/server/automation/handoff";
@@ -146,6 +147,11 @@ export async function tickTriggers(now: Date = new Date()): Promise<void> {
       const watch = await runBirthdayMonitor(now);
       if (watch.autoLaunched > 0 || watch.alerts > 0) {
         console.log(`[cumpleaños] rescate automático: ${watch.autoLaunched} en cola · ${watch.alerts} aviso(s)`);
+      }
+      // Gastos fijos recurrentes: crea los del mes en curso (idempotente), aunque nadie abra Gastos.
+      const recurring = await sweepExpenseRecurrences(now);
+      if (recurring.created > 0) {
+        console.log(`[gastos recurrentes] ${recurring.created} gasto(s) generado(s) en ${recurring.organizations} negocio(s)`);
       }
     }
   } catch (err) {

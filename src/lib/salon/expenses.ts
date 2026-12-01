@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { monthBounds } from "@/lib/salon/break-even";
+import { repeatInputSchema } from "@/lib/salon/recurrence";
 
 /**
  * Módulo SALON — egresos y gastos operativos: contratos compartidos entre la
@@ -87,6 +88,25 @@ export const expenseItemInputSchema = z
       .max(500, "Admite hasta 500 caracteres")
       .nullish()
       .transform((v) => (v ? v : null)),
+    /** Repetición (solo gastos fijos): cada mes hasta un mes límite o hasta detenerla. Solo al registrar. */
+    repeat: repeatInputSchema.nullish().transform((v) => v ?? null),
+  })
+  // Solo un gasto fijo se repite, y con «hasta el mes» el mes no puede ser anterior al del gasto.
+  .superRefine((v, ctx) => {
+    if (!v.repeat || v.repeat.mode === "none") return;
+    if (!v.isFixed) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["repeat"], message: "Solo los gastos fijos se repiten" });
+    } else if (v.repeat.mode === "until") {
+      if (!v.repeat.untilMonth) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["repeat", "untilMonth"], message: "Elige hasta qué mes se repite" });
+      } else if (v.repeat.untilMonth < v.expenseDate.slice(0, 7)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["repeat", "untilMonth"],
+          message: "El último mes no puede ser anterior al mes del gasto",
+        });
+      }
+    }
   })
   // Con cantidad, «Paquete / Caja» exige las unidades por paquete y «Volumen / Peso» su unidad.
   .superRefine((v, ctx) => {
@@ -189,6 +209,8 @@ export type ExpenseItemDto = {
   notes: string | null;
   /** Día del gasto en la zona del negocio (AAAA-MM-DD). */
   expenseDate: string;
+  /** Si viene de una repetición: su plantilla y si todavía se puede detener. */
+  recurrence: { id: string; endMonth: string | null; active: boolean } | null;
 };
 
 /**

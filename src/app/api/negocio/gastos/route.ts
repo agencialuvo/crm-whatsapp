@@ -1,6 +1,7 @@
 import { parseBody, withAuth } from "@/lib/api";
 import { expenseItemInputSchema } from "@/lib/salon/expenses";
 import { periodFromRequest } from "@/server/analytics/period";
+import { ensureRecurringMaterialized } from "@/server/business/expense-recurrence";
 import { createExpense, getExpensesReport } from "@/server/business/expenses";
 import { salonErrorResponse, salonGate } from "@/server/business/http";
 import { moduleGate } from "@/server/business/saas-guard";
@@ -20,6 +21,8 @@ export const GET = withAuth(async (session, req: Request) => {
   if (planBlocked) return planBlocked;
   try {
     const url = new URL(req.url);
+    // Los gastos fijos recurrentes del mes en curso ya deben estar creados al leer.
+    await ensureRecurringMaterialized(session.organizationId);
     const period = await periodFromRequest(session.organizationId, url);
     return Response.json(
       await getExpensesReport(session.organizationId, period, {

@@ -37,7 +37,14 @@ export type FixedExpenseLine = {
   amountCents: number;
   /** Día del gasto en la zona del negocio (AAAA-MM-DD). */
   date: string;
+  /** Viene de un gasto fijo recurrente (su plantilla); si no, se cargó a mano. */
+  recurring?: boolean;
+  /** No es una fila: es lo que aportaría una plantilla vigente en un mes futuro (no se crea nada). */
+  projected?: boolean;
 };
+
+/** De dónde sale la cuenta: las filas del mes, las del mes anterior como referencia o la proyección de un mes futuro. */
+export type FixedExpensesSource = "month" | "reference" | "projection";
 
 /** Cuántos gastos fijos se listan en la tarjeta; el total de la cuenta siempre cuenta todos. */
 export const FIXED_EXPENSE_LINES_LIMIT = 50;
@@ -59,6 +66,12 @@ export type FixedExpensesOrigin = {
   lines: FixedExpenseLine[];
   /** Hay más gastos que los listados. */
   truncated: boolean;
+  source: FixedExpensesSource;
+  /** De los `count`: cuántos vienen de una repetición y cuántos se cargaron a mano. */
+  recurringCount: number;
+  manualCount: number;
+  /** Repeticiones que ya terminaron antes de este mes (para decir que no se arrastran). */
+  endedRecurrences: number;
 };
 
 /** El enlace «Ver en Gastos»: el mes exacto de la cuenta, solo los fijos. */
@@ -195,24 +208,33 @@ export function computeBreakEven(input: {
   fixedExpensesMonthCents: number;
   usingPreviousMonthFixedExpenses: boolean;
   /** Los gastos fijos listados y cuántos hay en total; sin ellos, el desglose sale vacío. */
-  fixedExpenseLines?: { lines: FixedExpenseLine[]; count: number };
+  fixedExpenseLines?: { lines: FixedExpenseLine[]; count: number; recurringCount?: number; manualCount?: number };
+  /** `projection` = mes futuro calculado con las plantillas vigentes (sin filas). Por defecto sale de `usingPrevious…`. */
+  fixedSource?: FixedExpensesSource;
+  /** Repeticiones terminadas antes del mes de la cuenta. */
+  endedRecurrences?: number;
   commissionRate: number;
   commissionRateSource: CommissionRateSource;
   avgTicketCents: number | null;
   revenueCents: number;
 }): BreakEvenDto {
   const month = monthBounds(input.to);
-  const sourceMonth = input.usingPreviousMonthFixedExpenses ? monthBounds(previousMonthStart(month.from)) : month;
+  const source: FixedExpensesSource = input.fixedSource ?? (input.usingPreviousMonthFixedExpenses ? "reference" : "month");
+  const sourceMonth = source === "reference" ? monthBounds(previousMonthStart(month.from)) : month;
   const lines = (input.fixedExpenseLines?.lines ?? []).slice(0, FIXED_EXPENSE_LINES_LIMIT);
   const lineCount = input.fixedExpenseLines?.count ?? lines.length;
   const fixedExpenses: FixedExpensesOrigin = {
     month: sourceMonth.from.slice(0, 7),
-    reference: input.usingPreviousMonthFixedExpenses,
+    reference: source === "reference",
     from: sourceMonth.from,
     to: sourceMonth.to,
     count: lineCount,
     lines,
     truncated: lineCount > lines.length,
+    source,
+    recurringCount: input.fixedExpenseLines?.recurringCount ?? lines.filter((l) => l.recurring).length,
+    manualCount: input.fixedExpenseLines?.manualCount ?? Math.max(0, lineCount - (input.fixedExpenseLines?.recurringCount ?? lines.filter((l) => l.recurring).length)),
+    endedRecurrences: input.endedRecurrences ?? 0,
   };
   const weekdays = [...input.weekdays];
   const operationalDaysInMonth = countOperationalDays(month.from, month.to, weekdays);

@@ -45,10 +45,16 @@ function FixedExpensesOrigin({ data, currency }: { data: BreakEvenDto; currency:
   if (o.count === 0) return null;
   return (
     <div className="space-y-2 text-xs text-text-2">
+      {o.source === "projection" && (
+        <p className="rounded-md border border-brand-soft bg-brand-tint px-3 py-2 text-brand-text">
+          {monthLabel(o.month)} es un mes futuro: la cuenta usa lo que ya cargaste y proyecta tus gastos fijos recurrentes vigentes
+          ({plural(o.recurringCount, "recurrente", "recurrentes")}). No se crea ningún gasto hasta que llegue el mes.
+        </p>
+      )}
       {o.reference && (
         <p className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-warning-text">
-          Aún no cargas gastos fijos de este mes: se usa {monthLabel(o.month)} como referencia ({plural(o.count, "gasto", "gastos")}, {money(data.fixedExpensesMonthCents, currency)}).
-          Cárgalos en{" "}
+          Aún no hay gastos fijos vigentes este mes: se usan como referencia los que cargaste a mano en {monthLabel(o.month)} ({plural(o.count, "gasto", "gastos")}, {money(data.fixedExpensesMonthCents, currency)}).
+          Los recurrentes ya terminados no se arrastran. Cárgalos en{" "}
           <Link href="/gastos" className="font-semibold underline-offset-2 hover:underline">
             Gastos
           </Link>{" "}
@@ -60,11 +66,21 @@ function FixedExpensesOrigin({ data, currency }: { data: BreakEvenDto; currency:
           {o.reference ? `Gastos fijos de ${monthLabel(o.month)} (referencia)` : `Gastos fijos de ${monthLabel(o.month)}`} ·{" "}
           {plural(o.count, "gasto", "gastos")} · {money(data.fixedExpensesMonthCents, currency)}
         </summary>
+        <p className="mt-1 text-text-3">
+          {plural(o.recurringCount, "viene de una repetición", "vienen de una repetición")} · {plural(o.manualCount, "cargado a mano", "cargados a mano")}
+        </p>
         <ul className="mt-2 divide-y">
           {o.lines.map((l) => (
             <li key={l.id} className="flex items-baseline justify-between gap-3 py-1">
               <span className="min-w-0 truncate">
                 {l.name} <span className="text-text-3">· {shortDay(l.date)}</span>
+                {l.projected ? (
+                  <span className="ml-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold">Proyectado</span>
+                ) : l.recurring ? (
+                  <span className="ml-1 rounded-full border border-brand-soft bg-brand-tint px-1.5 py-0.5 text-[10px] font-semibold text-brand-text">
+                    Recurrente
+                  </span>
+                ) : null}
               </span>
               <span className="shrink-0 tabular-nums font-medium text-foreground">{money(l.amountCents, currency)}</span>
             </li>
@@ -126,11 +142,14 @@ export function BreakEvenCard({
 
           {d.state === "no_fixed_costs" && (
             <p className="text-sm text-text-2">
-              Todavía no hay gastos fijos para calcularlo. Registra los que tengas (alquiler, luz, sueldos, publicidad…) en{" "}
+              {d.fixedExpenses.endedRecurrences > 0
+                ? `No hay gastos fijos vigentes en ${monthLabel(d.month)}: tus gastos recurrentes terminaron antes de este mes, así que no se arrastran. `
+                : "Todavía no hay gastos fijos para calcularlo. "}
+              Registra los que tengas (alquiler, luz, sueldos, publicidad…) en{" "}
               <Link href="/gastos" className="font-semibold text-primary underline-offset-2 hover:underline">
                 Gastos
               </Link>{" "}
-              marcándolos como fijos.
+              marcándolos como fijos; si se repiten cada mes, elige «Repetición» y se crean solos.
             </p>
           )}
 

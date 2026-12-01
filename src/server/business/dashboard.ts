@@ -12,6 +12,7 @@ import { resolvePeriod, type ResolvedPeriod } from "@/server/analytics/period";
 import { agendaEnabled } from "@/server/agenda/flag";
 import { getFunnelDaily, funnelTotals, type FunnelDay, type FunnelFilters } from "@/server/business/financial-funnel";
 import { getBreakEven } from "@/server/business/break-even";
+import { ensureRecurringMaterialized } from "@/server/business/expense-recurrence";
 import { getBirthdayCampaign } from "@/server/business/birthday-campaign";
 import { getRepurchaseCycle } from "@/server/business/business-insights";
 import { getSalesReport } from "@/server/business/sales-service";
@@ -190,6 +191,8 @@ export async function getDashboard(
   filters: FunnelFilters = {}
 ): Promise<SalonDashboardDto> {
   const staffId = filters.staffId ?? null;
+  // Los gastos fijos recurrentes del mes en curso ya deben existir antes de sumar gastos y punto de equilibrio.
+  await ensureRecurringMaterialized(organizationId, today);
   const cmp = comparisonRange(period);
   const previous = resolvePeriod({ from: cmp.from, to: cmp.to, timezone: period.timezone });
   // «Hoy» para contar los días sin venir: el de hoy, o el último del periodo si este ya pasó.

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Copy, Pencil, Plus, Repeat, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DataTablePagination, DataTableToolbar } from "@/components/ui/data-table-pagination";
 import { SearchInput } from "@/components/ui/search-input";
@@ -10,6 +10,8 @@ import { useDataTable } from "@/components/ui/use-data-table";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { CopyFixedDialog } from "@/components/negocio/copy-fixed-dialog";
 import { ExpenseDialog } from "@/components/negocio/expense-dialogs";
+import { MakeRecurringDialog } from "@/components/negocio/make-recurring-dialog";
+import { monthLabel } from "@/components/negocio/repeat-fields";
 import { ConfirmDialog } from "@/components/negocio/modal";
 import { RangePicker, type Range } from "@/components/results/range-picker";
 import { Section } from "@/components/results/section";
@@ -18,6 +20,7 @@ import {
   type ExpenseItemDto,
   type ExpensesReportDto,
 } from "@/lib/salon/expenses";
+import type { RecurrenceDto } from "@/lib/salon/recurrence";
 import { matchesQuery } from "@/lib/search";
 import { money } from "@/lib/salon/format";
 import { endOfMonth } from "@/lib/salon/period-presets";
@@ -90,6 +93,9 @@ export function ExpensesClient({
   const [copying, setCopying] = useState(false);
   const [editing, setEditing] = useState<ExpenseItemDto | "new" | null>(null);
   const [deleting, setDeleting] = useState<ExpenseItemDto | null>(null);
+  const [recurring, setRecurring] = useState<ExpenseItemDto | null>(null);
+  const [stopping, setStopping] = useState<{ id: string; name: string } | null>(null);
+  const [recurrences, setRecurrences] = useState<RecurrenceDto[]>([]);
   const ctrlRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async (r: Range, kind: string) => {
@@ -131,9 +137,35 @@ export function ExpensesClient({
     resetKey: `${range.from}|${range.to}|${kindFilter}|${query}`,
   });
 
+  const loadRecurrences = useCallback(async () => {
+    try {
+      const r = await apiFetch<{ recurrences: RecurrenceDto[] }>("/api/negocio/gastos/recurrentes");
+      setRecurrences(r.recurrences);
+    } catch {
+      // La lista de repeticiones es un apoyo: si falla, la pantalla sigue.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRecurrences();
+  }, [loadRecurrences]);
+
   const reload = useCallback(() => {
     void load(range, kindFilter);
-  }, [load, range, kindFilter]);
+    void loadRecurrences();
+  }, [load, range, kindFilter, loadRecurrences]);
+
+  async function stopRepeat(id: string) {
+    const r = await apiFetch<{ result: "ended" | "deleted" | "already_ended" }>(`/api/negocio/gastos/recurrentes/${id}/detener`, {
+      method: "POST",
+    });
+    setNotice(
+      r.result === "already_ended"
+        ? "Esa repetición ya había terminado."
+        : "Repetición detenida. Los gastos ya creados no cambian y no se crearán más."
+    );
+    reload();
+  }
 
   async function removeExpense(item: ExpenseItemDto) {
     await apiFetch(`/api/negocio/gastos/${item.id}`, { method: "DELETE" });
@@ -311,6 +343,39 @@ export function ExpensesClient({
 
           </div>
 
+          {recurrences.length > 0 && (
+            <Section
+              title="Gastos fijos recurrentes"
+              hint="Se crean solos cada mes con la misma fecha y monto. Detenerlos no borra ni cambia lo ya creado."
+              loading={false}
+              hasData
+            >
+              <ul className="divide-y">
+                {recurrences.map((r) => (
+                  <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm">
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium">{r.name}</span>
+                      <span className="block text-xs text-text-3">
+                        Día {r.dayOfMonth} · desde {monthLabel(r.startMonth)} ·{" "}
+                        {r.endMonth ? `hasta ${monthLabel(r.endMonth)}` : "hasta detenerlo"}
+                        {r.status === "ended" && " · terminada"}
+                        {r.status === "upcoming" && " · aún no empieza"}
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-3">
+                      <span className="tabular-nums font-semibold">{money(r.totalPriceCents, currency)}</span>
+                      {r.status !== "ended" && (
+                        <Button variant="outline" size="sm" onClick={() => setStopping({ id: r.id, name: r.name })}>
+                          Detener repetición
+                        </Button>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+
           <Section
             title="Gastos"
             hint="Del más reciente al más antiguo."
@@ -389,6 +454,14 @@ export function ExpensesClient({
                               <span className="ml-2 rounded-full border px-1.5 py-0.5 align-middle text-[10px] font-semibold text-text-2">
                                 {g.isFixed ? "Fijo" : "Variable"}
                               </span>
+                              {g.recurrence && (
+                                <span
+                                  className="ml-1 rounded-full border border-brand-soft bg-brand-tint px-1.5 py-0.5 align-middle text-[10px] font-semibold text-brand-text"
+                                  title={g.recurrence.endMonth ? `Se repite hasta ${monthLabel(g.recurrence.endMonth)}` : "Se repite cada mes hasta detenerlo"}
+                                >
+                                  Recurrente
+                                </span>
+                              )}
                             </span>
                             {g.notes && <span className="block truncate text-xs text-text-3">{g.notes}</span>}
                           </td>
@@ -409,6 +482,28 @@ export function ExpensesClient({
                             {money(g.totalPriceCents, currency)}
                           </td>
                           <td className="whitespace-nowrap px-2 py-1 text-right sm:pr-5">
+                            {g.isFixed && !g.recurrence && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`Hacer recurrente el gasto ${g.name}`}
+                                title="Hacer recurrente"
+                                onClick={() => setRecurring(g)}
+                              >
+                                <Repeat className="h-4 w-4" aria-hidden />
+                              </Button>
+                            )}
+                            {g.recurrence?.active && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`Detener la repetición de ${g.name}`}
+                                title="Detener repetición"
+                                onClick={() => setStopping({ id: g.recurrence!.id, name: g.name })}
+                              >
+                                <Repeat className="h-4 w-4 text-warning-text" aria-hidden />
+                              </Button>
+                            )}
                             <Button
                               variant="ghost"
                               size="icon"
@@ -466,6 +561,35 @@ export function ExpensesClient({
             setNotice(n === 1 ? "Se copió 1 gasto fijo al mes en curso." : `Se copiaron ${n} gastos fijos al mes en curso.`);
             reload();
           }}
+        />
+      )}
+
+      {recurring && (
+        <MakeRecurringDialog
+          item={recurring}
+          currency={currency}
+          today={today}
+          onClose={() => setRecurring(null)}
+          onDone={() => {
+            setRecurring(null);
+            setNotice("Listo: el gasto se repetirá cada mes.");
+            reload();
+          }}
+        />
+      )}
+
+      {stopping && (
+        <ConfirmDialog
+          title="Detener repetición"
+          message={
+            <>
+              ¿Dejar de repetir <strong>{stopping.name}</strong>? Los gastos que ya se crearon se quedan como están (también
+              el de este mes) y no se crearán más.
+            </>
+          }
+          confirmLabel="Detener repetición"
+          onClose={() => setStopping(null)}
+          onConfirm={() => stopRepeat(stopping.id)}
         />
       )}
 

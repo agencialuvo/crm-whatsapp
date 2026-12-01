@@ -551,6 +551,70 @@ export const expenseNameHidden = pgTable(
   (t) => [primaryKey({ columns: [t.organizationId, t.isFixed, t.nameKey] })]
 );
 
+/**
+ * Gasto FIJO que se repite: la plantilla. Cada mes vigente se materializa como un `expense_item` normal (así Gastos,
+ * Panel, Resultados y Caja lo leen sin cambios); aquí solo vive la regla. `start_month` / `end_month` son `AAAA-MM`
+ * del negocio; `end_month` vacío = continuo hasta detenerlo. Detener fija el fin en el mes en curso y nunca toca
+ * filas ya creadas.
+ */
+export const expenseRecurrence = pgTable(
+  "expense_recurrence",
+  {
+    id: text("id").primaryKey(), // prefix: 'exr'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    totalPriceCents: integer("total_price_cents").notNull(),
+    notes: text("notes"),
+    /** Día del mes del gasto (1-31); en un mes más corto cae en su último día. */
+    dayOfMonth: smallint("day_of_month").notNull(),
+    startMonth: text("start_month").notNull(),
+    endMonth: text("end_month"),
+    stoppedAt: timestamp("stopped_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("expense_recurrence_org_id_uq").on(t.organizationId, t.id),
+    index("expense_recurrence_org_idx").on(t.organizationId, t.endMonth),
+    check("expense_recurrence_price_ck", sql`${t.totalPriceCents} >= 0`),
+    check("expense_recurrence_day_ck", sql`${t.dayOfMonth} between 1 and 31`),
+    check("expense_recurrence_start_ck", sql`${t.startMonth} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`),
+    check(
+      "expense_recurrence_end_ck",
+      sql`${t.endMonth} is null or (${t.endMonth} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$' and ${t.endMonth} >= ${t.startMonth})`
+    ),
+  ]
+);
+
+/**
+ * Un mes ya generado de una plantilla: `(recurrence_id, period)` único = idempotencia. Si se borra el gasto
+ * generado, `expense_id` queda en NULL pero la fila SE QUEDA: ese mes no se vuelve a generar.
+ */
+export const expenseRecurrenceRun = pgTable(
+  "expense_recurrence_run",
+  {
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    recurrenceId: text("recurrence_id").notNull(),
+    /** El mes (`AAAA-MM`). */
+    period: text("period").notNull(),
+    expenseId: text("expense_id").references(() => expenseItem.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.recurrenceId, t.period] }),
+    index("expense_recurrence_run_expense_idx").on(t.expenseId),
+    check("expense_recurrence_run_period_ck", sql`${t.period} ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`),
+    foreignKey({
+      name: "expense_recurrence_run_recurrence_fk",
+      columns: [t.organizationId, t.recurrenceId],
+      foreignColumns: [expenseRecurrence.organizationId, expenseRecurrence.id],
+    }).onDelete("cascade"),
+  ]
+);
+
 
 /* ============================================================
  * Módulo de Fidelización Virtual (Apple Wallet / Google Wallet)
