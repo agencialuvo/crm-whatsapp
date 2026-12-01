@@ -1,4 +1,5 @@
-import { computeAvailability } from "@/server/agenda/availability";
+import { computeAvailability, resolveSlotTarget } from "@/server/agenda/availability";
+import { getDb } from "@/lib/db";
 import { getSettings } from "@/server/agenda/settings";
 import { spreadByDay } from "@/server/agenda/spread";
 import { replaceOffers } from "@/server/agenda/offers";
@@ -32,7 +33,7 @@ export async function offerSlots(input: {
   organizationId: string;
   conversationId: string;
   intro?: string;
-  /** El servicio u oferta (del anuncio): se ofrece solo lo que cabe entero y con quien lo da. */
+  /** El servicio u oferta (del anuncio o el que pidió el cliente): se ofrece solo lo que cabe entero y con quien lo da. */
   serviceId?: string;
   comboId?: string;
   durationMinutes?: number;
@@ -41,14 +42,15 @@ export async function offerSlots(input: {
 }): Promise<AgendaTurn> {
   const settings = await getSettings(input.organizationId);
   const now = new Date();
-  const all = await computeAvailability(input.organizationId, {
-    settings,
-    now,
+  // Etapa 2.2 — La duración REAL de la cita (la pedida, o la de su servicio u oferta, o la franja estándar): con
+  // ella se calculan los huecos y con ella queda guardada la oferta, que es la que se reservará.
+  const target = await resolveSlotTarget(getDb(), input.organizationId, {
     serviceId: input.serviceId ?? null,
     comboId: input.comboId ?? null,
     durationMinutes: input.durationMinutes,
     staffId: input.staffId ?? null,
   });
+  const all = await computeAvailability(input.organizationId, { settings, now, ...target });
   const spread = spreadByDay(all, {
     timezone: settings.timezone,
     limit: OFFERED,
@@ -71,7 +73,13 @@ export async function offerSlots(input: {
   await replaceOffers(
     input.organizationId,
     input.conversationId,
-    spread.map((s) => ({ startUtc: s.startUtc, label: s.label }))
+    spread.map((s) => ({ startUtc: s.startUtc, label: s.label })),
+    {
+      serviceId: target.serviceId ?? null,
+      comboId: target.comboId ?? null,
+      durationMinutes: target.durationMinutes ?? null,
+      staffId: target.staffId ?? null,
+    }
   );
 
   const shown = spread.slice(0, SHOWN);

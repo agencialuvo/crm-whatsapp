@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, inArray, isNotNull, max, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, max, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
+import { serviceNameSql } from "@/server/business/service-label-sql";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
 import type { AdFlowDto, AdFlowListDto, AdFlowParsed, AdFlowRowDto, CatalogAdOption } from "@/lib/ad-flow";
@@ -76,7 +77,7 @@ export async function listAdFlows(organizationId: string): Promise<AdFlowListDto
     db
       .select({
         row: flow,
-        serviceName: schema.service.name,
+        serviceName: serviceNameSql(),
         comboName: schema.combo.name,
       })
       .from(flow)
@@ -212,7 +213,10 @@ async function resolveTargetName(
     const [row] = await db
       .select({ name: s.name })
       .from(s)
-      .where(scoped(s.organizationId, organizationId, eq(s.id, input.serviceId), eq(s.isOther, false)))
+      // 0104: un servicio eliminado (archivado) no se puede elegir para un flujo nuevo.
+      .where(
+        scoped(s.organizationId, organizationId, eq(s.id, input.serviceId), eq(s.isOther, false), isNull(s.deletedAt))
+      )
       .limit(1);
     if (!row) throw new AdFlowError("service_not_found", 422, "El servicio elegido no existe");
     return row.name;

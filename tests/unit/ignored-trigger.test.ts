@@ -16,6 +16,8 @@ vi.mock("@/server/ai/pipeline", () => ({ scheduleAgentTurn }));
 vi.mock("@/lib/ai/provider", () => ({ isAiConfiguredFor }));
 vi.mock("@/server/brains/config", () => ({ despachoActivo }));
 vi.mock("@/server/dispatch/encolar", () => ({ despacharAlCerebro }));
+// La espera de agrupación del negocio (su perfil del agente) viaja al programar el turno.
+vi.mock("@/server/ai/pacing", () => ({ loadAgentPacing: async () => ({ coalesceMs: 4000, partPauseMs: 0, typingIndicator: false }) }));
 
 let maybeRunAgentTurn: (conversationId: string, organizationId: string, messageId: string) => Promise<void>;
 
@@ -66,7 +68,7 @@ describe("números ignorados: maybeRunAgentTurn", () => {
     await maybeRunAgentTurn("cv_1", "org_1", "msg_1");
 
     expect(scheduleAgentTurn).toHaveBeenCalledTimes(1);
-    expect(scheduleAgentTurn).toHaveBeenCalledWith("cv_1", "msg_1");
+    expect(scheduleAgentTurn).toHaveBeenCalledWith("cv_1", "msg_1", 4000);
     expect(despacharAlCerebro).not.toHaveBeenCalled();
   });
 

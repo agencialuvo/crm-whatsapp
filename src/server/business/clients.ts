@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, ilike, inArray, lt, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
+import { serviceNameSql } from "@/server/business/service-label-sql";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
 import { normalizeMx } from "@/lib/meta/client";
@@ -235,7 +236,7 @@ export async function getSalonClient(
     .select({
       id: sale.id,
       createdAt: sale.createdAt,
-      serviceName: schema.service.name,
+      serviceName: serviceNameSql(),
       comboName: schema.combo.name,
       staffName: schema.staff.name,
       amountCents: sale.amountCents,

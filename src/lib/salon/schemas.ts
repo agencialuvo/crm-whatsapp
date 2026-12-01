@@ -5,6 +5,7 @@ import {
   STAFF_PHONE_DIGITS,
   tidyPersonName,
 } from "@/lib/salon/staff-fields";
+import { catalogMediaIdsSchema } from "@/lib/salon/catalog-media";
 
 /**
  * Módulo SALON — contratos de entrada (Zod).
@@ -94,6 +95,14 @@ const staffIds = z
   .refine((ids) => new Set(ids).size === ids.length, "Hay un profesional repetido")
   .optional();
 
+/**
+ * 0106 — La galería del agente: la lista COMPLETA y ordenada de medios (máximo 6, sin repetidos). Ausente no la toca;
+ * `[]` la vacía. Qué medios valen (de este negocio, listos, imagen o video, enviables) lo decide el servidor.
+ */
+const galleryMediaIds = catalogMediaIdsSchema
+  .refine((ids) => ids.every((id) => MEDIA_ID.test(id)), "Hay un archivo no válido en la galería")
+  .optional();
+
 /* ------------------------------ servicios ------------------------------ */
 
 /**
@@ -121,6 +130,7 @@ export const serviceInputSchema = z.object({
   active: z.boolean().optional(),
   imageMediaId,
   staffIds,
+  galleryMediaIds,
 });
 export type ServiceInput = z.infer<typeof serviceInputSchema>;
 
@@ -168,6 +178,7 @@ export const comboInputSchema = z.object({
   active: z.boolean().optional(),
   imageMediaId,
   staffIds,
+  galleryMediaIds,
 });
 export type ComboInput = z.infer<typeof comboInputSchema>;
 

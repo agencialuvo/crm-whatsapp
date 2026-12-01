@@ -3,6 +3,7 @@ import { isAiConfiguredFor } from "@/lib/ai/provider";
 import { despachoActivo } from "@/server/brains/config";
 import { despacharAlCerebro } from "@/server/dispatch/encolar";
 import { isConversationSilenced } from "@/server/ai/ignored";
+import { loadAgentPacing } from "@/server/ai/pacing";
 
 /**
  * Punto de enganche del turno tras la ingesta de un mensaje entrante REAL (las
@@ -37,5 +38,7 @@ export async function maybeRunAgentTurn(
     return;
   }
   if (!(await isAiConfiguredFor(organizationId))) return;
-  scheduleAgentTurn(conversationId, messageId);
+  // La espera de agrupación es la del negocio (su perfil del agente), o la del entorno. Nunca lanza.
+  const { coalesceMs } = await loadAgentPacing(organizationId);
+  scheduleAgentTurn(conversationId, messageId, coalesceMs);
 }

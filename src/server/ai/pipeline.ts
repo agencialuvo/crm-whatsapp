@@ -40,6 +40,18 @@ import { salonEnabled } from "@/server/business/flag";
 import { getPlanAccess } from "@/server/business/saas-guard";
 import { notifyHandoff } from "@/server/notifications/service";
 import { getComboTriggerInstruction } from "@/server/ai/barbershop-context";
+import { loadCatalogIndex } from "@/server/ai/catalog-index";
+import {
+  chooseBookingTarget,
+  EMPTY_CATALOG_INDEX,
+  findCatalogItem,
+  hasSendableGallery,
+  type CatalogIndex,
+} from "@/lib/agent/catalog-index";
+import { sendGalleryMedia } from "@/server/ai/gallery-send";
+import { createPacer, resolveAgentPacing, type Pacer } from "@/lib/agent/pacing";
+import { sendTypingIndicator } from "@/server/whatsapp/typing";
+import { pacingEnv } from "@/server/ai/pacing";
 import { isConversationSilenced } from "@/server/ai/ignored";
 import { beginAiTurnMeter } from "@/server/ai/metering";
 import { loadTemporalContext } from "@/server/ai/turn-context";
@@ -96,7 +108,9 @@ function coalesceMap(): Map<string, CoalesceEntry> {
  */
 export function scheduleAgentTurn(
   conversationId: string,
-  messageId: string
+  messageId: string,
+  /** La espera de agrupación del negocio (`loadAgentPacing`); sin ella, la del entorno. */
+  delayMs?: number
 ): void {
   const map = coalesceMap();
   const entry = map.get(conversationId) ?? {
@@ -113,7 +127,7 @@ export function scheduleAgentTurn(
     return;
   }
   if (entry.timer) clearTimeout(entry.timer);
-  const delay = getEnv().AGENT_COALESCE_MS;
+  const delay = delayMs ?? getEnv().AGENT_COALESCE_MS;
   entry.timer = setTimeout(() => {
     entry.timer = null;
     void executeTurn(conversationId);
@@ -300,6 +314,13 @@ export async function runAgentTurn(
     return leido;
   }
 
+  // El ritmo de este negocio (su perfil, o el entorno). «Escribiendo…» mientras el modelo piensa: solo en una
+  // conversación real de WhatsApp y si el negocio lo encendió. Best-effort y sin esperar: si falla, el turno sigue.
+  const ritmo = resolveAgentPacing(profile, pacingEnv());
+  if (ritmo.typingIndicator && !conversation.isTest && conversation.channel === "whatsapp") {
+    void sendTypingIndicator(organizationId, conversationId).catch(() => {});
+  }
+
   const kb = await db
     .select()
     .from(schema.kbEntry)
@@ -352,6 +373,22 @@ export async function runAgentTurn(
         return [] as { id: string; name: string }[];
       })
     : [];
+  // Índice corto del catálogo (precio, duración y galería por servicio u oferta, con referencias `s1`/`o1` para
+  // agendar con su duración real y para enviar su galería). Con un anuncio EXCLUSIVO, solo el ítem del anuncio (y
+  // nada si el anuncio no tiene ítem). Con el módulo de servicios o la agenda; un fallo deja el turno sin índice.
+  const exclusivo = adFlow?.exclusive
+    ? adFlow.target
+      ? { kind: adFlow.target.kind, id: adFlow.target.id }
+      : null
+    : undefined;
+  const indice: CatalogIndex =
+    (agenda || salonEnabled()) && exclusivo !== null
+      ? await loadCatalogIndex(organizationId, { only: exclusivo }).catch((err) => {
+          console.error("[agente] no se pudo leer el índice del catálogo:", err);
+          return EMPTY_CATALOG_INDEX;
+        })
+      : EMPTY_CATALOG_INDEX;
+  const mediaActions = hasSendableGallery(indice);
 
   /**
    * 031 — Módulo SALON: si el mensaje trae la palabra clave de un combo activo
@@ -381,6 +418,8 @@ export async function runAgentTurn(
         stages,
         agenda,
         agendaStaff: equipoAgenda,
+        catalogIndex: indice,
+        mediaActions,
         anuncio: attribution ? { headline: attribution.headline, body: attribution.body } : null,
         adFlow,
         contextoTemporal: temporal,
@@ -421,7 +460,7 @@ export async function runAgentTurn(
   });
   if (meter.blocked) return leido;
 
-  const esquemaTurno = agentActionSchema(agenda) as z.ZodType<AgentActionType>;
+  const esquemaTurno = agentActionSchema(agenda, mediaActions) as z.ZodType<AgentActionType>;
   const result = await chatJson(esquemaTurno, messages, {
     organizationId,
     usage: meter.usage,
@@ -466,7 +505,17 @@ export async function runAgentTurn(
 
   const entrega: EstadoEntrega = { fallo: false };
   await ejecutarAccion(
-    { conversation, action: turno.data, agenda, equipoAgenda, adFlow, stages },
+    {
+      conversation,
+      action: turno.data,
+      agenda,
+      equipoAgenda,
+      indice,
+      adFlow,
+      stages,
+      // La pausa del negocio entre los mensajes del turno (nunca antes del primero ni en el Laboratorio).
+      pacer: createPacer(ritmo.partPauseMs, { skip: conversation.isTest }),
+    },
     entrega
   );
   // Mejora 7 — Se cobra lo que llegó al cliente. Si el envío falló (y ya se traspasó y avisó al equipo), el
@@ -508,18 +557,58 @@ async function ejecutarAccion(
     action: AgentActionType;
     agenda: boolean;
     equipoAgenda: { id: string; name: string }[];
+    /** El índice del catálogo de este turno (referencias cortas → servicio u oferta, duración y galería). */
+    indice: CatalogIndex;
     adFlow: Awaited<ReturnType<typeof getAdFlowContext>> | null;
     stages: { id: string; name: string }[];
+    /** El ritmo del turno: la pausa antes de cada envío salvo el primero. */
+    pacer: Pacer;
   },
   entrega: EstadoEntrega
 ): Promise<void> {
-  const { conversation, agenda, equipoAgenda, adFlow, stages } = ctx;
+  const { conversation, agenda, equipoAgenda, indice, adFlow, stages, pacer } = ctx;
   const organizationId = conversation.organizationId;
   const conversationId = conversation.id;
   let action = ctx.action;
   const entregar = async (text: string, opts: { traspasarSiFalla?: boolean } = {}) => {
-    if ((await deliverReply(conversation, text, opts)) !== "entregado") entrega.fallo = true;
+    if ((await deliverReply(conversation, text, { ...opts, pacer })) !== "entregado") entrega.fallo = true;
   };
+
+  // Fotos o videos de la galería de un ítem del índice. Una referencia que no está en el índice de ESTE turno (o un
+  // ítem sin galería que enviar) degrada a texto: nunca se envía algo que el sistema no le dio al modelo.
+  if (action.action === "send_media") {
+    const item = findCatalogItem(indice.items, action.itemId);
+    if (!item || item.galleryCount === 0) {
+      action = degradeAction(action);
+    } else {
+      if (action.reply) {
+        await entregar(action.reply);
+        if (entrega.fallo) return;
+      }
+      try {
+        const r = await sendGalleryMedia({ conversation, item, count: action.count, pacer });
+        if (r.outcome === "window_closed") {
+          if (r.sent === 0 && !action.reply) entrega.fallo = true;
+          await applyHandoff(conversationId, organizationId, "ventana").catch((e) =>
+            console.error(`[agente] no se pudo traspasar ${conversationId} por ventana:`, e)
+          );
+          return;
+        }
+        if (r.sent > 0) {
+          publish(organizationId, { type: "conversation.updated", data: { conversation: { id: conversationId } } });
+        } else if (!action.reply) {
+          // Nada que enviar (ya se le envió todo, el tope de la conversación o un fallo): que no se quede sin respuesta.
+          await entregar(`Por ahora no tengo más fotos o videos de «${item.name}» para compartirte. ¿Te ayudo con algo más?`);
+        }
+      } catch (err) {
+        console.error(`[agente] no se pudo enviar la galería de «${item.name}» en ${conversationId}:`, err);
+        if (!action.reply) {
+          await entregar(`Ahora mismo no pude enviarte las fotos o videos de «${item.name}». ¿Te ayudo con algo más?`);
+        }
+      }
+      return;
+    }
+  }
 
   // 015 — Agenda. Un fallo del motor degrada el turno (el agente responde sin
   // agendar), nunca lo tumba: quedarse callado es peor que no agendar.
@@ -537,8 +626,13 @@ async function ejecutarAccion(
                 organizationId,
                 conversationId,
                 intro: action.reply,
-                // Se ofrece lo que cabe para el servicio del anuncio (su duración y quién lo da).
-                ...bookingTargetOf(adFlow),
+                // Etapa 2.2 — Se ofrece lo que cabe ENTERO para lo que se agenda (su duración real y quién lo da):
+                // el que nombró el modelo, o el del anuncio. La oferta lo recuerda y la reserva usa exactamente eso.
+                ...chooseBookingTarget({
+                  adFlow,
+                  itemRef: "itemId" in action ? action.itemId : undefined,
+                  items: indice.items,
+                }),
                 staffId,
               })
             : await bookSlot({
@@ -546,7 +640,8 @@ async function ejecutarAccion(
                 conversationId,
                 startUtc: action.startUtc,
                 confirmation: action.reply,
-                // La cita queda atribuida al servicio u oferta del anuncio.
+                // Respaldo para una oferta sin objetivo guardado (anterior a la 0105): el del anuncio. Si la
+                // oferta lo guardó, `createSessionBooking` reserva con el suyo (servicio, duración y profesional).
                 ...bookingTargetOf(adFlow),
                 staffId,
               });
@@ -609,14 +704,19 @@ async function ejecutarAccion(
 async function deliverReply(
   conversation: Conversation,
   text: string,
-  opts: { traspasarSiFalla?: boolean } = {}
+  /** `pacer` = el ritmo del turno (pausa entre mensajes); sin él, sin pausa. */
+  opts: { traspasarSiFalla?: boolean; pacer?: Pacer } = {}
 ): Promise<"entregado" | "fallido"> {
   const partes = partirParaCanal(text, (t) => textFits(conversation.channel, t));
   if (conversation.isTest) {
-    for (const parte of partes) await persistTestOutbound(conversation, parte);
+    for (const parte of partes) {
+      await opts.pacer?.();
+      await persistTestOutbound(conversation, parte);
+    }
     return "entregado";
   }
   for (const [i, parte] of partes.entries()) {
+    await opts.pacer?.();
     try {
       await sendText({
         conversationId: conversation.id,

@@ -1,3 +1,4 @@
+import type { EstadoEnvio, EstadoVariante } from "@/lib/medios";
 import type { SaleLoyaltyDto } from "@/lib/loyalty";
 import type { CommissionSource } from "@/lib/salon/commission";
 import type { FunnelPointDto, FunnelTotalsDto } from "@/lib/salon/funnel";
@@ -39,6 +40,8 @@ export type ServiceDto = {
   imageUrl: string | null;
   /** Profesionales que lo dan. Vacío = TODO el equipo. */
   staffIds: string[];
+  /** 0106 — Galería del agente (hasta 6), en orden. Aparte de la portada (`imageMediaId`). */
+  gallery: CatalogGalleryItemDto[];
 };
 
 export type ComboDto = {
@@ -55,6 +58,26 @@ export type ComboDto = {
   imageUrl: string | null;
   /** Profesionales que la dan. Vacío = TODO el equipo. */
   staffIds: string[];
+  /** 0106 — Galería del agente (hasta 6), en orden. Aparte de la portada (`imageMediaId`). */
+  gallery: CatalogGalleryItemDto[];
+};
+
+/**
+ * 0106 — Un medio de la galería de un servicio u oferta, en su posición. Trae lo justo para pintarlo y avisar de su
+ * estado para WhatsApp (los mismos campos que `MedioDto`).
+ */
+export type CatalogGalleryItemDto = {
+  mediaId: string;
+  nombre: string;
+  tipo: "image" | "video" | "document";
+  /** `/api/medios/<id>/archivo` (con R2 redirige a una URL firmada). */
+  ruta: string;
+  envio: EstadoEnvio;
+  /** La versión ligera de un video lista para WhatsApp (para la miniatura); `null` si no la hay. */
+  urlVariante: string | null;
+  noEnviable: boolean;
+  varianteEstado: EstadoVariante;
+  varianteError: string | null;
 };
 
 export type StaffDto = {

@@ -23,6 +23,8 @@ vi.mock("drizzle-orm", async (importOriginal) => {
     or: (...args: unknown[]) => ({ op: "or", args: args.filter((a) => a !== undefined) }),
     // sql`${step.config}->>'mediaId' = ${id}` → se evalúa como config.mediaId === id
     sql: (_s: TemplateStringsArray, ...v: unknown[]) => ({ op: "cfg", cfg: v[1] }),
+    // 0104: un servicio archivado (`deleted_at` no nulo) no cuenta como uso.
+    isNull: (col: string) => ({ op: "null", col }),
     desc: (c: string) => c,
     lt: (col: string, val: unknown) => ({ op: "lt", col, val }),
   };
@@ -34,13 +36,15 @@ vi.mock("@/lib/db", () => {
   getDb: () => db,
   schema: {
     mediaLibraryItem: col("mediaLibraryItem", ["id", "organizationId", "name", "status", "kind", "createdAt"]),
-    service: col("service", ["id", "organizationId", "name", "imageMediaId"]),
+    service: col("service", ["id", "organizationId", "name", "imageMediaId", "deletedAt"]),
     combo: col("combo", ["id", "organizationId", "name", "imageMediaId"]),
     staff: col("staff", ["id", "organizationId", "name", "imageMediaId"]),
     loyaltySettings: col("loyaltySettings", ["id", "organizationId", "cardTitle", "logoMediaId", "stampIconMediaId"]),
     automationStep: col("automationStep", ["id", "organizationId", "flowId", "stepType", "config"]),
     automationFlow: col("automationFlow", ["id", "name"]),
     whatsappMediaCache: col("whatsappMediaCache", ["id", "mediaItemId"]),
+    serviceMedia: col("serviceMedia", ["organizationId", "serviceId", "mediaId", "sortOrder"]),
+    comboMedia: col("comboMedia", ["organizationId", "comboId", "mediaId", "sortOrder"]),
   },
   };
 });
@@ -55,6 +59,7 @@ const coincide = (w: Cond, r: Fila): boolean => {
   if (w.op === "or") return (w.args ?? []).some((a) => coincide(a, r));
   if (w.op === "eq") return r[campo(w.col!)] === w.val;
   if (w.op === "cfg") return (r.config as { mediaId?: string } | undefined)?.mediaId === w.cfg;
+  if (w.op === "null") return r[campo(w.col!)] == null;
   return true;
 };
 const proyectar = (shape: Record<string, string> | undefined, r: Fila): Fila =>
@@ -73,6 +78,17 @@ const db = {
     from: (t: { __t: string }) => ({
       innerJoin: () => ({
         where: async (w: Cond) => {
+          // 0106: galerías → la fila del enlace unida a su servicio u oferta (el enlace manda en organizationId).
+          const galeria = { serviceMedia: ["service", "serviceId"], comboMedia: ["combo", "comboId"] }[t.__t];
+          if (galeria) {
+            const [padre, fk] = galeria as [string, string];
+            const vistos = new Map<string, Fila>();
+            for (const enlace of hoisted.tablas[t.__t]!) {
+              const item = hoisted.tablas[padre]!.find((x) => x.id === enlace[fk] && x.organizationId === enlace.organizationId);
+              if (item && coincide(w, { ...item, ...enlace })) vistos.set(item.id as string, { id: item.id, name: item.name });
+            }
+            return [...vistos.values()];
+          }
           const pasos = hoisted.tablas[t.__t]!.filter((r) => coincide(w, r));
           const vistos = new Map<string, Fila>();
           for (const p of pasos) {
@@ -118,6 +134,8 @@ beforeEach(async () => {
     automationStep: [],
     automationFlow: [],
     whatsappMediaCache: [],
+    serviceMedia: [],
+    comboMedia: [],
   };
 });
 afterAll(async () => {
@@ -138,6 +156,27 @@ describe("el medio está en uso → no se borra", () => {
     expect(e.usos).toEqual([{ tipo: "servicio", id: "srv_1", nombre: "Corte clásico" }]);
     expect(e.message).toContain("el servicio «Corte clásico»");
     expect(e.message).toContain("«Foto del local»");
+  });
+
+  it("en la galería de un servicio o de una oferta (0106); un servicio archivado no cuenta", async () => {
+    hoisted.tablas.service = [
+      { id: "srv_1", organizationId: ORG, name: "Corte clásico", imageMediaId: null, deletedAt: null },
+      { id: "srv_2", organizationId: ORG, name: "Archivado", imageMediaId: null, deletedAt: new Date() },
+    ];
+    hoisted.tablas.combo = [{ id: "cmb_1", organizationId: ORG, name: "Combo Fresh", imageMediaId: null }];
+    hoisted.tablas.serviceMedia = [
+      { organizationId: ORG, serviceId: "srv_1", mediaId: M, sortOrder: 0 },
+      { organizationId: ORG, serviceId: "srv_2", mediaId: M, sortOrder: 0 },
+    ];
+    hoisted.tablas.comboMedia = [{ organizationId: ORG, comboId: "cmb_1", mediaId: M, sortOrder: 2 }];
+    const e = await bloqueado();
+    expect(e.usos).toEqual([
+      { tipo: "servicio", id: "srv_1", nombre: "Corte clásico", detalle: "galería" },
+      { tipo: "combo", id: "cmb_1", nombre: "Combo Fresh", detalle: "galería" },
+    ]);
+    expect(e.message).toContain("el servicio «Corte clásico» (galería)");
+    expect(e.message).toContain("la oferta «Combo Fresh» (galería)");
+    expect(e.message).not.toContain("Archivado");
   });
 
   it("en una oferta (combo)", async () => {

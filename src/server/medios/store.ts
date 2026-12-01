@@ -1,6 +1,6 @@
 import { mkdir, open, readFile, rename, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import path from "node:path";
-import { and, desc, eq, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
@@ -737,12 +737,20 @@ export async function flujosQueUsanMedio(organizationId: string, id: string): Pr
 export async function usosDeMedio(organizationId: string, id: string): Promise<UsoDeMedio[]> {
   const db = getDb();
   const l = schema.loyaltySettings;
-  const [flujos, servicios, combos, personal, fidelidad] = await Promise.all([
+  const [flujos, servicios, combos, personal, fidelidad, galeriaServicios, galeriaCombos] = await Promise.all([
     flujosQueUsanMedio(organizationId, id),
     db
       .select({ id: schema.service.id, name: schema.service.name })
       .from(schema.service)
-      .where(scoped(schema.service.organizationId, organizationId, eq(schema.service.imageMediaId, id))),
+      .where(
+        scoped(
+          schema.service.organizationId,
+          organizationId,
+          eq(schema.service.imageMediaId, id),
+          // 0104: un servicio eliminado (archivado) ya no muestra su imagen en ningún sitio.
+          isNull(schema.service.deletedAt)
+        )
+      ),
     db
       .select({ id: schema.combo.id, name: schema.combo.name })
       .from(schema.combo)
@@ -755,12 +763,41 @@ export async function usosDeMedio(organizationId: string, id: string): Promise<U
       .select({ id: l.id, name: l.cardTitle, logo: l.logoMediaId, sello: l.stampIconMediaId })
       .from(l)
       .where(scoped(l.organizationId, organizationId, or(eq(l.logoMediaId, id), eq(l.stampIconMediaId, id)))),
+    // 0106 — Las galerías de servicios (sin los archivados) y de ofertas.
+    db
+      .selectDistinct({ id: schema.service.id, name: schema.service.name })
+      .from(schema.serviceMedia)
+      .innerJoin(
+        schema.service,
+        and(
+          eq(schema.service.id, schema.serviceMedia.serviceId),
+          eq(schema.service.organizationId, schema.serviceMedia.organizationId)
+        )
+      )
+      .where(
+        scoped(
+          schema.serviceMedia.organizationId,
+          organizationId,
+          eq(schema.serviceMedia.mediaId, id),
+          isNull(schema.service.deletedAt)
+        )
+      ),
+    db
+      .selectDistinct({ id: schema.combo.id, name: schema.combo.name })
+      .from(schema.comboMedia)
+      .innerJoin(
+        schema.combo,
+        and(eq(schema.combo.id, schema.comboMedia.comboId), eq(schema.combo.organizationId, schema.comboMedia.organizationId))
+      )
+      .where(scoped(schema.comboMedia.organizationId, organizationId, eq(schema.comboMedia.mediaId, id))),
   ]);
   const usos: UsoDeMedio[] = [
     ...flujos.map((f): UsoDeMedio => ({ tipo: "automatizacion", id: f.id, nombre: f.name })),
     ...servicios.map((x): UsoDeMedio => ({ tipo: "servicio", id: x.id, nombre: x.name })),
     ...combos.map((x): UsoDeMedio => ({ tipo: "combo", id: x.id, nombre: x.name })),
     ...personal.map((x): UsoDeMedio => ({ tipo: "personal", id: x.id, nombre: x.name })),
+    ...galeriaServicios.map((x): UsoDeMedio => ({ tipo: "servicio", id: x.id, nombre: x.name, detalle: "galería" })),
+    ...galeriaCombos.map((x): UsoDeMedio => ({ tipo: "combo", id: x.id, nombre: x.name, detalle: "galería" })),
   ];
   for (const f of fidelidad) {
     if (f.logo === id) usos.push({ tipo: "fidelidad", id: f.id, nombre: f.name, detalle: "logo" });

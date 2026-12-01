@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
+import { loadAgentPacing } from "@/server/ai/pacing";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { getEnv } from "@/lib/env";
@@ -68,7 +69,11 @@ export async function encolarDespacho(params: {
 }): Promise<{ id: string; notBefore: Date }> {
   const db = getDb();
   const ahora = params.ahora ?? new Date();
-  const notBefore = new Date(ahora.getTime() + ventanaCoalesceMs());
+  // La espera de agrupación del negocio (su perfil del agente); sin ella, la del entorno (`ventanaCoalesceMs`).
+  const espera = await loadAgentPacing(params.organizationId)
+    .then((r) => r.coalesceMs)
+    .catch(() => ventanaCoalesceMs());
+  const notBefore = new Date(ahora.getTime() + espera);
   const messageIds = [...new Set(params.messageIds ?? [])];
   // Se concatena en SQL y no leyendo-y-escribiendo: dos mensajes que llegan a
   // la vez no pueden pisarse la lista el uno al otro.

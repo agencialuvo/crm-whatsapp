@@ -4,6 +4,8 @@ import { canConfigure } from "@/lib/auth/roles";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { estadoIaDe, mensajeDeEstado } from "@/lib/ai/provider";
+import { agentPacingSchema } from "@/lib/agent/pacing";
+import { getAgentPacingSettings, updateAgentProfile } from "@/server/ai/agent-profile";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +19,7 @@ export const GET = withAuth(async (session) => {
   const p = rows[0];
   if (!p) return apiError(404, "not_found", "Perfil del agente no encontrado");
   const estado = await estadoIaDe(session.organizationId);
+  const ritmo = await getAgentPacingSettings(session.organizationId);
   return Response.json({
     profile: {
       enabled: p.enabled,
@@ -26,6 +29,9 @@ export const GET = withAuth(async (session) => {
       escalationRules: p.escalationRules,
       greeting: p.greeting,
     },
+    // Ritmo de respuesta: lo guardado (`null` = por defecto) y lo que vale por defecto hoy (del entorno).
+    pacing: ritmo?.pacing ?? { replyCoalesceMs: null, replyPartPauseMs: null, typingIndicator: null },
+    pacingDefaults: ritmo?.pacingDefaults ?? null,
     aiConfigured: estado.activa,
     // Por qué no (sin configurar, llave rechazada, sin saldo): la pantalla
     // Agente lo dice con el enlace a Ajustes → IA.
@@ -33,14 +39,20 @@ export const GET = withAuth(async (session) => {
   });
 });
 
-const putSchema = z.object({
-  enabled: z.boolean().optional(),
-  name: z.string().trim().min(1).max(60).optional(),
-  tone: z.string().max(500).nullable().optional(),
-  instructions: z.string().max(8000).nullable().optional(),
-  escalationRules: z.string().max(4000).nullable().optional(),
-  greeting: z.string().max(1000).nullable().optional(),
-});
+/**
+ * Lo que no viene no cambia. Ritmo (`agentPacingSchema`): `null` vuelve al valor por defecto del entorno; fuera de
+ * rango o con decimales → 422 sin guardar nada.
+ */
+const putSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    name: z.string().trim().min(1).max(60).optional(),
+    tone: z.string().max(500).nullable().optional(),
+    instructions: z.string().max(8000).nullable().optional(),
+    escalationRules: z.string().max(4000).nullable().optional(),
+    greeting: z.string().max(1000).nullable().optional(),
+  })
+  .merge(agentPacingSchema);
 
 export const PUT = withAuth(async (session, req: Request) => {
   if (!canConfigure(session.role)) {
@@ -49,12 +61,7 @@ export const PUT = withAuth(async (session, req: Request) => {
   const body = await parseBody(req, putSchema);
   if (!body.ok) return body.response;
 
-  const db = getDb();
-  const updated = await db
-    .update(schema.agentProfile)
-    .set({ ...body.data, updatedAt: new Date() })
-    .where(scoped(schema.agentProfile.organizationId, session.organizationId))
-    .returning();
-  if (!updated[0]) return apiError(404, "not_found", "Perfil no encontrado");
+  const ok = await updateAgentProfile(session.organizationId, body.data);
+  if (!ok) return apiError(404, "not_found", "Perfil no encontrado");
   return Response.json({ ok: true });
 });

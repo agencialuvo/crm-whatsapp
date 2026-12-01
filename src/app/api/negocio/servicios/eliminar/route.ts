@@ -7,8 +7,9 @@ import { moduleGate } from "@/server/business/saas-guard";
 export const dynamic = "force-dynamic";
 
 /**
- * Eliminar varios servicios a la vez. Los que nunca se vendieron se borran; los que ya tienen
- * ventas se desactivan (se conserva el historial de Caja). Responde cuántos fueron de cada tipo.
+ * Eliminar varios servicios a la vez (0104). Los que no tienen historial se borran; los que ya tienen
+ * ventas o citas se ARCHIVAN (se conserva el historial de Caja; se muestran como «Servicio sin nombre»).
+ * Responde cuántos fueron de cada tipo (`deleted`, `archived`, `missing`).
  */
 export const POST = withAuth(async (session, req: Request) => {
   const denied = salonGate(session, "manager");

@@ -31,6 +31,8 @@ import { dayIsoInTz, zonedWallClockToUtc } from "@/lib/time/slots";
 import { businessTimezone, type ResolvedPeriod } from "@/server/analytics/period";
 import { SalonError, isPgError, UNIQUE_VIOLATION } from "@/server/business/http";
 import { catalogStaffMaps, staffGivesItem } from "@/server/business/catalog-staff";
+import { groupedServiceIdSql, serviceNameSql } from "@/server/business/service-label-sql";
+import { serviceDisplayName } from "@/lib/salon/service-label";
 import { onBookingCompleted, onSaleCompleted } from "@/server/automation/triggers";
 import { publish } from "@/server/events/bus";
 import { advanceLeadForContact } from "@/server/leads/auto-stage";
@@ -144,6 +146,9 @@ async function resolveLines(
         .limit(1);
       if (!svc) throw new SalonError("service_not_found", 404, "El servicio no existe");
       const kept = !raw.other && !!keep?.has(`service:${svc.id}`);
+      if (svc.deletedAt && !kept) {
+        throw new SalonError("item_archived", 409, "Ese servicio fue eliminado y ya no se puede vender.");
+      }
       if (!svc.active && !kept) {
         throw new SalonError("item_inactive", 409, `«${svc.name}» está desactivado.`);
       }
@@ -175,7 +180,8 @@ async function resolveLines(
         kind: "service",
         serviceId: svc.id,
         comboId: null,
-        name: raw.other ? otherLabel(raw.note) : svc.name,
+        // Archivado (cita ya agendada que se cobra, o venta que se edita): la misma etiqueta del historial.
+        name: raw.other ? otherLabel(raw.note) : (serviceDisplayName(svc) ?? svc.name),
         note: raw.other ? (raw.note?.trim() ?? null) : null,
         other: !!raw.other,
         variable,
@@ -354,7 +360,19 @@ export async function registerServiceSale(
     const rawItems = saleItemsOf(input).map((i) =>
       input.items || i.other ? i : { ...i, amountCents: input.amountCents }
     );
-    const { lines, first } = await resolveLines(tx, organizationId, member, rawItems);
+    // 0104 — Cobrar una cita YA agendada: su servicio u oferta se cobra aunque después se haya desactivado o
+    // eliminado (archivado). Solo ese ítem; cualquier otro del carrito se valida como siempre.
+    let bookingKeep: Set<string> | undefined;
+    if (input.bookingId) {
+      const [bk] = await tx
+        .select({ serviceId: schema.booking.serviceId, comboId: schema.booking.comboId })
+        .from(schema.booking)
+        .where(scoped(schema.booking.organizationId, organizationId, eq(schema.booking.id, input.bookingId)))
+        .limit(1);
+      if (bk?.serviceId) bookingKeep = new Set([`service:${bk.serviceId}`]);
+      else if (bk?.comboId) bookingKeep = new Set([`combo:${bk.comboId}`]);
+    }
+    const { lines, first } = await resolveLines(tx, organizationId, member, rawItems, bookingKeep);
 
     // Descuento de cumpleaños: solo con la campaña encendida y sobre los servicios que ella permite
     // (la pantalla ya lo esconde; esto lo sostiene si alguien llama a la API directo).
@@ -751,7 +769,8 @@ export async function loadSaleItems(
       note: item.note,
       isOther: schema.service.isOther,
       priceMode: schema.service.priceMode,
-      serviceName: schema.service.name,
+      // Archivado → «Servicio sin nombre» (0104); «Otro» sigue saliendo como «Otro: …» por su nota.
+      serviceName: serviceNameSql(),
       comboName: schema.combo.name,
       amountCents: item.amountCents,
     })
@@ -812,7 +831,7 @@ export async function getSalesReport(
         contactId: sale.contactId,
         staffId: sale.staffId,
         staffName: schema.staff.name,
-        serviceName: schema.service.name,
+        serviceName: serviceNameSql(),
         comboName: schema.combo.name,
         paymentMethod: sale.paymentMethod,
         amountCents: sale.amountCents,
@@ -867,9 +886,10 @@ export async function getSalesReport(
       // Por ÍTEM, no por venta: un carrito con tres servicios cuenta tres veces, y
       // cada uno con lo que le tocó del total (la suma de los ítems es el monto).
       .select({
-        serviceId: schema.serviceSaleItem.serviceId,
+        // 0104: todos los servicios archivados caen en un solo id y un solo nombre («Servicio sin nombre»).
+        serviceId: groupedServiceIdSql(schema.serviceSaleItem.serviceId),
         comboId: schema.serviceSaleItem.comboId,
-        serviceName: schema.service.name,
+        serviceName: serviceNameSql(),
         comboName: schema.combo.name,
         count: sql<number>`count(*)::int`,
         revenue: num(schema.serviceSaleItem.amountCents),
@@ -880,9 +900,9 @@ export async function getSalesReport(
       .leftJoin(schema.combo, eq(schema.combo.id, schema.serviceSaleItem.comboId))
       .where(inRange)
       .groupBy(
-        schema.serviceSaleItem.serviceId,
+        groupedServiceIdSql(schema.serviceSaleItem.serviceId),
         schema.serviceSaleItem.comboId,
-        schema.service.name,
+        serviceNameSql(),
         schema.combo.name
       )
       .orderBy(desc(sql`count(*)`), desc(sql`sum(${schema.serviceSaleItem.amountCents})`))

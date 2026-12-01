@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, ImagePlus, Search, Trash2, Upload, X } from "lucide-react";
+import { Check, Film, ImagePlus, Search, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -498,6 +498,262 @@ function MediaPickerDialog({
           />,
           document.body
         )}
+    </Modal>
+  );
+}
+
+/** Por qué un medio no se puede agregar a la galería del agente (`null` = se puede). */
+function motivoNoEnviable(m: MedioDto): string | null {
+  if (!m.noEnviable) return null;
+  if (m.varianteEstado === "failed") {
+    return m.varianteError ? `No se pudo optimizar: ${m.varianteError}` : "No se pudo optimizar para WhatsApp";
+  }
+  return "WhatsApp no admite este formato o peso";
+}
+
+type FiltroGaleria = "todo" | "image" | "video";
+
+/**
+ * 0106 — Elegir VARIOS medios para la galería del agente de un servicio u oferta: imágenes y videos de la biblioteca,
+ * con buscador y filtro por tipo, hasta llenar los lugares libres. Lo que WhatsApp no puede enviar sale deshabilitado
+ * con su motivo; un video que se está optimizando se puede elegir (estará listo para cuando se envíe). Aquí se suben
+ * imágenes (como en la portada); los videos se suben en Medios, que los optimiza para WhatsApp.
+ *
+ * Aparte de `MediaPickerDialog` (una sola imagen), que sigue igual para la portada, el equipo y la fidelidad.
+ */
+export function GalleryPickerDialog({
+  excludeIds,
+  maxSelect,
+  onPick,
+  onClose,
+}: {
+  /** Los que ya están en la galería: se muestran marcados y no se pueden volver a agregar. */
+  excludeIds: readonly string[];
+  /** Cuántos caben todavía. */
+  maxSelect: number;
+  onPick: (medios: MedioDto[]) => void;
+  onClose: () => void;
+}) {
+  const [items, setItems] = useState<MedioDto[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+  const [filtro, setFiltro] = useState<FiltroGaleria>("todo");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const yaEsta = new Set(excludeIds);
+
+  const { envios, subir, descartar, subiendo } = useImageUpload((medio) => {
+    setItems((prev) => [medio, ...(prev ?? [])]);
+    // Lo recién subido se quiere usar: queda elegido si aún cabe.
+    setSelected((cur) => (cur.length < maxSelect ? [...cur, medio.id] : cur));
+  });
+
+  const cargar = useCallback(async () => {
+    setLoadError(null);
+    try {
+      const r = await apiFetch<{ medios: MedioDto[] }>("/api/medios");
+      setItems(r.medios.filter((m) => m.tipo === "image" || m.tipo === "video"));
+    } catch (err) {
+      setLoadError(describeError(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void cargar();
+  }, [cargar]);
+
+  const fold = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const q = fold(query.trim());
+  const visibles = (items ?? []).filter(
+    (m) => (filtro === "todo" || m.tipo === filtro) && (!q || fold(m.nombre).includes(q))
+  );
+  const lleno = selected.length >= maxSelect;
+
+  function alternar(m: MedioDto) {
+    setSelected((cur) =>
+      cur.includes(m.id) ? cur.filter((x) => x !== m.id) : cur.length < maxSelect ? [...cur, m.id] : cur
+    );
+  }
+
+  function confirmar() {
+    const porId = new Map((items ?? []).map((m) => [m.id, m]));
+    onPick(selected.map((id) => porId.get(id)).filter((m): m is MedioDto => !!m));
+  }
+
+  return (
+    <Modal
+      title="Agregar a la galería"
+      description={`Elige hasta ${maxSelect} ${maxSelect === 1 ? "archivo" : "archivos"} (imágenes o videos) de tu biblioteca.`}
+      onClose={onClose}
+      busy={subiendo}
+      size="lg"
+    >
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={() => inputRef.current?.click()} disabled={subiendo}>
+          <Upload className="h-4 w-4" aria-hidden />
+          Subir imagen nueva
+        </Button>
+        <input
+          ref={inputRef}
+          type="file"
+          accept={ACCEPT_IMAGENES}
+          multiple
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden
+          onChange={(e) => {
+            const archivos = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            void subir(archivos);
+          }}
+        />
+        <p className="text-xs text-text-3">
+          ¿Un video?{" "}
+          <a href="/medios" target="_blank" rel="noreferrer" className="font-medium text-brand underline-offset-2 hover:underline">
+            Súbelo en Medios
+          </a>
+          , que lo optimiza para WhatsApp, y vuelve aquí.
+        </p>
+      </div>
+      <EnviosList envios={envios} onDismiss={descartar} className="mb-3" />
+
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div role="radiogroup" aria-label="Tipo de archivo" className="flex rounded-md border p-0.5">
+          {(
+            [
+              ["todo", "Todo"],
+              ["image", "Imágenes"],
+              ["video", "Videos"],
+            ] as const
+          ).map(([v, label]) => (
+            <button
+              key={v}
+              type="button"
+              role="radio"
+              aria-checked={filtro === v}
+              onClick={() => setFiltro(v)}
+              className={cn(
+                "rounded px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                filtro === v ? "bg-brand-tint text-brand-text" : "text-text-2 hover:bg-accent"
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="relative min-w-[12rem] flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3" aria-hidden />
+          <Input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+            placeholder="Buscar por nombre"
+            aria-label="Buscar archivo por nombre"
+            autoComplete="off"
+            className="pl-8"
+          />
+        </div>
+      </div>
+
+      {loadError ? (
+        <div role="alert" className="rounded-md border border-danger-soft bg-danger-tint p-3 text-sm text-danger-text">
+          <p>{loadError}</p>
+          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => void cargar()}>
+            Reintentar
+          </Button>
+        </div>
+      ) : items === null ? (
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" aria-busy="true" aria-label="Cargando archivos">
+          {Array.from({ length: 8 }, (_, i) => (
+            <div key={i} className="aspect-square animate-pulse rounded-md bg-subtle" />
+          ))}
+        </div>
+      ) : visibles.length === 0 ? (
+        <p className="rounded-md border border-dashed px-4 py-8 text-center text-sm text-text-3">
+          {items.length === 0 ? "Tu biblioteca aún no tiene imágenes ni videos." : "Ningún archivo coincide."}
+        </p>
+      ) : (
+        <ul className="grid max-h-[42vh] grid-cols-3 gap-2 overflow-y-auto p-1 sm:grid-cols-4">
+          {visibles.map((m) => {
+            const dentro = yaEsta.has(m.id);
+            const motivo = motivoNoEnviable(m);
+            const elegido = selected.includes(m.id);
+            const bloqueado = dentro || !!motivo || (!elegido && lleno);
+            const titulo = dentro
+              ? `${m.nombre} · ya está en la galería`
+              : motivo
+                ? `${m.nombre} · ${motivo}`
+                : `${m.nombre} · ${formatBytes(m.bytes)}`;
+            return (
+              <li key={m.id}>
+                <button
+                  type="button"
+                  aria-pressed={elegido}
+                  aria-label={`${elegido ? "Quitar" : "Elegir"} ${m.nombre}${motivo ? ` (${motivo})` : dentro ? " (ya está en la galería)" : ""}`}
+                  title={titulo}
+                  disabled={bloqueado}
+                  onClick={() => alternar(m)}
+                  className={cn(
+                    "relative block aspect-square w-full overflow-hidden rounded-md border bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed",
+                    (dentro || motivo) && "opacity-50",
+                    elegido && "ring-2 ring-brand ring-offset-2 ring-offset-background"
+                  )}
+                >
+                  {m.tipo === "video" ? (
+                    <video
+                      src={m.urlVariante ?? m.urlFirmada ?? m.ruta}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={m.urlFirmada ?? m.ruta} alt="" loading="lazy" className="h-full w-full object-cover" />
+                  )}
+                  {m.tipo === "video" && (
+                    <span className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                      <Film className="h-3 w-3" aria-hidden /> Video
+                    </span>
+                  )}
+                  {elegido && (
+                    <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-brand text-[11px] font-semibold text-brand-fg">
+                      {selected.indexOf(m.id) + 1}
+                    </span>
+                  )}
+                  {(dentro || motivo || m.varianteEstado === "processing") && (
+                    <span
+                      className={cn(
+                        "absolute inset-x-1 bottom-1 truncate rounded px-1 py-0.5 text-[10px] font-medium",
+                        dentro
+                          ? "bg-black/65 text-white"
+                          : motivo
+                            ? "bg-danger-tint text-danger-text"
+                            : "bg-warning-tint text-warning-text"
+                      )}
+                    >
+                      {dentro ? "Ya está" : motivo ? "No se envía" : "Optimizando…"}
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="mt-2 text-xs text-text-3">
+        {selected.length} de {maxSelect} elegidos. Los marcados «No se envía» no los acepta WhatsApp.
+      </p>
+
+      <ModalFooter>
+        <Button type="button" variant="ghost" onClick={onClose} disabled={subiendo}>
+          Cancelar
+        </Button>
+        <Button type="button" onClick={confirmar} disabled={selected.length === 0 || subiendo}>
+          {selected.length > 0 ? `Agregar (${selected.length})` : "Agregar"}
+        </Button>
+      </ModalFooter>
     </Modal>
   );
 }

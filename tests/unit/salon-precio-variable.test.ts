@@ -65,7 +65,8 @@ import { PRICE_ON_REQUEST, priceLabel } from "@/lib/salon/format";
 import { parseServiceRow } from "@/lib/salon/bulk";
 import { saleInputSchema, serviceInputSchema } from "@/lib/salon/schemas";
 import { getAdFlowContext } from "@/server/ai/ad-flow-context";
-import { getBarbershopAiContext } from "@/server/ai/barbershop-context";
+import { loadCatalogIndex } from "@/server/ai/catalog-index";
+import { renderCatalogIndex } from "@/lib/agent/catalog-index";
 import { createService, updateService } from "@/server/business/catalog";
 import { getSaleOptions, registerServiceSale, updateSale } from "@/server/business/sales-service";
 
@@ -237,13 +238,13 @@ describe("«Otro» (isOther) sigue igual", () => {
     expect(saleInputSchema.safeParse(sinDetalle).success).toBe(false);
   });
 
-  it("no entra al catálogo del agente", async () => {
+  it("no entra al índice del catálogo del agente", async () => {
     h.results = (raw) => {
       const q = raw as Q;
-      if (q.kind === "select" && q.table === schema.service) return [{ id: "srv_fijo", name: "Corte", description: null, price: 2500, priceMode: "fixed", duration: 30 }];
+      if (q.kind === "select" && q.table === schema.service) return [{ id: "srv_fijo", name: "Corte", priceCents: 2500, priceMode: "fixed", durationMinutes: 30 }];
       return undefined;
     };
-    await getBarbershopAiContext("org_a");
+    await loadCatalogIndex("org_a");
     const consulta = qs().find((q) => q.kind === "select" && q.table === schema.service)!;
     const where = new PgDialect().sqlToQuery(consulta.calls.find((c) => c.method === "where")!.args[0] as never);
     expect(where.sql).toContain("is_other");
@@ -303,22 +304,22 @@ describe("opciones de la caja", () => {
 });
 
 describe("el agente no dice «S/ 0.00» de un servicio variable", () => {
-  it("catálogo del negocio: «Precio a consultar» para el variable y el monto para el fijo", async () => {
+  it("índice del catálogo: «Precio a consultar» para el variable y el monto para el fijo", async () => {
     h.results = (raw) => {
       const q = raw as Q;
       if (q.kind === "select" && q.table === schema.service) {
         return [
-          { id: "srv_fijo", name: "Corte", description: null, price: 2500, priceMode: "fixed", duration: 30 },
-          { id: "srv_var", name: "Asesoría", description: null, price: 0, priceMode: "variable", duration: null },
+          { id: "srv_fijo", name: "Corte", priceCents: 2500, priceMode: "fixed", durationMinutes: 30 },
+          { id: "srv_var", name: "Asesoría", priceCents: 0, priceMode: "variable", durationMinutes: null },
         ];
       }
       return undefined;
     };
-    const texto = await getBarbershopAiContext("org_a");
-    expect(texto).toContain("- Corte: S/");
+    const texto = renderCatalogIndex(await loadCatalogIndex("org_a"));
+    expect(texto).toContain("s1: Corte · S/");
     expect(texto).toContain("25.00");
-    expect(texto).toMatch(/- Asesoría: Precio a consultar/);
-    expect(texto).not.toMatch(/Asesoría: S\/\s*0/);
+    expect(texto).toMatch(/s2: Asesoría · Precio a consultar/);
+    expect(texto).not.toMatch(/Asesoría · S\/\s*0/);
   });
 
   it("flujo por anuncio: el precio del servicio variable sale como «Precio a consultar»", async () => {

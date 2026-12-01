@@ -1,3 +1,4 @@
+import { renderCatalogIndex, type CatalogIndex } from "@/lib/agent/catalog-index";
 import type { schema } from "@/lib/db";
 import type { AdFlowContext } from "@/lib/ad-flow";
 import { renderKbForPrompt, renderKbText } from "@/lib/kb-budget";
@@ -100,6 +101,13 @@ export function buildAgentSystemPrompt(input: {
   agenda?: boolean;
   /** Quiénes reciben citas (activos y con «Recibe citas»); vacío = sin equipo, no se habla de profesionales. */
   agendaStaff?: { id: string; name: string }[];
+  /**
+   * Índice corto del catálogo (servicios y ofertas con referencia `s1`/`o1`, precio, duración y galería). Sus
+   * referencias valen para `offer_slots.itemId` y `send_media.itemId`. Vacío o ausente = no se menciona.
+   */
+  catalogIndex?: CatalogIndex | null;
+  /** ¿Existe la acción `send_media` en este turno? (algún ítem del índice tiene galería que enviar). */
+  mediaActions?: boolean;
   /** El anuncio de Meta del que llegó la conversación (si llegó de uno). */
   anuncio?: { headline: string | null; body: string | null } | null;
   /** Enrutamiento por anuncio: si la conversación llegó de un anuncio con flujo activo, manda sobre las reglas genéricas. */
@@ -131,7 +139,7 @@ export function buildAgentSystemPrompt(input: {
 
   const agendaLines = input.agenda
     ? [
-        '- {"action":"offer_slots","reply":"..."} — ofrecer horarios para agendar (reply es solo la frase de entrada; los horarios los pone el sistema).',
+        '- {"action":"offer_slots","reply":"...","itemId":"<opcional>"} — ofrecer horarios para agendar (reply es solo la frase de entrada; los horarios los pone el sistema).',
         '- {"action":"book_slot","startUtc":"<uno de los horarios que el sistema ofreció, en ISO UTC>","reply":"..."} — agendar el horario que el cliente eligió.',
       ]
     : [];
@@ -141,10 +149,22 @@ export function buildAgentSystemPrompt(input: {
         .map((m) => ({ id: m.id, name: limpiarTextoDeAnuncio(m.name, 60) }))
         .filter((m) => m.name)
     : [];
+  // Los nombres del catálogo ya vienen en una línea y acotados (`buildCatalogIndex`).
+  const indice = input.catalogIndex && input.catalogIndex.items.length > 0 ? input.catalogIndex : null;
+  const catalogLine = indice
+    ? `ÍNDICE DEL CATÁLOGO (referencia: nombre · precio · duración · galería). Precios y duraciones son los oficiales: úsalos tal cual y no inventes otros; los detalles de cada uno salen del conocimiento del negocio.
+${renderCatalogIndex(indice)}`
+    : null;
+  const media = !!input.mediaActions && !!indice;
   const agendaRules = input.agenda
     ? [
         "- NUNCA escribas tú los horarios ni los inventes: usa offer_slots y el sistema pega los reales.",
         "- book_slot solo acepta un horario que el sistema ofreció antes en ESTA conversación. Si el cliente pide otro, vuelve a ofrecer con offer_slots.",
+        ...(indice
+          ? [
+              '- Si el cliente ya dijo QUÉ quiere agendar, pon en offer_slots su "itemId" (la referencia del índice del catálogo, p. ej. "s1"): así los horarios respetan lo que dura. Si cambia de servicio después de ver los horarios, vuelve a ofrecer con el nuevo itemId. Si no sabes qué quiere, pregúntaselo antes de ofrecer.',
+            ]
+          : []),
         ...(equipo.length > 0
           ? [
               `- Profesionales que atienden citas: ${equipo.map((m) => `${m.name} (staffId "${m.id}")`).join(", ")}.`,
@@ -165,6 +185,7 @@ export function buildAgentSystemPrompt(input: {
       : null,
     profile.greeting ? `Saludo sugerido para conversaciones nuevas: ${profile.greeting}` : null,
     ...anuncioLines,
+    catalogLine,
     `CONOCIMIENTO DEL NEGOCIO (tu única fuente de verdad; si algo no está aquí, NO lo inventes — di que lo confirmarás con el equipo o escala):\n${renderKbForPrompt(input.kb).text}`,
     `Etapas del pipeline disponibles: ${stageNames}`,
     [
@@ -176,12 +197,22 @@ export function buildAgentSystemPrompt(input: {
       '- {"action":"move_stage","stage":"<nombre exacto de etapa>","reply":"..."} — mover el lead (si el cliente espera respuesta, incluye reply).',
       '- {"action":"handoff","reason":"...","farewell":"..."} — escalar a un humano (farewell opcional para despedirte).',
       ...agendaLines,
+      ...(media
+        ? [
+            '- {"action":"send_media","itemId":"<referencia del índice con galería>","count":1,"reply":"..."} — enviar fotos o videos de ese servicio u oferta (count de 1 a 3; reply opcional, sale antes).',
+          ]
+        : []),
       "Reglas duras:",
       "- Todo mensaje del cliente que no sea un cierre recibe respuesta: un saludo, un mensaje corto, raro o confuso, o un «hola, prueba» se contestan (saluda y ofrece ayuda). Nunca supongas que es una prueba o un error.",
       "- Si el cliente pide hablar con una persona/humano/asesor → handoff.",
       "- Si la pregunta NO está cubierta por el conocimiento → NO inventes: responde que lo confirmarás o escala.",
       "- Si detectas intención clara de compra → move_stage a la etapa abierta que mejor represente a un cliente interesado (por ejemplo «Contactado» o «Interesado», según las etapas disponibles) y confirma al cliente.",
       ...agendaRules,
+      ...(media
+        ? [
+            "- send_media solo para un ítem del índice que diga «en galería», cuando el cliente pide ver fotos o videos o le ayudarían a decidir. No describas imágenes que no enviaste ni prometas otras: el sistema envía las de la galería.",
+          ]
+        : []),
       // Mejora 10 — Notas de voz, fotos y documentos llegan como marcadores entre corchetes.
       MEDIA_GUIDELINES,
       "- JSON puro, sin markdown ni texto adicional.",

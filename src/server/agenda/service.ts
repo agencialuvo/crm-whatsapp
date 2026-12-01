@@ -11,10 +11,12 @@ import {
   type SlotTarget,
 } from "@/server/agenda/availability";
 import { getSettings, type CalendarSettings } from "@/server/agenda/settings";
+import { itemDurationMinutes } from "@/server/agenda/item-duration";
 import {
   clearOffers,
   findOffered,
   getOffers,
+  offerTargetOf,
   replaceOffers,
   type OfferedSlot,
 } from "@/server/agenda/offers";
@@ -167,13 +169,26 @@ export async function createSessionBooking(input: {
       );
     }
     const offers = await getOffers(input.organizationId, input.conversationId);
-    if (!findOffered(offers, input.startUtc)) {
+    const offered = findOffered(offers, input.startUtc);
+    if (!offered) {
       throw new BookingError(
         "slot_not_offered",
         "Ese horario no se ofreció en esta conversación",
         offers
       );
     }
+    // Etapa 2.2 — Se reserva la MISMA cita para la que se calculó el hueco: su servicio u oferta y su duración
+    // (y su profesional, si se pidió al ofrecer). Lo que diga quien reserva no lo cambia.
+    const ofrecida = offerTargetOf(offered);
+    if (ofrecida && (ofrecida.serviceId || ofrecida.comboId || ofrecida.durationMinutes)) {
+      input = {
+        ...input,
+        serviceId: ofrecida.serviceId,
+        comboId: ofrecida.comboId,
+        durationMinutes: ofrecida.durationMinutes ?? undefined,
+      };
+    }
+    if (ofrecida?.staffId) input = { ...input, staffId: ofrecida.staffId };
   }
 
   const leadRows = await db
@@ -188,10 +203,15 @@ export async function createSessionBooking(input: {
     )
     .limit(1);
 
-  // La cita dura lo que dura su servicio u oferta (todas las franjas que abarca tienen que estar libres).
+  // 0104 / Etapa 2.2 — Una cita NUEVA solo con un servicio u oferta de este negocio que se ofrezca (activo y,
+  // si es servicio, no archivado). Las citas que ya lo tenían siguen intactas y se pueden cobrar.
+  await assertBookableItem(input.organizationId, input);
+
+  // La cita dura lo que dura su servicio u oferta (todas las franjas que abarca tienen que estar libres): la
+  // misma regla con la que se calcularon los huecos (`itemDurationMinutes`).
   const durationMinutes =
     input.durationMinutes ??
-    (await itemDuration(input.organizationId, input.serviceId, input.comboId)) ??
+    (await itemDurationMinutes(db, input.organizationId, input)) ??
     settings.slotMinutes;
   const target: SlotTarget = {
     durationMinutes,
@@ -894,7 +914,16 @@ async function refreshOffer(
     label: s.label,
   }));
   if (conversationId && offers.length > 0) {
-    await replaceOffers(organizationId, conversationId, offers).catch((err) => {
+    const t = opts.target;
+    const target = t
+      ? {
+          serviceId: t.serviceId ?? null,
+          comboId: t.comboId ?? null,
+          durationMinutes: t.durationMinutes ?? null,
+          staffId: t.staffId ?? null,
+        }
+      : null;
+    await replaceOffers(organizationId, conversationId, offers, target).catch((err) => {
       console.warn(`[agenda] no pude registrar la nueva oferta: ${err}`);
     });
   }
@@ -964,27 +993,33 @@ export async function lockAgenda(
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`agenda:${organizationId}`}))`);
 }
 
-/** Cuánto dura el servicio u oferta de la cita (`null` si no tiene duración o no se pidió ninguno). */
-async function itemDuration(
+/**
+ * Una cita NUEVA solo se agenda con un servicio u oferta de este negocio que se siga ofreciendo: activo y, si es
+ * servicio, ni archivado (0104) ni el comodín «Otro». Sin servicio ni oferta no hay nada que validar.
+ */
+async function assertBookableItem(
   organizationId: string,
-  serviceId: string | null | undefined,
-  comboId: string | null | undefined
-): Promise<number | null> {
-  if (!serviceId && !comboId) return null;
+  item: { serviceId?: string | null; comboId?: string | null }
+): Promise<void> {
   const db = getDb();
-  const rows = serviceId
-    ? await db
-        .select({ minutes: schema.service.durationMinutes })
-        .from(schema.service)
-        .where(scoped(schema.service.organizationId, organizationId, eq(schema.service.id, serviceId)))
-        .limit(1)
-    : await db
-        .select({ minutes: schema.combo.durationMinutes })
-        .from(schema.combo)
-        .where(scoped(schema.combo.organizationId, organizationId, eq(schema.combo.id, comboId!)))
-        .limit(1);
-  const minutes = rows[0]?.minutes;
-  return minutes && minutes > 0 ? minutes : null;
+  if (item.serviceId) {
+    const [row] = await db
+      .select({ active: schema.service.active, deletedAt: schema.service.deletedAt, isOther: schema.service.isOther })
+      .from(schema.service)
+      .where(scoped(schema.service.organizationId, organizationId, eq(schema.service.id, item.serviceId)))
+      .limit(1);
+    if (!row || row.isOther) throw new BookingError("invalid", "Ese servicio no existe.");
+    if (row.deletedAt) throw new BookingError("invalid", "Ese servicio fue eliminado y ya no se puede agendar.");
+    if (!row.active) throw new BookingError("invalid", "Ese servicio está desactivado y no se puede agendar.");
+  } else if (item.comboId) {
+    const [row] = await db
+      .select({ active: schema.combo.active })
+      .from(schema.combo)
+      .where(scoped(schema.combo.organizationId, organizationId, eq(schema.combo.id, item.comboId)))
+      .limit(1);
+    if (!row) throw new BookingError("invalid", "Esa oferta no existe.");
+    if (!row.active) throw new BookingError("invalid", "Esa oferta está desactivada y no se puede agendar.");
+  }
 }
 
 /** Citas que ocupan agenda de verdad. */

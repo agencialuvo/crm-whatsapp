@@ -5,6 +5,8 @@ import Link from "next/link";
 import { Cable, Plus, Sparkles, Trash2 } from "lucide-react";
 import { BrainStatusCard } from "@/components/agent/brain-status-card";
 import { IgnoredNumbersCard } from "@/components/agent/ignored-numbers-card";
+import { PacingCard, type StoredPacing } from "@/components/agent/pacing-card";
+import type { AgentPacing, AgentPacingInput } from "@/lib/agent/pacing";
 import {
   externalAnswerLabel,
   externalAnswering,
@@ -58,6 +60,9 @@ async function errorDeRespuesta(res: Response | null, porDefecto: string): Promi
 
 export function AgentClient({ canConfigure = false }: { canConfigure?: boolean } = {}) {
   const [profile, setProfile] = useState<Profile | null>(null);
+  // Ritmo de respuesta: lo guardado (`null` = por defecto) y lo que vale por defecto hoy.
+  const [pacing, setPacing] = useState<StoredPacing>({ replyCoalesceMs: null, replyPartPauseMs: null, typingIndicator: null });
+  const [pacingDefaults, setPacingDefaults] = useState<AgentPacing | null>(null);
   const [aiConfigured, setAiConfigured] = useState(true);
   const [aiMensaje, setAiMensaje] = useState<string | null>(null);
   const [entries, setEntries] = useState<KbEntry[]>([]);
@@ -84,6 +89,8 @@ export function AgentClient({ canConfigure = false }: { canConfigure?: boolean }
     ]).catch(() => [null, null, null]);
     if (p) {
       setProfile(p.profile);
+      if (p.pacing) setPacing(p.pacing);
+      setPacingDefaults(p.pacingDefaults ?? null);
       setAiConfigured(p.aiConfigured);
       setAiMensaje(p.aiMensaje ?? null);
     }
@@ -109,7 +116,7 @@ export function AgentClient({ canConfigure = false }: { canConfigure?: boolean }
   }
 
   /** Devuelve si se guardó: el formulario no se reinicia ante un error. */
-  async function saveProfile(patch: Partial<Profile>): Promise<boolean> {
+  async function saveProfile(patch: Partial<Profile> | AgentPacingInput): Promise<boolean> {
     setSaveError(null);
     setSaved(false);
     const res = await fetch("/api/agent/profile", {
@@ -216,6 +223,10 @@ export function AgentClient({ canConfigure = false }: { canConfigure?: boolean }
           canEdit={canConfigure}
           onChanged={() => void refetch()}
         />
+      </div>
+
+      <div className="px-4 pb-4 sm:px-6 sm:pb-6">
+        <PacingCard pacing={pacing} defaults={pacingDefaults} canEdit={canConfigure} onSave={saveProfile} />
       </div>
 
       {/* Una excepción, no el trabajo de todos los días: plegada, al final. */}

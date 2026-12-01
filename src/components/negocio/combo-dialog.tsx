@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { MediaImageField, type ImagenElegida } from "@/components/medios/media-picker";
+import { CatalogGalleryField, galleryChanged } from "@/components/negocio/catalog-gallery-field";
 import { DurationInput, Field, fieldErrors, MoneyInput, toInt } from "@/components/negocio/fields";
 import { Modal, ModalFooter } from "@/components/negocio/modal";
 import { StaffSelect, staffIdsToSend, type StaffOption } from "@/components/negocio/staff-select";
@@ -39,6 +40,9 @@ export function ComboDialog({
   const [image, setImage] = useState<ImagenElegida | null>(
     item?.imageMediaId && item.imageUrl ? { id: item.imageMediaId, url: item.imageUrl } : null
   );
+  // 0106 — Galería del agente (aparte de la portada). Solo se manda si cambió: así guardar otro campo no la reescribe.
+  const [gallery, setGallery] = useState(item?.gallery ?? []);
+  const initialGallery = item?.gallery ?? [];
   const [name, setName] = useState(item?.name ?? "");
   // Sin detallar (lo normal) lo dan todos; con la casilla se eligen uno por uno.
   const [staffEnabled, setStaffEnabled] = useState((item?.staffIds.length ?? 0) > 0);
@@ -66,6 +70,7 @@ export function ComboDialog({
       active,
       imageMediaId: image?.id ?? null,
       staffIds: staffToSend.staffIds,
+      ...(galleryChanged(gallery, initialGallery) && { galleryMediaIds: gallery.map((g) => g.mediaId) }),
     });
     if (!parsed.success || staffToSend.error) {
       setErrors({
@@ -104,6 +109,15 @@ export function ComboDialog({
           onChange={setImage}
           disabled={busy}
           error={errors.imageMediaId}
+        />
+
+        <CatalogGalleryField
+          id="cmb-gallery"
+          value={gallery}
+          onChange={setGallery}
+          initialIds={initialGallery.map((g) => g.mediaId)}
+          disabled={busy}
+          error={errors.galleryMediaIds}
         />
 
         <Field label="Nombre" required htmlFor="cmb-name" error={errors.name}>

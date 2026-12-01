@@ -144,6 +144,10 @@ export const envSchema = z.object({
   GOOGLE_CALENDAR_WATCH: z.string().optional(),
   ALLOW_SIGNUP: z.string().optional(),
   AGENT_COALESCE_MS: z.coerce.number().int().min(0).default(6000),
+  // 0106 — Respaldo del ritmo del agente cuando el negocio no lo fijó (Ajustes del agente). Pausa entre los
+  // mensajes de una respuesta partida (ms) y «escribiendo…» (true/1/on). Por defecto: sin pausa ni indicador.
+  AGENT_PART_PAUSE_MS: z.coerce.number().int().min(0).max(5000).default(0),
+  AGENT_TYPING_INDICATOR: z.string().optional(),
   WA_MOCK_ENABLED: z.string().optional(),
   // API key de un cerebro externo que conduzca la conversación por /api/bot/*.
   // Sin ella, toda esa superficie responde 401.

@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -168,11 +169,21 @@ export const service = pgTable(
      * crea la primera venta y NUNCA aparece en el catálogo.
      */
     isOther: boolean("is_other").notNull().default(false),
+    /**
+     * 0104 — Eliminado CON historial (ventas, ítems o citas): queda ARCHIVADO en vez de borrarse, porque las
+     * ventas lo referencian. Archivado = `deleted_at` no nulo (y `active = false`): no sale en el catálogo ni
+     * en ningún selector, no se vende ni se agenda de nuevo, y en el historial se muestra «Servicio sin
+     * nombre». El nombre original se conserva aquí solo para auditoría. Montos y comisiones no cambian.
+     */
+    deletedAt: timestamp("deleted_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
     index("service_org_idx").on(t.organizationId, t.active),
+    // 0106 — Destino de las claves compuestas `(organization_id, service_id)`: la base misma impide enlazar algo de
+    // otro negocio (la galería). `id` ya es único, así que nunca choca con datos existentes.
+    uniqueIndex("service_org_id_uq").on(t.organizationId, t.id),
     uniqueIndex("service_org_other_uq").on(t.organizationId).where(sql`${t.isOther}`),
     check("service_price_nonneg", sql`${t.priceCents} >= 0`),
     check("service_price_mode", sql`${t.priceMode} in ('fixed', 'variable')`),
@@ -211,6 +222,8 @@ export const combo = pgTable(
   },
   (t) => [
     index("combo_org_idx").on(t.organizationId, t.active),
+    // 0106 — Igual que `service_org_id_uq`: destino de la clave compuesta de `combo_media`.
+    uniqueIndex("combo_org_id_uq").on(t.organizationId, t.id),
     uniqueIndex("combo_org_keyword_uq")
       .on(t.organizationId, t.keywordTrigger)
       .where(sql`${t.keywordTrigger} is not null`),
@@ -1710,6 +1723,8 @@ export const mediaLibraryItem = pgTable(
   },
   (t) => [
     index("media_library_item_org_idx").on(t.organizationId, t.createdAt),
+    // 0106 — Destino de las claves compuestas de las galerías: un medio solo se enlaza dentro de SU negocio.
+    uniqueIndex("media_library_item_org_id_uq").on(t.organizationId, t.id),
     // Lo que el trabajo de optimización busca: solo lo que está en proceso.
     index("media_library_item_variant_processing_idx").on(t.variantStatus).where(sql`${t.variantStatus} = 'processing'`),
     check("media_library_item_size_pos", sql`${t.sizeBytes} > 0`),
@@ -1722,6 +1737,79 @@ export const mediaLibraryItem = pgTable(
       "media_library_item_variant_ready_ck",
       sql`${t.variantStatus} <> 'ready' or (${t.variantStorageKey} is not null and ${t.variantSizeBytes} is not null and ${t.variantMimeType} is not null)`
     ),
+  ]
+);
+
+/**
+ * 0106 — Galería de un servicio u oferta: hasta 6 medios de la biblioteca, en orden. Solo ENLAZA (el archivo no se
+ * copia) y es aparte de la portada (`image_media_id`). Reglas protegidas en la base, no solo en el código:
+ *  - tope de 6: `sort_order` entre 0 y 5 y único por servicio u oferta (no caben más filas);
+ *  - un mismo medio no se repite en una galería (clave primaria);
+ *  - aislamiento por negocio: las claves foráneas son COMPUESTAS `(organization_id, …)`, así que la base rechaza
+ *    enlazar el servicio o el medio de otro negocio aunque el código se salte `scoped()`;
+ *  - borrar el negocio, el servicio u oferta, o el medio borra el enlace (cascada). Borrar un medio en uso lo frena
+ *    antes `usosDeMedio` (`src/server/medios/store.ts`); la cascada es la red de seguridad.
+ * Un servicio ARCHIVADO (0104) conserva sus filas, pero no cuentan como uso del medio.
+ * Reglas puras (tope, tipos, orden): `src/lib/salon/catalog-media.ts`.
+ */
+export const serviceMedia = pgTable(
+  "service_media",
+  {
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    serviceId: text("service_id").notNull(),
+    mediaId: text("media_id").notNull(),
+    /** Posición en la galería, 0..5 (0 = la primera). */
+    sortOrder: smallint("sort_order").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.serviceId, t.mediaId] }),
+    uniqueIndex("service_media_order_uq").on(t.serviceId, t.sortOrder),
+    index("service_media_org_media_idx").on(t.organizationId, t.mediaId),
+    check("service_media_order_ck", sql`${t.sortOrder} between 0 and 5`),
+    foreignKey({
+      name: "service_media_service_fk",
+      columns: [t.organizationId, t.serviceId],
+      foreignColumns: [service.organizationId, service.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "service_media_media_fk",
+      columns: [t.organizationId, t.mediaId],
+      foreignColumns: [mediaLibraryItem.organizationId, mediaLibraryItem.id],
+    }).onDelete("cascade"),
+  ]
+);
+
+/** Igual que `service_media`, para las ofertas. */
+export const comboMedia = pgTable(
+  "combo_media",
+  {
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    comboId: text("combo_id").notNull(),
+    mediaId: text("media_id").notNull(),
+    /** Posición en la galería, 0..5 (0 = la primera). */
+    sortOrder: smallint("sort_order").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.comboId, t.mediaId] }),
+    uniqueIndex("combo_media_order_uq").on(t.comboId, t.sortOrder),
+    index("combo_media_org_media_idx").on(t.organizationId, t.mediaId),
+    check("combo_media_order_ck", sql`${t.sortOrder} between 0 and 5`),
+    foreignKey({
+      name: "combo_media_combo_fk",
+      columns: [t.organizationId, t.comboId],
+      foreignColumns: [combo.organizationId, combo.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "combo_media_media_fk",
+      columns: [t.organizationId, t.mediaId],
+      foreignColumns: [mediaLibraryItem.organizationId, mediaLibraryItem.id],
+    }).onDelete("cascade"),
   ]
 );
 
@@ -1937,10 +2025,31 @@ export const agentProfile = pgTable(
     instructions: text("instructions"),
     escalationRules: text("escalation_rules"),
     greeting: text("greeting"),
+    /**
+     * 0106 — Ritmo de respuesta por negocio. `null` = el valor del entorno (`AGENT_COALESCE_MS`,
+     * `AGENT_PART_PAUSE_MS`, `AGENT_TYPING_INDICATOR`); ver `resolveAgentPacing` en `src/lib/agent/pacing.ts`.
+     * Cuánto se espera a que el cliente termine su ráfaga antes de contestar (ms).
+     */
+    replyCoalesceMs: integer("reply_coalesce_ms"),
+    /** Pausa entre los mensajes de una respuesta partida (ms). */
+    replyPartPauseMs: integer("reply_part_pause_ms"),
+    /** Mostrar «escribiendo…» mientras el agente prepara la respuesta (solo WhatsApp). */
+    typingIndicator: boolean("typing_indicator"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("agent_profile_org_uq").on(t.organizationId)]
+  (t) => [
+    uniqueIndex("agent_profile_org_uq").on(t.organizationId),
+    // Los mismos rangos que `AGENT_PACING_LIMITS` (src/lib/agent/pacing.ts).
+    check(
+      "agent_profile_reply_coalesce_ck",
+      sql`${t.replyCoalesceMs} is null or ${t.replyCoalesceMs} between 0 and 20000`
+    ),
+    check(
+      "agent_profile_reply_part_pause_ck",
+      sql`${t.replyPartPauseMs} is null or ${t.replyPartPauseMs} between 0 and 5000`
+    ),
+  ]
 );
 
 export const kbEntry = pgTable(
@@ -2263,6 +2372,15 @@ export const offeredSlot = pgTable(
     startUtc: timestamp("start_utc").notNull(),
     /** La etiqueta EXACTA que se le mostró al cliente. */
     label: text("label").notNull(),
+    /**
+     * 0105 (Etapa 2.2) — Para QUÉ cita se calculó el hueco: su servicio u oferta, su duración real y su
+     * profesional (si se pidió). Reservarlo usa esto, no lo que diga el modelo en el turno de la reserva. Todo
+     * nulo en una oferta sin servicio (franja estándar) o anterior a la 0105.
+     */
+    serviceId: text("service_id").references(() => service.id, { onDelete: "set null" }),
+    comboId: text("combo_id").references(() => combo.id, { onDelete: "set null" }),
+    durationMinutes: integer("duration_minutes"),
+    staffId: text("staff_id").references(() => staff.id, { onDelete: "set null" }),
     offeredAt: timestamp("offered_at").notNull().defaultNow(),
   },
   (t) => [index("offered_slot_conv_idx").on(t.conversationId, t.startUtc)]

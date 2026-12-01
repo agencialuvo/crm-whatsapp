@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
@@ -194,7 +194,8 @@ export async function importServices(organizationId: string, rows: SheetRow[]): 
     db
       .select({ name: schema.service.name })
       .from(schema.service)
-      .where(scoped(schema.service.organizationId, organizationId)),
+      // 0104: un servicio eliminado (archivado) no ocupa su nombre.
+      .where(scoped(schema.service.organizationId, organizationId, isNull(schema.service.deletedAt))),
     db
       .select({ name: schema.combo.name, keyword: schema.combo.keywordTrigger })
       .from(schema.combo)

@@ -729,6 +729,27 @@
       "when": 1795808232147,
       "tag": "0103_birthday_rescue_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1796135670451,
+      "tag": "0104_service_deleted_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1796138804311,
+      "tag": "0105_offered_slot_target",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1796140624547,
+      "tag": "0106_catalog_media_and_agent_pacing",
+      "breakpoints": true
     }
   ]
 }

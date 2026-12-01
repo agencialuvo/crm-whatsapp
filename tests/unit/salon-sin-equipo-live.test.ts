@@ -22,7 +22,8 @@ describe.skipIf(!live)("ventas sin equipo y precio variable contra Postgres", ()
   let eq: (typeof import("drizzle-orm"))["eq"];
   let sales: typeof import("@/server/business/sales-service");
   let period: typeof import("@/server/analytics/period");
-  let aiCtx: typeof import("@/server/ai/barbershop-context");
+  let aiCtx: typeof import("@/server/ai/catalog-index");
+  let renderIndex: (typeof import("@/lib/agent/catalog-index"))["renderCatalogIndex"];
 
   const tag = Date.now().toString(36);
   const org = `org_sl${tag}`;
@@ -45,7 +46,8 @@ describe.skipIf(!live)("ventas sin equipo y precio variable contra Postgres", ()
     schema = m.schema;
     sales = await import("@/server/business/sales-service");
     period = await import("@/server/analytics/period");
-    aiCtx = await import("@/server/ai/barbershop-context");
+    aiCtx = await import("@/server/ai/catalog-index");
+    ({ renderCatalogIndex: renderIndex } = await import("@/lib/agent/catalog-index"));
     ({ saleInputSchema, saleEditSchema } = await import("@/lib/salon/schemas"));
     await db.insert(schema.organization).values({ id: org, name: `Sin equipo live ${tag}` });
     await db.insert(schema.service).values([
@@ -130,8 +132,8 @@ describe.skipIf(!live)("ventas sin equipo y precio variable contra Postgres", ()
     expect(solo.rows.every((x) => x.staffId === staffId)).toBe(true);
   });
 
-  it("el contexto de IA dice «Precio a consultar» para el variable y no lista «Otro»", async () => {
-    const ctx = await aiCtx.getBarbershopAiContext(org);
+  it("el índice del catálogo del agente dice «Precio a consultar» para el variable y no lista «Otro»", async () => {
+    const ctx = renderIndex(await aiCtx.loadCatalogIndex(org));
     expect(ctx).toContain("Asesoría a medida");
     expect(ctx).toContain("Precio a consultar");
     expect(ctx).not.toMatch(/\bOtro\b/);

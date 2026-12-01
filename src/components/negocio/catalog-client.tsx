@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Eye, ImageIcon, Pencil, Plus, Scissors, Tag, Trash2, Upload, X } from "lucide-react";
+import { Eye, ImageIcon, Images, Pencil, Plus, Scissors, Tag, Trash2, Upload, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTablePagination, DataTableToolbar } from "@/components/ui/data-table-pagination";
@@ -21,6 +21,17 @@ import { durationLabel, money, priceLabel } from "@/lib/salon/format";
 import type { ComboDto, ServiceDto, StaffDto } from "@/lib/salon/types";
 import { cn } from "@/lib/utils";
 import { PAGE_CONTAINER } from "@/lib/page-container";
+import { SearchSelect } from "@/components/ui/search-select";
+import {
+  byCatalogStatus,
+  CATALOG_STATUS_LABELS,
+  CATALOG_STATUSES,
+  countByCatalogStatus,
+  type CatalogStatus,
+} from "@/lib/salon/catalog-status";
+
+/** 0104 — Qué pasará al eliminar un servicio (lo calcula el servidor antes de confirmar). */
+type RemovalImpact = { sales: number; bookings: number; upcomingBookings: number; action: "delete" | "archive" };
 
 type Tab = "servicios" | "combos";
 
@@ -60,15 +71,20 @@ export function CatalogClient({ currency }: { currency: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   // Búsqueda local e inmediata sobre lo ya cargado (una sola, de la pestaña a la vista).
   const [query, setQuery] = useState("");
+  // 0104 — Servicios: por defecto solo los activos; los desactivados, con el filtro.
+  const [status, setStatus] = useState<CatalogStatus>("activos");
+  const statusCounts = useMemo(() => countByCatalogStatus(services ?? NONE), [services]);
+  // Qué pasará al eliminar el servicio del diálogo: `null` mientras se consulta (o si falló).
+  const [impact, setImpact] = useState<RemovalImpact | null>(null);
   const filteredServices = useMemo(
-    () => (services ?? NONE).filter((s) => matchesQuery(query, { text: [s.name] })),
-    [services, query]
+    () => byCatalogStatus(services ?? NONE, status).filter((s) => matchesQuery(query, { text: [s.name] })),
+    [services, query, status]
   );
   const filteredCombos = useMemo(
     () => (combos ?? NONE).filter((c) => matchesQuery(query, { text: [c.name, c.keywordTrigger] })),
     [combos, query]
   );
-  const serviceTable = useDataTable(filteredServices, { view: "servicios", resetKey: query });
+  const serviceTable = useDataTable(filteredServices, { view: "servicios", resetKey: `${query}|${status}` });
   const comboTable = useDataTable(filteredCombos, { view: "ofertas", resetKey: query });
 
   const load = useCallback(async () => {
@@ -101,6 +117,11 @@ export function CatalogClient({ currency }: { currency: string }) {
           { method: "PATCH", json: { active } }
         );
         setServices((prev) => prev?.map((s) => (s.id === id ? service : s)) ?? prev);
+        setNotice(
+          active
+            ? `«${service.name}» se activó: vuelve a ofrecerse.`
+            : `«${service.name}» se desactivó: ya no se ofrece. Lo encuentras en «Desactivados».`
+        );
       } else {
         const { combo } = await apiFetch<{ combo: ComboDto }>(`/api/negocio/ofertas/${id}`, {
           method: "PATCH",
@@ -117,7 +138,16 @@ export function CatalogClient({ currency }: { currency: string }) {
 
   async function remove(target: Removal) {
     const base = target.kind === "service" ? "servicios" : "ofertas";
-    await apiFetch(`/api/negocio/${base}/${target.item.id}`, { method: "DELETE" });
+    const res = await apiFetch<{ action?: "deleted" | "archived" }>(`/api/negocio/${base}/${target.item.id}`, {
+      method: "DELETE",
+    });
+    if (target.kind === "service") {
+      setNotice(
+        res.action === "archived"
+          ? `«${target.item.name}» tenía historial: quedó eliminado del catálogo y en Caja se verá como «Servicio sin nombre». Montos y comisiones no cambian.`
+          : `«${target.item.name}» se eliminó.`
+      );
+    }
     setSelected((prev) => {
       const next = new Set(prev);
       next.delete(target.item.id);
@@ -130,6 +160,23 @@ export function CatalogClient({ currency }: { currency: string }) {
     }
   }
 
+  // 0104 — Al abrir «Eliminar» de un servicio, el servidor dice si se borrará o se archivará.
+  useEffect(() => {
+    setImpact(null);
+    if (removal?.kind !== "service") return;
+    let alive = true;
+    apiFetch<{ impact: RemovalImpact }>(`/api/negocio/servicios/${removal.item.id}`)
+      .then((r) => {
+        if (alive) setImpact(r.impact);
+      })
+      .catch(() => {
+        // Sin el detalle, el diálogo explica las dos posibilidades; eliminar funciona igual.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [removal]);
+
   const pageRows = tab === "servicios" ? serviceTable.rows : comboTable.rows;
   const allOnPage = pageRows.length > 0 && pageRows.every((x) => selected.has(x.id));
   const someOnPage = pageRows.some((x) => selected.has(x.id));
@@ -139,6 +186,7 @@ export function CatalogClient({ currency }: { currency: string }) {
   function selectTab(next: Tab) {
     setTab(next);
     setQuery("");
+    setStatus("activos");
     setSelected(new Set());
     setNotice(null);
   }
@@ -170,13 +218,18 @@ export function CatalogClient({ currency }: { currency: string }) {
 
   async function removeSelected() {
     const base = tab === "servicios" ? "servicios" : "ofertas";
-    const res = await apiFetch<{ deleted: number; deactivated: number; missing: number }>(
+    const res = await apiFetch<{ deleted: number; deactivated: number; archived?: number; missing: number }>(
       `/api/negocio/${base}/eliminar`,
       { method: "POST", json: { ids: [...selected] } }
     );
     setSelected(new Set());
     const parts: string[] = [];
     if (res.deleted > 0) parts.push(`${res.deleted} ${res.deleted === 1 ? "se eliminó" : "se eliminaron"}`);
+    const archived = res.archived ?? 0;
+    if (archived > 0)
+      parts.push(
+        `${archived} con historial ${archived === 1 ? "quedó eliminado" : "quedaron eliminados"} del catálogo (en Caja se ${archived === 1 ? "verá" : "verán"} como «Servicio sin nombre»; montos y comisiones no cambian)`
+      );
     if (res.deactivated > 0)
       parts.push(
         `${res.deactivated} con ventas ${res.deactivated === 1 ? "se desactivó" : "se desactivaron"} (el historial de Caja se conserva)`
@@ -213,6 +266,22 @@ export function CatalogClient({ currency }: { currency: string }) {
           ariaLabel={tab === "servicios" ? "Buscar servicios" : "Buscar ofertas"}
           className="min-w-[14rem] flex-1"
         />
+        {tab === "servicios" && (
+          <SearchSelect
+            value={status}
+            onChange={(v) => {
+              setStatus((v || "activos") as CatalogStatus);
+              setSelected(new Set());
+            }}
+            options={CATALOG_STATUSES.map((st) => ({
+              value: st,
+              label: `${CATALOG_STATUS_LABELS[st]} (${statusCounts[st]})`,
+            }))}
+            ariaLabel="Ver servicios activos o desactivados"
+            searchPlaceholder="Buscar…"
+            className="w-44"
+          />
+        )}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={() => setBulkOpen(true)}>
             <Upload className="h-4 w-4" aria-hidden />
@@ -287,7 +356,15 @@ export function CatalogClient({ currency }: { currency: string }) {
         <ListSkeleton />
       ) : tab === "servicios" ? (
         services && services.length > 0 && filteredServices.length === 0 ? (
-          <NoResults />
+          <NoResults
+            text={
+              query.trim()
+                ? undefined
+                : status === "desactivados"
+                  ? "No hay servicios desactivados."
+                  : "No hay servicios activos. Revisa «Desactivados»."
+            }
+          />
         ) : services && services.length > 0 ? (
           <>
           <DataTableToolbar {...serviceTable.pagination} noun={{ one: "servicio", other: "servicios" }} />
@@ -324,6 +401,7 @@ export function CatalogClient({ currency }: { currency: string }) {
                       >
                         {staffPreview({ kind: "service", id: s.id, staffIds: s.staffIds }, staff)}
                       </p>
+                      <GalleryBadge count={s.gallery.length} />
                     </div>
                   </div>
                 </td>
@@ -413,6 +491,7 @@ export function CatalogClient({ currency }: { currency: string }) {
                     >
                       {staffPreview({ kind: "combo", id: c.id, staffIds: c.staffIds }, staff)}
                     </p>
+                    <GalleryBadge count={c.gallery.length} />
                   </div>
                 </div>
               </td>
@@ -527,11 +606,19 @@ export function CatalogClient({ currency }: { currency: string }) {
           message={
             <div className="space-y-2">
               <p>¿Eliminar {countLabel}?</p>
-              <p>
-                Los que nunca se han vendido se eliminan por completo y no se puede deshacer. Los que ya
-                tienen ventas no se pueden borrar sin perder el historial de Caja: se desactivan (dejan de
-                ofrecerse y todo se conserva).
-              </p>
+              {tab === "servicios" ? (
+                <p>
+                  Los que no tienen ventas ni citas se eliminan por completo. Los que ya tienen historial
+                  quedan eliminados del catálogo, pero sus ventas se conservan: en Caja se verán como
+                  «Servicio sin nombre» y ningún monto ni comisión cambia. No se puede deshacer.
+                </p>
+              ) : (
+                <p>
+                  Las que nunca se han vendido se eliminan por completo y no se puede deshacer. Las que ya
+                  tienen ventas no se pueden borrar sin perder el historial de Caja: se desactivan (dejan de
+                  ofrecerse y todo se conserva).
+                </p>
+              )}
             </div>
           }
           confirmLabel={`Eliminar ${countLabel}`}
@@ -544,9 +631,13 @@ export function CatalogClient({ currency }: { currency: string }) {
         <ConfirmDialog
           title={removal.kind === "service" ? "Eliminar servicio" : "Eliminar oferta"}
           message={
-            <>
-              ¿Eliminar <strong>{removal.item.name}</strong>? Esta acción no se puede deshacer.
-            </>
+            removal.kind === "service" ? (
+              <ServiceRemovalMessage name={removal.item.name} impact={impact} />
+            ) : (
+              <>
+                ¿Eliminar <strong>{removal.item.name}</strong>? Esta acción no se puede deshacer.
+              </>
+            )
           }
           confirmLabel="Eliminar"
           onClose={() => setRemoval(null)}
@@ -605,6 +696,49 @@ function TabButton({
         </span>
       )}
     </button>
+  );
+}
+
+/**
+ * 0104 — Lo que dice el diálogo al eliminar un servicio: si se BORRA (sin historial) o queda ARCHIVADO (con
+ * ventas o citas), y qué pasa con las citas que ya estaban agendadas.
+ */
+function ServiceRemovalMessage({ name, impact }: { name: string; impact: RemovalImpact | null }) {
+  if (!impact) {
+    return (
+      <p>
+        ¿Eliminar <strong>{name}</strong>? Comprobando si tiene ventas o citas…
+      </p>
+    );
+  }
+  if (impact.action === "delete") {
+    return (
+      <p>
+        ¿Eliminar <strong>{name}</strong>? No tiene ventas ni citas, así que se elimina por completo. Esta acción no
+        se puede deshacer.
+      </p>
+    );
+  }
+  const n = impact.upcomingBookings;
+  return (
+    <div className="space-y-2">
+      <p>
+        ¿Eliminar <strong>{name}</strong>? Ya tiene historial ({impact.sales} venta{impact.sales === 1 ? "" : "s"},{" "}
+        {impact.bookings} cita{impact.bookings === 1 ? "" : "s"}), así que no se borra: sale del catálogo y ya no se
+        podrá vender ni agendar.
+      </p>
+      <p>
+        En Caja y en los reportes se verá como <strong>«Servicio sin nombre»</strong>. Los montos cobrados, las
+        comisiones y los cierres de Caja no cambian.
+      </p>
+      {n > 0 && (
+        <p className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-warning-text">
+          Tiene {n} cita{n === 1 ? "" : "s"} agendada{n === 1 ? "" : "s"} a futuro: {n === 1 ? "esa cita sigue" : "esas citas siguen"} en
+          la agenda y se {n === 1 ? "podrá" : "podrán"} cobrar igual, pero el servicio ya no estará disponible para
+          citas ni ventas nuevas.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -736,10 +870,10 @@ function RowActions({
 }
 
 /** Hay datos, pero la búsqueda no encontró nada. */
-function NoResults() {
+function NoResults({ text = "No se encontraron resultados." }: { text?: string }) {
   return (
     <p className="rounded-md border border-dashed px-4 py-8 text-center text-sm text-text-2">
-      No se encontraron resultados.
+      {text}
     </p>
   );
 }
@@ -757,5 +891,16 @@ function ListSkeleton() {
         <div key={i} className="h-14 animate-pulse rounded-lg border bg-subtle" />
       ))}
     </div>
+  );
+}
+
+/** 0106 — Insignia discreta con cuántos medios tiene la galería del agente (nada si está vacía). */
+function GalleryBadge({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <Badge variant="secondary" className="mt-1 gap-1 text-[11px] font-normal" title="Galería del agente para WhatsApp">
+      <Images className="h-3 w-3" aria-hidden />
+      {count} {count === 1 ? "medio" : "medios"} en galería
+    </Badge>
   );
 }

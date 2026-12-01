@@ -13,6 +13,9 @@ import {
   type SlotUtc,
 } from "@/lib/time/slots";
 import { getSettings, type CalendarSettings } from "@/server/agenda/settings";
+import { itemDurationMinutes } from "@/server/agenda/item-duration";
+
+export { itemDurationMinutes };
 import {
   dayLoadMinutes,
   evaluateSlot,
@@ -308,9 +311,23 @@ export function bookableSlots(input: {
   return out.sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc));
 }
 
-/** Duración de la cita: la pedida o, sin ella, una franja. */
+/** Duración de la cita: la pedida o, sin ella, una franja. (`bookable` ya completó la del servicio u oferta.) */
 const durationOf = (target: SlotTarget, settings: CalendarSettings): number =>
   target.durationMinutes && target.durationMinutes > 0 ? target.durationMinutes : settings.slotMinutes;
+
+/**
+ * La duración real de la cita: la pedida; si no, la de su servicio u oferta; y solo si no hay ninguna, la
+ * franja estándar (`slotMinutes`, que aplica `durationOf`).
+ */
+export async function resolveSlotTarget<T extends SlotTarget>(
+  db: Reader,
+  organizationId: string,
+  target: T
+): Promise<T> {
+  if (target.durationMinutes && target.durationMinutes > 0) return target;
+  const minutes = await itemDurationMinutes(db, organizationId, target);
+  return minutes ? { ...target, durationMinutes: minutes } : target;
+}
 
 export async function computeAvailability(
   organizationId: string,
@@ -330,7 +347,8 @@ async function bookable(organizationId: string, opts?: AvailabilityOpts): Promis
   const candidates = buildCandidateSlots(settings, from, to);
   if (candidates.length === 0) return [];
 
-  const target: SlotTarget = opts ?? {};
+  // Etapa 2.2: con un servicio u oferta y sin duración pedida, la de su catálogo (no la franja estándar).
+  const target: SlotTarget = await resolveSlotTarget(opts?.db ?? getDb(), organizationId, opts ?? {});
   const snapshot = await loadSnapshot(opts?.db ?? getDb(), organizationId, {
     fromUtc: zonedWallClockToUtc(from, "00:00", tz) ?? new Date(0),
     toUtc:

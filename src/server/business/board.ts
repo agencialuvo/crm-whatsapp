@@ -1,6 +1,7 @@
 import { asc, eq, gte, inArray, lt } from "drizzle-orm";
 import { staffCanGive } from "@/lib/salon/providers";
 import { getDb, schema } from "@/lib/db";
+import { serviceNameSql } from "@/server/business/service-label-sql";
 import { scoped } from "@/lib/db/tenant";
 import type { BoardBooking, BoardDto, BoardSlot } from "@/lib/salon/types";
 import { hhmm, wallClock } from "@/lib/time/calendar";
@@ -180,7 +181,7 @@ export async function getBoard(
         contactBirthdayDay: schema.contact.birthdayDay,
         contactBirthdayMonth: schema.contact.birthdayMonth,
         saleId: schema.serviceSale.id,
-        serviceName: schema.service.name,
+        serviceName: serviceNameSql(),
         comboName: schema.combo.name,
       })
       .from(schema.booking)

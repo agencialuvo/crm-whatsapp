@@ -41,6 +41,11 @@ const agendaActions = [
     reply: z.string().optional(),
     /** Persona específica («con Ana»): el id que el prompt le dio. Sin él, cualquiera disponible. */
     staffId: z.string().min(1).optional(),
+    /**
+     * Etapa 2.2 — Qué servicio u oferta se agenda: la referencia corta que el prompt le dio (`s1`, `o2`). Con
+     * ella los horarios se calculan con su duración REAL; una referencia que no existe se ignora.
+     */
+    itemId: z.string().min(1).optional(),
   }),
   z.object({
     action: z.literal("book_slot"),
@@ -50,16 +55,32 @@ const agendaActions = [
   }),
 ] as const;
 
+/**
+ * Enviar fotos o videos de la galería de un servicio u oferta. El modelo solo dice QUÉ ítem (la referencia corta del
+ * índice del catálogo) y cuántos (1 a 3); qué archivos salen lo decide el servidor (`sendGalleryMedia`). Solo se
+ * registra en los turnos donde algún ítem del índice tiene galería que enviar.
+ */
+const mediaActions = [
+  z.object({
+    action: z.literal("send_media"),
+    itemId: z.string().min(1),
+    count: z.number().int().min(1).max(3).optional(),
+    reply: z.string().optional(),
+  }),
+] as const;
+
 export const AgentAction = z.discriminatedUnion("action", [
   ...baseActions,
   ...agendaActions,
+  ...mediaActions,
 ]);
 
-/** El esquema que se le exige al modelo en ESTE turno. */
-export function agentActionSchema(agenda: boolean) {
-  return agenda
-    ? AgentAction
-    : z.discriminatedUnion("action", [...baseActions]);
+/** El esquema que se le exige al modelo en ESTE turno: lo que no está encendido, el modelo ni puede nombrarlo. */
+export function agentActionSchema(agenda: boolean, media = false) {
+  if (agenda && media) return AgentAction;
+  if (agenda) return z.discriminatedUnion("action", [...baseActions, ...agendaActions]);
+  if (media) return z.discriminatedUnion("action", [...baseActions, ...mediaActions]);
+  return z.discriminatedUnion("action", [...baseActions]);
 }
 
 export type AgentActionType = z.infer<typeof AgentAction>;
@@ -83,7 +104,8 @@ export function degradeAction(action: AgentActionType): AgentActionType {
   if (
     action.action === "move_stage" ||
     action.action === "offer_slots" ||
-    action.action === "book_slot"
+    action.action === "book_slot" ||
+    action.action === "send_media"
   ) {
     return action.reply
       ? { action: "reply", text: action.reply }

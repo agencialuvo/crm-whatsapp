@@ -533,6 +533,11 @@ export async function sendLibraryMedia(input: {
   mediaId: string;
   caption?: string;
   automatico?: boolean;
+  /**
+   * Quién lo envía. `ai` = el agente (acción `send_media`): el mensaje queda con origen `ai` y la ventana se revisa
+   * como para la IA. Sin él, como siempre (operador o automatización).
+   */
+  origen?: "ai";
 }): Promise<SendResult> {
   const db = getDb();
   const m = schema.mediaLibraryItem;
@@ -548,7 +553,7 @@ export async function sendLibraryMedia(input: {
   if (!envio.ok) throw new SendError("meta_error", mensajeDeNoEnviable(envio.razon, envio.detalle));
   const kind = validateOutgoing(envio.mimeType, envio.sizeBytes);
 
-  const target = await prepareSend(input.conversationId, input.organizationId);
+  const target = await prepareSend(input.conversationId, input.organizationId, input.origen === "ai");
   const { credentials } = target;
   const sendCaps = capabilitiesFor(target.conversation.channel);
   if (!sendCaps.outboundMedia) {
@@ -578,7 +583,14 @@ export async function sendLibraryMedia(input: {
     conversationId: input.conversationId,
     consumo: { channel: target.conversation.channel },
     automatico: input.automatico,
-    fila: { type: kind, text: null, origin: "operator", mediaAssetId: asset.id, media: asset },
+    fila: {
+      type: kind,
+      text: null,
+      origin: input.origen ?? "operator",
+      aiGenerated: input.origen === "ai",
+      mediaAssetId: asset.id,
+      media: asset,
+    },
     estadoAlAceptar: "pending",
     enviar: async () => {
       const mandar = async (forceRefresh: boolean, rejectedWaMediaId?: string) => {

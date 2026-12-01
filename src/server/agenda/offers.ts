@@ -11,13 +11,37 @@ import { scoped } from "@/lib/db/tenant";
  * en cada ronda (la vigente es siempre la última) y se limpia al reservar.
  */
 
-export type OfferedSlot = { startUtc: string; label: string };
+export type OfferedSlot = { startUtc: string; label: string } & Partial<OfferTarget>;
 
-/** Reemplaza TODA la oferta de la conversación, en una transacción. */
+/**
+ * Etapa 2.2 — PARA QUÉ cita se calcularon los huecos ofrecidos: su servicio u oferta, su duración real y, si se
+ * pidió, su profesional. Reservar uno de esos huecos usa ESTE objetivo, no lo que diga el modelo en ese turno:
+ * así no se reserva un servicio de 90 min en un hueco calculado para uno de 30.
+ */
+export type OfferTarget = {
+  serviceId: string | null;
+  comboId: string | null;
+  durationMinutes: number | null;
+  staffId: string | null;
+};
+
+/** ¿La oferta guardó para qué cita era? (Una oferta de antes de la 0105 no lo sabe.) */
+export function offerTargetOf(slot: OfferedSlot): OfferTarget | null {
+  const t: OfferTarget = {
+    serviceId: slot.serviceId ?? null,
+    comboId: slot.comboId ?? null,
+    durationMinutes: slot.durationMinutes ?? null,
+    staffId: slot.staffId ?? null,
+  };
+  return t.serviceId || t.comboId || t.durationMinutes || t.staffId ? t : null;
+}
+
+/** Reemplaza TODA la oferta de la conversación, en una transacción. `target`: para qué cita se calculó. */
 export async function replaceOffers(
   organizationId: string,
   conversationId: string,
-  slots: OfferedSlot[]
+  slots: OfferedSlot[],
+  target?: Partial<OfferTarget> | null
 ): Promise<void> {
   const db = getDb();
   await db.transaction(async (tx) => {
@@ -38,6 +62,10 @@ export async function replaceOffers(
         conversationId,
         startUtc: new Date(s.startUtc),
         label: s.label,
+        serviceId: target?.serviceId ?? null,
+        comboId: target?.comboId ?? null,
+        durationMinutes: target?.durationMinutes ?? null,
+        staffId: target?.staffId ?? null,
       }))
     );
   });
@@ -52,6 +80,10 @@ export async function getOffers(
     .select({
       startUtc: schema.offeredSlot.startUtc,
       label: schema.offeredSlot.label,
+      serviceId: schema.offeredSlot.serviceId,
+      comboId: schema.offeredSlot.comboId,
+      durationMinutes: schema.offeredSlot.durationMinutes,
+      staffId: schema.offeredSlot.staffId,
     })
     .from(schema.offeredSlot)
     .where(
@@ -66,6 +98,10 @@ export async function getOffers(
   return rows.map((r) => ({
     startUtc: r.startUtc.toISOString(),
     label: r.label,
+    serviceId: r.serviceId,
+    comboId: r.comboId,
+    durationMinutes: r.durationMinutes,
+    staffId: r.staffId,
   }));
 }
 

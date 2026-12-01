@@ -1,9 +1,10 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
 import type { ComboInput, ServiceInput } from "@/lib/salon/schemas";
-import type { ComboDto, ServiceDto } from "@/lib/salon/types";
+import type { CatalogGalleryItemDto, ComboDto, ServiceDto } from "@/lib/salon/types";
+import { catalogGalleryMap, galleryOf, setCatalogGallery } from "@/server/business/catalog-media";
 import { comboStaffMap, serviceStaffMap } from "@/server/business/catalog-staff";
 import { assertImageOwned } from "@/server/business/refs";
 import {
@@ -19,9 +20,11 @@ import {
  * Cada servicio u oferta puede llevar una imagen de la biblioteca de Medios y
  * una lista de los profesionales que lo dan (sin lista = todo el equipo).
  *
- * Borrar es posible mientras nada lo haya vendido; si ya tiene ventas, la base
- * lo impide (las ventas son historia financiera) y la respuesta lo dice con un
- * 409 `in_use` para que la UI ofrezca DESACTIVAR, que es lo que corresponde.
+ * Servicios (0104): eliminar uno SIN historial lo borra; CON historial (ventas, ítems de venta o citas) lo
+ * ARCHIVA (`deleted_at`, `active = false`): las ventas lo siguen referenciando, así que no se toca ni un monto
+ * ni una comisión; en el historial se muestra «Servicio sin nombre». Un archivado no aparece en el catálogo ni
+ * se puede editar, reactivar, vender ni agendar. Ofertas: si ya tienen ventas, la base impide borrarlas y la
+ * respuesta lo dice con un 409 `in_use` para que la UI ofrezca desactivarlas.
  */
 
 type ServiceRow = typeof schema.service.$inferSelect;
@@ -33,7 +36,7 @@ function imageUrlOf(mediaId: string | null): string | null {
   return mediaId ? `/api/medios/${mediaId}/archivo` : null;
 }
 
-function toServiceDto(r: ServiceRow, staffIds: string[]): ServiceDto {
+function toServiceDto(r: ServiceRow, staffIds: string[], gallery: CatalogGalleryItemDto[] = []): ServiceDto {
   return {
     id: r.id,
     name: r.name,
@@ -46,10 +49,11 @@ function toServiceDto(r: ServiceRow, staffIds: string[]): ServiceDto {
     imageMediaId: r.imageMediaId,
     imageUrl: imageUrlOf(r.imageMediaId),
     staffIds,
+    gallery,
   };
 }
 
-function toComboDto(r: ComboRow, staffIds: string[]): ComboDto {
+function toComboDto(r: ComboRow, staffIds: string[], gallery: CatalogGalleryItemDto[] = []): ComboDto {
   return {
     id: r.id,
     name: r.name,
@@ -61,6 +65,7 @@ function toComboDto(r: ComboRow, staffIds: string[]): ComboDto {
     imageMediaId: r.imageMediaId,
     imageUrl: imageUrlOf(r.imageMediaId),
     staffIds,
+    gallery,
   };
 }
 
@@ -156,14 +161,25 @@ async function comboStaffIds(tx: Tx, organizationId: string, id: string): Promis
 
 /* ------------------------------ servicios ------------------------------ */
 
+/** Activos y desactivados; los ARCHIVADOS (eliminados con historial) nunca salen en el catálogo. */
 export async function listServices(organizationId: string): Promise<ServiceDto[]> {
   const rows = await getDb()
     .select()
     .from(schema.service)
-    .where(scoped(schema.service.organizationId, organizationId, eq(schema.service.isOther, false)))
+    .where(
+      scoped(
+        schema.service.organizationId,
+        organizationId,
+        eq(schema.service.isOther, false),
+        isNull(schema.service.deletedAt)
+      )
+    )
     .orderBy(asc(schema.service.name));
-  const staffBy = await serviceStaffMap(organizationId);
-  return rows.map((r) => toServiceDto(r, staffBy.get(r.id) ?? []));
+  const [staffBy, galleryBy] = await Promise.all([
+    serviceStaffMap(organizationId),
+    catalogGalleryMap(organizationId, "service"),
+  ]);
+  return rows.map((r) => toServiceDto(r, staffBy.get(r.id) ?? [], galleryBy.get(r.id) ?? []));
 }
 
 export async function createService(
@@ -189,7 +205,10 @@ export async function createService(
       .returning();
     const staffIds = input.staffIds ?? [];
     await setServiceStaff(tx, organizationId, row!.id, staffIds);
-    return toServiceDto(row!, staffIds);
+    // 0106 — La galería del agente, en la MISMA transacción: si un medio no vale, el servicio tampoco se crea.
+    const gallery = input.galleryMediaIds ?? [];
+    if (gallery.length > 0) await setCatalogGallery(tx, organizationId, "service", row!.id, gallery, []);
+    return toServiceDto(row!, staffIds, await galleryOf(tx, organizationId, "service", row!.id));
   });
 }
 
@@ -217,25 +236,129 @@ export async function updateService(
         ...(patch.imageMediaId !== undefined && { imageMediaId: patch.imageMediaId }),
         updatedAt: new Date(),
       })
-      .where(scoped(schema.service.organizationId, organizationId, eq(schema.service.id, id)))
+      // Un archivado no se edita ni se reactiva: para el catálogo ya no existe.
+      .where(
+        scoped(
+          schema.service.organizationId,
+          organizationId,
+          eq(schema.service.id, id),
+          isNull(schema.service.deletedAt)
+        )
+      )
       .returning();
     if (!row) throw new SalonError("not_found", 404, "El servicio no existe");
     if (patch.staffIds !== undefined) await setServiceStaff(tx, organizationId, id, patch.staffIds);
-    return toServiceDto(row, await serviceStaffIds(tx, organizationId, id));
+    // 0106 — Ausente no toca la galería; `[]` la vacía. Si un medio no vale, nada de este PATCH se guarda.
+    if (patch.galleryMediaIds !== undefined) {
+      await setCatalogGallery(tx, organizationId, "service", id, patch.galleryMediaIds);
+    }
+    return toServiceDto(
+      row,
+      await serviceStaffIds(tx, organizationId, id),
+      await galleryOf(tx, organizationId, "service", id)
+    );
   });
 }
 
-export async function deleteService(organizationId: string, id: string): Promise<void> {
-  try {
-    const rows = await getDb()
-      .delete(schema.service)
-      .where(scoped(schema.service.organizationId, organizationId, eq(schema.service.id, id)))
-      .returning({ id: schema.service.id });
-    if (rows.length === 0) throw new SalonError("not_found", 404, "El servicio no existe");
-  } catch (err) {
-    if (isPgError(err, FOREIGN_KEY_VIOLATION)) throw IN_USE("Este servicio");
-    throw err;
-  }
+/** Lo que tiene un servicio en su historial: decide si eliminar lo BORRA o lo ARCHIVA. */
+export type ServiceRemovalImpact = {
+  /** Ventas o ítems de venta que lo llevan. */
+  sales: number;
+  /** Citas (de cualquier fecha y estado) que lo llevan. */
+  bookings: number;
+  /** De esas, las agendadas desde ahora: se podrán cobrar igual, pero no se agendan nuevas. */
+  upcomingBookings: number;
+  /** `archive` si tiene cualquier historial; `delete` si no tiene nada. */
+  action: "delete" | "archive";
+};
+
+async function impactOf(tx: Tx, organizationId: string, id: string): Promise<ServiceRemovalImpact> {
+  const rows = await tx.execute<{ sales: number; bookings: number; upcoming: number }>(sql`
+    select
+      (select count(*)::int from ${schema.serviceSale} s
+        where s.organization_id = ${organizationId} and s.service_id = ${id})
+      + (select count(*)::int from ${schema.serviceSaleItem} i
+        where i.organization_id = ${organizationId} and i.service_id = ${id}) as sales,
+      (select count(*)::int from ${schema.booking} b
+        where b.organization_id = ${organizationId} and b.service_id = ${id}) as bookings,
+      (select count(*)::int from ${schema.booking} b
+        where b.organization_id = ${organizationId} and b.service_id = ${id}
+          and b.status = 'agendada' and b.scheduled_at >= now()) as upcoming
+  `);
+  const counts = rows[0];
+  const sales = Number(counts?.sales ?? 0);
+  const bookings = Number(counts?.bookings ?? 0);
+  return {
+    sales,
+    bookings,
+    upcomingBookings: Number(counts?.upcoming ?? 0),
+    action: sales + bookings > 0 ? "archive" : "delete",
+  };
+}
+
+/** El servicio vivo (ni «Otro» ni archivado) de la organización, o 404. */
+async function liveService(tx: Tx, organizationId: string, id: string): Promise<ServiceRow> {
+  const [row] = await tx
+    .select()
+    .from(schema.service)
+    .where(
+      scoped(
+        schema.service.organizationId,
+        organizationId,
+        eq(schema.service.id, id),
+        eq(schema.service.isOther, false),
+        isNull(schema.service.deletedAt)
+      )
+    )
+    .limit(1);
+  if (!row) throw new SalonError("not_found", 404, "El servicio no existe");
+  return row;
+}
+
+/** Qué pasará si se elimina (para que el diálogo lo explique ANTES de confirmar). */
+export async function serviceRemovalImpact(
+  organizationId: string,
+  id: string
+): Promise<ServiceRemovalImpact> {
+  return getDb().transaction(async (tx) => {
+    await liveService(tx, organizationId, id);
+    return impactOf(tx, organizationId, id);
+  });
+}
+
+/**
+ * Eliminar un servicio. Sin historial → se borra. Con historial (ventas, ítems o citas) → se ARCHIVA
+ * (`deleted_at = now()`, `active = false`) y se conserva su nombre en la base para auditoría. Nunca toca
+ * ventas, comisiones, citas ni cierres de Caja.
+ */
+export async function deleteService(
+  organizationId: string,
+  id: string
+): Promise<{ action: "deleted" | "archived" }> {
+  return getDb().transaction(async (tx) => {
+    await liveService(tx, organizationId, id);
+    const impact = await impactOf(tx, organizationId, id);
+    const archive = async () => {
+      await tx
+        .update(schema.service)
+        .set({ deletedAt: new Date(), active: false, updatedAt: new Date() })
+        .where(scoped(schema.service.organizationId, organizationId, eq(schema.service.id, id)));
+      return { action: "archived" as const };
+    };
+    if (impact.action === "archive") return archive();
+    try {
+      // Punto de guardado: si otra referencia lo impide (una venta que entró justo ahora), se archiva igual.
+      return await tx.transaction(async (sp) => {
+        await sp
+          .delete(schema.service)
+          .where(scoped(schema.service.organizationId, organizationId, eq(schema.service.id, id)));
+        return { action: "deleted" as const };
+      });
+    } catch (err) {
+      if (isPgError(err, FOREIGN_KEY_VIOLATION)) return archive();
+      throw err;
+    }
+  });
 }
 
 /* ------------------------------- combos -------------------------------- */
@@ -252,8 +375,11 @@ export async function listCombos(organizationId: string): Promise<ComboDto[]> {
     .from(schema.combo)
     .where(scoped(schema.combo.organizationId, organizationId))
     .orderBy(asc(schema.combo.name));
-  const staffBy = await comboStaffMap(organizationId);
-  return rows.map((r) => toComboDto(r, staffBy.get(r.id) ?? []));
+  const [staffBy, galleryBy] = await Promise.all([
+    comboStaffMap(organizationId),
+    catalogGalleryMap(organizationId, "combo"),
+  ]);
+  return rows.map((r) => toComboDto(r, staffBy.get(r.id) ?? [], galleryBy.get(r.id) ?? []));
 }
 
 export async function createCombo(
@@ -280,7 +406,10 @@ export async function createCombo(
         .returning();
       const staffIds = input.staffIds ?? [];
       await setComboStaff(tx, organizationId, row!.id, staffIds);
-      return toComboDto(row!, staffIds);
+      // 0106 — La galería del agente, en la MISMA transacción.
+      const gallery = input.galleryMediaIds ?? [];
+      if (gallery.length > 0) await setCatalogGallery(tx, organizationId, "combo", row!.id, gallery, []);
+      return toComboDto(row!, staffIds, await galleryOf(tx, organizationId, "combo", row!.id));
     });
   } catch (err) {
     if (isPgError(err, UNIQUE_VIOLATION)) throw KEYWORD_TAKEN;
@@ -318,7 +447,15 @@ export async function updateCombo(
           : await tx.select().from(schema.combo).where(where).limit(1);
       if (!row) throw new SalonError("not_found", 404, "La oferta no existe");
       if (patch.staffIds !== undefined) await setComboStaff(tx, organizationId, id, patch.staffIds);
-      return toComboDto(row, await comboStaffIds(tx, organizationId, id));
+      // 0106 — Ausente no toca la galería; `[]` la vacía.
+      if (patch.galleryMediaIds !== undefined) {
+        await setCatalogGallery(tx, organizationId, "combo", id, patch.galleryMediaIds);
+      }
+      return toComboDto(
+        row,
+        await comboStaffIds(tx, organizationId, id),
+        await galleryOf(tx, organizationId, "combo", id)
+      );
     });
   } catch (err) {
     if (isPgError(err, UNIQUE_VIOLATION)) throw KEYWORD_TAKEN;
@@ -349,30 +486,28 @@ export async function removeCatalogItems(
   organizationId: string,
   kind: "service" | "combo",
   ids: string[]
-): Promise<{ deleted: number; deactivated: number; missing: number }> {
-  const out = { deleted: 0, deactivated: 0, missing: 0 };
+): Promise<{ deleted: number; deactivated: number; archived: number; missing: number }> {
+  const out = { deleted: 0, deactivated: 0, archived: 0, missing: 0 };
   for (const id of ids) {
     try {
-      if (kind === "service") await deleteService(organizationId, id);
-      else await deleteCombo(organizationId, id);
+      if (kind === "service") {
+        // Servicios (0104): sin historial se borra, con historial se archiva (nunca solo «se desactiva»).
+        const { action } = await deleteService(organizationId, id);
+        if (action === "archived") out.archived += 1;
+        else out.deleted += 1;
+        continue;
+      }
+      await deleteCombo(organizationId, id);
       out.deleted += 1;
     } catch (err) {
       if (!(err instanceof SalonError)) throw err;
       if (err.code === "not_found") {
         out.missing += 1;
-      } else if (err.code === "in_use") {
-        const db = getDb();
-        if (kind === "service") {
-          await db
-            .update(schema.service)
-            .set({ active: false, updatedAt: new Date() })
-            .where(scoped(schema.service.organizationId, organizationId, eq(schema.service.id, id)));
-        } else {
-          await db
-            .update(schema.combo)
-            .set({ active: false })
-            .where(scoped(schema.combo.organizationId, organizationId, eq(schema.combo.id, id)));
-        }
+      } else if (err.code === "in_use" && kind === "combo") {
+        await getDb()
+          .update(schema.combo)
+          .set({ active: false })
+          .where(scoped(schema.combo.organizationId, organizationId, eq(schema.combo.id, id)));
         out.deactivated += 1;
       } else {
         throw err;
@@ -382,7 +517,7 @@ export async function removeCatalogItems(
   return out;
 }
 
-/** Los ids de servicios que existen en esta organización (para validar comisiones). */
+/** Los ids de servicios que existen en esta organización (para validar comisiones). Los archivados no cuentan. */
 export async function existingServiceIds(
   organizationId: string,
   ids: string[]
@@ -391,7 +526,7 @@ export async function existingServiceIds(
   const rows = await getDb()
     .select({ id: schema.service.id })
     .from(schema.service)
-    .where(scoped(schema.service.organizationId, organizationId));
+    .where(scoped(schema.service.organizationId, organizationId, isNull(schema.service.deletedAt)));
   const wanted = new Set(ids);
   return new Set(rows.map((r) => r.id).filter((id) => wanted.has(id)));
 }
