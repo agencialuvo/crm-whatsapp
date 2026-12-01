@@ -42,6 +42,15 @@ export type RecurrenceDto = {
   duplicateName: boolean;
 };
 
+/** La repetición a la que pertenecía un gasto que se acaba de borrar (para avisar si sigue creando gastos). */
+export type DeletedExpenseRecurrence = {
+  id: string;
+  name: string;
+  endMonth: string | null;
+  /** Sigue creando gastos después de este mes: conviene ofrecer detenerla o eliminarla. */
+  canStop: boolean;
+};
+
 export type RecurrenceRule = { startMonth: string; endMonth: string | null };
 
 /* ------------------------------ meses ------------------------------ */

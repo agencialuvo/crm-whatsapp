@@ -33,8 +33,8 @@ export const DELETE = withAuth(async (session, _req: Request, ctx: Params) => {
   if (planBlocked) return planBlocked;
   const { id } = await ctx.params;
   try {
-    await deleteExpense(session.organizationId, id);
-    return Response.json({ ok: true });
+    const { recurrence } = await deleteExpense(session.organizationId, id);
+    return Response.json({ ok: true, recurrence });
   } catch (err) {
     return salonErrorResponse(err);
   }

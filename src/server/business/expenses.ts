@@ -3,7 +3,7 @@ import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
 import { monthBounds, previousMonthStart } from "@/lib/salon/break-even";
-import { isActiveInMonth } from "@/lib/salon/recurrence";
+import { isActiveInMonth, type DeletedExpenseRecurrence } from "@/lib/salon/recurrence";
 import {
   buildExpenseSummary,
   carryOverDate,
@@ -19,7 +19,7 @@ import {
 } from "@/lib/salon/expenses";
 import { dayIsoInTz, todayInTz, zonedWallClockToUtc } from "@/lib/time/slots";
 import { businessTimezone, resolvePeriod, type ResolvedPeriod } from "@/server/analytics/period";
-import { forgetMaterialized, startRecurrence, syncRecurringEdit } from "@/server/business/expense-recurrence";
+import { findExpenseRecurrence, forgetMaterialized, startRecurrence, syncRecurringEdit } from "@/server/business/expense-recurrence";
 import { SalonError } from "@/server/business/http";
 import { getSalesReport } from "@/server/business/sales-service";
 
@@ -185,12 +185,27 @@ async function unhideName(tx: Tx, organizationId: string, isFixed: boolean, name
     );
 }
 
-export async function deleteExpense(organizationId: string, id: string): Promise<void> {
-  const rows = await getDb()
-    .delete(item)
-    .where(scoped(item.organizationId, organizationId, eq(item.id, id)))
-    .returning({ id: item.id });
-  if (rows.length === 0) throw new SalonError("not_found", 404, "El gasto no existe");
+/**
+ * Borra un gasto. Si venía de una repetición, devuelve cuál es y si todavía crea gastos (el mes siguiente se crearía de
+ * nuevo), para que la pantalla ofrezca detenerla o eliminarla. El mes del gasto borrado NO se regenera.
+ */
+export async function deleteExpense(
+  organizationId: string,
+  id: string,
+  /** Solo se inyecta en pruebas: «hoy» del negocio. */
+  today?: string
+): Promise<{ recurrence: DeletedExpenseRecurrence | null }> {
+  const tz = await businessTimezone(organizationId);
+  const currentMonth = (today ?? todayInTz(new Date(), tz)).slice(0, 7);
+  return getDb().transaction(async (tx) => {
+    const recurrence = await findExpenseRecurrence(tx, organizationId, id, currentMonth);
+    const rows = await tx
+      .delete(item)
+      .where(scoped(item.organizationId, organizationId, eq(item.id, id)))
+      .returning({ id: item.id });
+    if (rows.length === 0) throw new SalonError("not_found", 404, "El gasto no existe");
+    return { recurrence };
+  });
 }
 
 function kindTotal(rows: { isFixed: boolean; count: number; totalCents: number }[], fixed: boolean) {

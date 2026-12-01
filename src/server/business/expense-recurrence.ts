@@ -14,6 +14,7 @@ import {
   resolveRepeat,
   stopPlan,
   type ProjectedRule,
+  type DeletedExpenseRecurrence,
   type RecurrenceDto,
   type RecurrenceStatus,
   type RepeatInput,
@@ -255,6 +256,55 @@ export async function stopRecurrence(
   return out;
 }
 
+
+/**
+ * Elimina la plantilla y sus registros mensuales. Los gastos YA creados no se tocan: quedan como gastos fijos normales
+ * (mismas fechas, montos y totales), así que ni Caja ni los meses pasados cambian. Ya no se crean más. Sirve para una
+ * repetición vigente, en su último mes o terminada.
+ */
+export async function deleteRecurrence(
+  organizationId: string,
+  recurrenceId: string
+): Promise<{ deleted: true; name: string; keptExpenses: number }> {
+  const out = await getDb().transaction(async (tx) => {
+    const [row] = await tx
+      .select({ id: rec.id, name: rec.name })
+      .from(rec)
+      .where(scoped(rec.organizationId, organizationId, eq(rec.id, recurrenceId)))
+      .for("update")
+      .limit(1);
+    if (!row) throw new SalonError("not_found", 404, "La repetición no existe");
+    const [kept] = await tx
+      .select({ n: count() })
+      .from(run)
+      .where(scoped(run.organizationId, organizationId, eq(run.recurrenceId, recurrenceId), sql`${run.expenseId} is not null`));
+    // Los registros mensuales se van con la plantilla (ON DELETE CASCADE); `expense_item` no se toca.
+    await tx.delete(rec).where(scoped(rec.organizationId, organizationId, eq(rec.id, recurrenceId)));
+    return { deleted: true as const, name: row.name, keptExpenses: Number(kept?.n ?? 0) };
+  });
+  forgetMaterialized(organizationId);
+  return out;
+}
+
+/**
+ * La repetición a la que pertenece un gasto (si alguna), para avisar al borrarlo si la regla sigue activa. Va dentro de
+ * la transacción que borra el gasto: después de borrarlo el vínculo ya no se puede consultar.
+ */
+export async function findExpenseRecurrence(
+  tx: Tx,
+  organizationId: string,
+  expenseId: string,
+  currentMonth: string
+): Promise<DeletedExpenseRecurrence | null> {
+  const [row] = await tx
+    .select({ id: rec.id, name: rec.name, endMonth: rec.endMonth, startMonth: rec.startMonth })
+    .from(run)
+    .innerJoin(rec, and(eq(rec.id, run.recurrenceId), eq(rec.organizationId, run.organizationId)))
+    .where(scoped(run.organizationId, organizationId, eq(run.expenseId, expenseId)))
+    .limit(1);
+  if (!row) return null;
+  return { id: row.id, name: row.name, endMonth: row.endMonth, canStop: canStopRecurrence(row, currentMonth) };
+}
 
 /** Las repeticiones del negocio, las vigentes primero. */
 export async function listRecurrences(organizationId: string, today?: string): Promise<RecurrenceDto[]> {

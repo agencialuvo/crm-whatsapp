@@ -20,7 +20,7 @@ import {
   type ExpenseItemDto,
   type ExpensesReportDto,
 } from "@/lib/salon/expenses";
-import type { RecurrenceDto } from "@/lib/salon/recurrence";
+import type { DeletedExpenseRecurrence, RecurrenceDto } from "@/lib/salon/recurrence";
 import { matchesQuery } from "@/lib/search";
 import { money } from "@/lib/salon/format";
 import { endOfMonth } from "@/lib/salon/period-presets";
@@ -98,6 +98,10 @@ export function ExpensesClient({
   const [recurrences, setRecurrences] = useState<RecurrenceDto[]>([]);
   // Un gasto guardado con una fecha fuera del rango que se está viendo: se avisa, sin mover el rango.
   const [moved, setMoved] = useState<string | null>(null);
+  // Eliminar la regla de una repetición, las terminadas (ocultas por defecto) y el aviso al borrar un gasto de una repetición.
+  const [deletingRule, setDeletingRule] = useState<{ id: string; name: string } | null>(null);
+  const [showEnded, setShowEnded] = useState(false);
+  const [ruleHint, setRuleHint] = useState<DeletedExpenseRecurrence | null>(null);
   const ctrlRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async (r: Range, kind: string) => {
@@ -176,9 +180,29 @@ export function ExpensesClient({
     reload();
   }
 
+  async function removeRule(id: string) {
+    const r = await apiFetch<{ name: string; keptExpenses: number }>(`/api/negocio/gastos/recurrentes/${id}`, { method: "DELETE" });
+    setRuleHint(null);
+    setNotice(
+      `Repetición «${r.name}» eliminada. ${
+        r.keptExpenses === 0
+          ? "No había gastos creados por ella."
+          : `Los ${r.keptExpenses === 1 ? "1 gasto ya creado se queda" : `${r.keptExpenses} gastos ya creados se quedan`} como gastos fijos normales.`
+      } No se crearán más.`
+    );
+    reload();
+  }
+
   async function removeExpense(item: ExpenseItemDto) {
-    await apiFetch(`/api/negocio/gastos/${item.id}`, { method: "DELETE" });
+    const r = await apiFetch<{ ok: true; recurrence: DeletedExpenseRecurrence | null }>(`/api/negocio/gastos/${item.id}`, {
+      method: "DELETE",
+    });
     setNotice("Gasto borrado.");
+    // Si venía de una repetición que sigue creando gastos, se avisa y se ofrece detenerla o eliminarla.
+    setRuleHint(r.recurrence?.canStop ? r.recurrence : null);
+    if (r.recurrence && !r.recurrence.canStop) {
+      setNotice(`Gasto borrado. Venía de la repetición «${r.recurrence.name}», que ya no crea más gastos.`);
+    }
     reload();
   }
 
@@ -249,6 +273,48 @@ export function ExpensesClient({
               type="button"
               aria-label="Cerrar el aviso"
               onClick={() => setMoved(null)}
+              className="rounded-sm p-0.5 hover:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {ruleHint && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning-soft bg-warning-tint px-3 py-2.5 text-sm text-warning-text"
+        >
+          <p>
+            Ese gasto venía de la repetición <strong>{ruleHint.name}</strong>, que <strong>sigue activa</strong>: el mes que viene se
+            creará de nuevo. Si ya no quieres que se repita, deténla o elimínala.
+          </p>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setStopping({ id: ruleHint.id, name: ruleHint.name });
+                setRuleHint(null);
+              }}
+            >
+              Detener repetición
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setDeletingRule({ id: ruleHint.id, name: ruleHint.name });
+                setRuleHint(null);
+              }}
+            >
+              Eliminar repetición
+            </Button>
+            <button
+              type="button"
+              aria-label="Cerrar el aviso"
+              onClick={() => setRuleHint(null)}
               className="rounded-sm p-0.5 hover:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X className="h-4 w-4" aria-hidden />
@@ -387,50 +453,81 @@ export function ExpensesClient({
           {recurrences.length > 0 && (
             <Section
               title="Gastos fijos recurrentes"
-              hint="Se crean solos cada mes con la misma fecha y monto. Detenerlos no borra ni cambia lo ya creado."
+              hint="Se crean solos cada mes con la misma fecha y monto. Detener o eliminar la regla no borra los gastos ya creados."
               loading={false}
               hasData
             >
               {recurrences.some((r) => r.duplicateName) && (
                 <p role="alert" className="mb-3 rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-xs text-warning-text">
-                  Hay repeticiones con el mismo nombre: cada mes se crearía un gasto por cada una. Detén las que sobren.
+                  Hay repeticiones con el mismo nombre: cada mes se crearía un gasto por cada una. Detén o elimina las que sobren.
                 </p>
               )}
-              <ul className="divide-y">
-                {recurrences.map((r) => (
-                  <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm">
-                    <span className="min-w-0">
-                      <span className="block truncate font-medium">
-                        {r.name}
-                        {r.duplicateName && (
-                          <span className="ml-2 rounded-full border border-warning-soft bg-warning-tint px-1.5 py-0.5 align-middle text-[10px] font-semibold text-warning-text">
-                            Nombre repetido
+              {(() => {
+                const current = recurrences.filter((r) => r.status !== "ended");
+                const ended = recurrences.filter((r) => r.status === "ended");
+                const visible = showEnded ? [...current, ...ended] : current;
+                return (
+                  <>
+                    {current.length === 0 && (
+                      <p className="mb-2 text-sm text-text-2">No hay repeticiones vigentes.</p>
+                    )}
+                    <ul className="divide-y">
+                      {visible.map((r) => (
+                        <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm">
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium">
+                              {r.name}
+                              {r.duplicateName && (
+                                <span className="ml-2 rounded-full border border-warning-soft bg-warning-tint px-1.5 py-0.5 align-middle text-[10px] font-semibold text-warning-text">
+                                  Nombre repetido
+                                </span>
+                              )}
+                            </span>
+                            <span className="block text-xs text-text-3">
+                              Día {r.dayOfMonth} · desde {monthLabel(r.startMonth)} ·{" "}
+                              {r.endMonth ? `hasta ${monthLabel(r.endMonth)}` : "hasta detenerla"} ·{" "}
+                              {r.generated === 1 ? "1 mes creado" : `${r.generated} meses creados`}
+                            </span>
+                            <span className="block text-xs text-text-3">
+                              {r.status === "upcoming" && "Aún no empieza."}
+                              {r.status === "active" && "Vigente."}
+                              {r.status === "ending" && r.endMonth && `Último mes: ${monthLabel(r.endMonth)}. Desde el siguiente ya no se crean más.`}
+                              {r.status === "ended" && "Terminada: ya no crea gastos."}
+                            </span>
                           </span>
-                        )}
-                      </span>
-                      <span className="block text-xs text-text-3">
-                        Día {r.dayOfMonth} · desde {monthLabel(r.startMonth)} ·{" "}
-                        {r.endMonth ? `hasta ${monthLabel(r.endMonth)}` : "hasta detenerla"} ·{" "}
-                        {r.generated === 1 ? "1 mes creado" : `${r.generated} meses creados`}
-                      </span>
-                      <span className="block text-xs text-text-3">
-                        {r.status === "upcoming" && "Aún no empieza."}
-                        {r.status === "active" && "Vigente."}
-                        {r.status === "ending" && r.endMonth && `Último mes: ${monthLabel(r.endMonth)}. Desde el siguiente ya no se crean más.`}
-                        {r.status === "ended" && "Terminada: ya no crea gastos."}
-                      </span>
-                    </span>
-                    <span className="flex items-center gap-3">
-                      <span className="tabular-nums font-semibold">{money(r.totalPriceCents, currency)}</span>
-                      {(r.status === "active" || r.status === "upcoming") && (
-                        <Button variant="outline" size="sm" onClick={() => setStopping({ id: r.id, name: r.name })}>
-                          Detener repetición
-                        </Button>
-                      )}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span className="tabular-nums font-semibold">{money(r.totalPriceCents, currency)}</span>
+                            {(r.status === "active" || r.status === "upcoming") && (
+                              <Button variant="outline" size="sm" onClick={() => setStopping({ id: r.id, name: r.name })}>
+                                Detener repetición
+                              </Button>
+                            )}
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              aria-label={`Eliminar la repetición ${r.name}`}
+                              onClick={() => setDeletingRule({ id: r.id, name: r.name })}
+                            >
+                              <Trash2 className="h-4 w-4 text-danger-text" aria-hidden />
+                              Eliminar
+                            </Button>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    {ended.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowEnded((v) => !v)}
+                        aria-expanded={showEnded}
+                        className="mt-2 text-xs font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {showEnded ? "Ocultar terminadas" : `Ver terminadas (${ended.length})`}
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
             </Section>
           )}
 
@@ -648,6 +745,22 @@ export function ExpensesClient({
         />
       )}
 
+      {deletingRule && (
+        <ConfirmDialog
+          title="Eliminar repetición"
+          message={
+            <>
+              ¿Eliminar la repetición <strong>{deletingRule.name}</strong>? Se borra solo la <strong>regla</strong>: ya no se
+              crearán más gastos. Los gastos que ya se crearon <strong>no se borran</strong>: se quedan en la tabla como gastos
+              fijos normales y las ganancias de los meses no cambian. Esta acción no se puede deshacer.
+            </>
+          }
+          confirmLabel="Eliminar repetición"
+          onClose={() => setDeletingRule(null)}
+          onConfirm={() => removeRule(deletingRule.id)}
+        />
+      )}
+
       {stopping && (
         <ConfirmDialog
           title="Detener repetición"
@@ -673,6 +786,15 @@ export function ExpensesClient({
               periodo se recalcula.
               {" "}
               No se puede deshacer.
+              {deleting.recurrence && (
+                <>
+                  {" "}
+                  Este gasto viene de una <strong>repetición</strong>
+                  {deleting.recurrence.canStop
+                    ? ": seguirá activa y el mes que viene se creará de nuevo (después podrás detenerla o eliminarla)."
+                    : ", que ya no crea más gastos."}
+                </>
+              )}
             </>
           }
           confirmLabel="Borrar gasto"
