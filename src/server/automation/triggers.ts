@@ -89,16 +89,15 @@ export async function runBirthdayTrigger(
         // saludo «1 día antes» es del cumpleaños del 1 de ene. del año que viene).
         const { year } = splitISODate(target);
         const dedupeKey = birthdayDedupeKey(year);
-        const reachWithoutChatSince = flow.reachWithoutChatSince ?? null;
         // Si el flujo sirve para abrir un chat (solo plantillas aprobadas) se calcula una vez, y solo si hace falta.
         let readiness: ReturnType<typeof chatlessReadiness> | null = null;
         for (const candidate of contacts) {
-          let decision: ReachDecision = decideBirthdayReach({ candidate, reachWithoutChatSince, sendAt, readiness: { ok: true } });
+          let decision: ReachDecision = decideBirthdayReach({ candidate, readiness: { ok: true } });
           if (decision.action === "enqueue" && decision.openChat) {
             readiness ??= store.sendPlan
               ? chatlessReadiness(await store.sendPlan(organizationId, flow.id))
               : { ok: false, reason: "needs_template" };
-            decision = decideBirthdayReach({ candidate, reachWithoutChatSince, sendAt, readiness });
+            decision = decideBirthdayReach({ candidate, readiness });
           }
           if (decision.action === "skip") {
             run.skipped += 1;

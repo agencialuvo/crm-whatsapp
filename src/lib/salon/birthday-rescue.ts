@@ -238,18 +238,18 @@ export const ALERT_REASON_LABEL: Record<AlertReason, string> = {
   greeting_copy: "el mensaje felicita como si fuera el día del cumpleaños",
   missing_variable: "una variable de la plantilla queda vacía",
   no_consent: "no tiene registrado que aceptó recibir WhatsApp",
-  chatless_off: "no tiene chat y el flujo no tiene activada «También a clientes sin chat»",
+  chatless_off: "no tenía chat y el flujo no escribía a clientes sin chat (regla anterior)",
   needs_template: "sin chat solo se envían plantillas aprobadas y el flujo no lo es",
   no_phone: "no tiene un número de WhatsApp",
-  late_enable: "«También a clientes sin chat» se activó después de la hora del envío",
+  late_enable: "la opción para clientes sin chat se activó después de la hora del envío (regla anterior)",
 };
 
 /** Qué hacer con cada motivo (lo muestra la lista de envíos pendientes y el aviso). */
 export const ALERT_REASON_ACTION: Partial<Record<AlertReason, string>> = {
   out_of_window: "Usa una plantilla aprobada en el primer mensaje del flujo.",
   no_credit: "Recarga monedas y vuelve a enviar desde la lista.",
-  no_conversation: "Activa «También a clientes sin chat» en el flujo (solo con plantillas aprobadas) o envíale desde la lista.",
-  chatless_off: "Activa «También a clientes sin chat» en el flujo (solo con plantillas aprobadas).",
+  no_conversation: "Usa solo plantillas aprobadas en el flujo o envíale desde la lista.",
+  chatless_off: "Ya no hace falta activar nada: vuelve a enviarle desde la lista.",
   no_consent: "Ya no hace falta marcar nada: vuelve a enviarle desde la lista.",
   needs_template: "Cambia los mensajes del flujo por plantillas aprobadas.",
   no_phone: "Agrega su celular en la ficha del cliente.",

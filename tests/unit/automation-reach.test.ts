@@ -22,9 +22,9 @@ import { launchBirthdayRescue, type RescueDeps } from "@/server/business/birthda
 
 /**
  * Los envíos que no salían en BROTHERS (diciembre 2026), con dobles y sin base de datos:
- *  1. Cumpleaños: el barrido ya no ignora a quien no tiene chat. Queda «omitido» con su motivo o, con «También a clientes
- *     sin chat», se le abre el chat con la plantilla aprobada. Previo y día a las 10:00 de Lima, cambio de mes y de año,
- *     sin duplicados, sin saludos atrasados al activar la opción y respetando las bajas.
+ *  1. Cumpleaños: el barrido ya no ignora a quien no tiene chat. Se le abre el chat con la plantilla aprobada, o queda
+ *     «omitido» con su motivo (baja, sin número, texto libre). Previo y día a las 10:00 de Lima, cambio de mes y de año,
+ *     sin duplicados y respetando las bajas.
  *  2. Combo Fresh: la re-evaluación tardía de un anuncio no arranca un flujo de texto libre con la ventana de 24 h
  *     cerrada (queda omitido), y no repite el flujo a quien ya lo recibió por el anuncio.
  *  3. Rescate: `{{descuento}}` toma el % de cumpleaños de Caja; sin él, el lanzamiento se frena antes de enviar.
@@ -86,38 +86,22 @@ describe("ventana de 24 h de un disparo tardío (Combo Fresh, 25/11 18:44)", () 
 });
 
 describe("decideBirthdayReach", () => {
-  const sendAt = new Date("2026-12-01T15:00:00Z"); // 10:00 Lima
   const ok = { ok: true } as const;
   const c = (over: Partial<BirthdayCandidate> = {}): BirthdayCandidate => ({ id: "ct", hasChat: false, optedOut: false, canOpenChat: true, ...over });
   it("con chat → se encola como siempre (sin abrir nada)", () => {
-    expect(decideBirthdayReach({ candidate: c({ hasChat: true }), reachWithoutChatSince: null, sendAt, readiness: ok })).toEqual({ action: "enqueue", openChat: false });
+    expect(decideBirthdayReach({ candidate: c({ hasChat: true }), readiness: ok })).toEqual({ action: "enqueue", openChat: false });
   });
-  it("sin chat y la opción apagada → omitido «no_chat» (Alejandro, Santiago, salvador)", () => {
-    expect(decideBirthdayReach({ candidate: c(), reachWithoutChatSince: null, sendAt, readiness: ok })).toEqual({ action: "skip", reason: "no_chat" });
-  });
-  it("sin chat y la opción encendida antes de la hora → se abre el chat", () => {
-    const since = new Date("2026-11-30T12:00:00Z");
-    expect(decideBirthdayReach({ candidate: c(), reachWithoutChatSince: since, sendAt, readiness: ok })).toEqual({ action: "enqueue", openChat: true });
-  });
-  it("activarla DESPUÉS de la hora del saludo no manda el saludo atrasado", () => {
-    const since = new Date("2026-12-01T20:00:00Z"); // 15:00 Lima
-    expect(decideBirthdayReach({ candidate: c(), reachWithoutChatSince: since, sendAt, readiness: ok })).toEqual({ action: "skip", reason: "enabled_after_send" });
+  it("sin chat → se le abre el chat SIEMPRE (no hay opción que encender ni marca de consentimiento)", () => {
+    expect(decideBirthdayReach({ candidate: c(), readiness: ok })).toEqual({ action: "enqueue", openChat: true });
   });
   it("las bajas se respetan siempre (con o sin chat)", () => {
-    const since = new Date("2026-01-01T00:00:00Z");
     for (const hasChat of [true, false]) {
-      expect(decideBirthdayReach({ candidate: c({ hasChat, optedOut: true }), reachWithoutChatSince: since, sendAt, readiness: ok })).toEqual({ action: "skip", reason: "opted_out" });
+      expect(decideBirthdayReach({ candidate: c({ hasChat, optedOut: true }), readiness: ok })).toEqual({ action: "skip", reason: "opted_out" });
     }
   });
   it("sin número, o un flujo que no es solo de plantillas aprobadas → omitido", () => {
-    const since = new Date("2026-01-01T00:00:00Z");
-    expect(decideBirthdayReach({ candidate: c({ canOpenChat: false }), reachWithoutChatSince: since, sendAt, readiness: ok })).toMatchObject({ reason: "no_phone" });
-    expect(decideBirthdayReach({ candidate: c(), reachWithoutChatSince: since, sendAt, readiness: { ok: false, reason: "needs_template" } })).toMatchObject({ reason: "needs_template" });
-  });
-  it("estar registrado ya cuenta como aceptar: no se pide ninguna marca de consentimiento (la baja sí se respeta)", () => {
-    const since = new Date("2026-01-01T00:00:00Z");
-    expect(decideBirthdayReach({ candidate: c(), reachWithoutChatSince: since, sendAt, readiness: ok })).toEqual({ action: "enqueue", openChat: true });
-    expect(decideBirthdayReach({ candidate: c({ optedOut: true }), reachWithoutChatSince: since, sendAt, readiness: ok })).toMatchObject({ reason: "opted_out" });
+    expect(decideBirthdayReach({ candidate: c({ canOpenChat: false }), readiness: ok })).toMatchObject({ reason: "no_phone" });
+    expect(decideBirthdayReach({ candidate: c(), readiness: { ok: false, reason: "needs_template" } })).toMatchObject({ reason: "needs_template" });
   });
 });
 
@@ -156,9 +140,8 @@ function birthdayStore(flows: FlowRef[], people: Person[], plan: SendPlan) {
 
 describe("runBirthdayTrigger — previo y día, con y sin chat (BROTHERS)", () => {
   const templatePlan = analyzeSendPlan([tpl("s1", "tpl_ok")], [], "s1", () => true);
-  const since = new Date("2026-11-30T12:00:00Z"); // la opción se activó el 30/11 a las 07:00 de Lima
-  const dia: FlowRef = { id: "aut_dia", organizationId: "org_1", triggerConfig: { hour: 10, daysOffset: 0 }, reachWithoutChatSince: since };
-  const previo: FlowRef = { id: "aut_previo", organizationId: "org_1", triggerConfig: { hour: 10, daysOffset: -1 }, reachWithoutChatSince: since };
+  const dia: FlowRef = { id: "aut_dia", organizationId: "org_1", triggerConfig: { hour: 10, daysOffset: 0 } };
+  const previo: FlowRef = { id: "aut_previo", organizationId: "org_1", triggerConfig: { hour: 10, daysOffset: -1 } };
   const people: Person[] = [
     { id: "alejandro", day: 1, month: 12 },
     { id: "santiago", day: 3, month: 12 },
@@ -171,7 +154,6 @@ describe("runBirthdayTrigger — previo y día, con y sin chat (BROTHERS)", () =
   it("el 30/11 a las 05:00 de Lima: el PREVIO del 1/12 (cambio de mes) sale ese día a las 10:00 de Lima", async () => {
     const { store, enqueued } = birthdayStore([dia, previo], people, templatePlan);
     await runBirthdayTrigger(new Date("2026-11-30T10:00:00Z"), store); // 05:00 Lima
-    // La opción se activó a las 07:00 y el previo sale a las 10:00 → cuenta (aunque el barrido corra antes).
     expect(enqueued.map((e) => `${e.flowId}:${e.contactId}`)).toEqual(["aut_previo:alejandro"]);
     expect(enqueued[0]!.scheduledFor.toISOString()).toBe("2026-11-30T15:00:00.000Z");
     expect(enqueued[0]!.dedupeKey).toBe("birthday:2026");
@@ -208,32 +190,6 @@ describe("runBirthdayTrigger — previo y día, con y sin chat (BROTHERS)", () =
     expect(enqueued).toHaveLength(1);
     expect(enqueued[0]).toMatchObject({ contactId: "ano_nuevo", dedupeKey: "birthday:2027" });
     expect(enqueued[0]!.scheduledFor.toISOString()).toBe("2026-12-31T15:00:00.000Z");
-  });
-
-  it("con la opción APAGADA, quien no tiene chat queda omitido con su motivo (antes desaparecía sin rastro)", async () => {
-    const off = [{ ...dia, reachWithoutChatSince: null }, { ...previo, reachWithoutChatSince: null }];
-    const { store, enqueued, skips } = birthdayStore(off, people, templatePlan);
-    await runBirthdayTrigger(new Date("2026-12-01T13:00:00Z"), store);
-    await runBirthdayTrigger(new Date("2026-12-02T13:00:00Z"), store);
-    expect(enqueued.map((e) => e.contactId)).toEqual(["con_chat"]);
-    expect([...skips.values()].map((s) => `${s.flowId}:${s.contactId}:${s.reason}`).sort()).toEqual([
-      "aut_dia:alejandro:no_chat",
-      "aut_previo:baja:opted_out",
-      "aut_previo:salvador:no_chat",
-      "aut_previo:santiago:no_chat",
-    ]);
-    expect([...skips.values()][0]!.detail).toMatchObject({ birthday: "2026-12-01", sendAt: "2026-12-01T15:00:00.000Z" });
-  });
-
-  it("activar la opción a las 15:00 del cumpleaños NO manda el saludo de las 10:00 de ese día", async () => {
-    const lateOn = new Date("2026-12-01T20:00:00Z"); // 15:00 Lima
-    const { store, enqueued, skips } = birthdayStore([{ ...dia, reachWithoutChatSince: lateOn }], people, templatePlan);
-    await runBirthdayTrigger(new Date("2026-12-01T20:30:00Z"), store);
-    expect(enqueued).toHaveLength(0);
-    expect(skips.get("aut_dia|alejandro|birthday:2026")).toMatchObject({ reason: "enabled_after_send" });
-    // Desde el día siguiente ya cuenta (el 3/12 cumplen Santiago y salvador).
-    await runBirthdayTrigger(new Date("2026-12-03T13:00:00Z"), store);
-    expect(enqueued.map((e) => e.contactId).sort()).toEqual(["con_chat", "salvador", "santiago"]);
   });
 
   it("un flujo con texto libre no abre chats: quien no tiene chat queda omitido «needs_template»", async () => {
@@ -286,7 +242,7 @@ function engine(over: { stepConfig?: unknown; templateStatus?: string | null; co
 }
 
 describe("processRow — cliente sin chat", () => {
-  it("con «También a clientes sin chat» y plantilla aprobada: abre el chat y envía la plantilla con su nombre", async () => {
+  it("cliente sin chat y plantilla aprobada: abre el chat y envía la plantilla con su nombre", async () => {
     const t = engine();
     expect(await t.run()).toBe("completed");
     expect(t.deps.openConversation).toHaveBeenCalledWith("org_1", "alejandro");

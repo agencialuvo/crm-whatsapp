@@ -212,7 +212,7 @@ async function build(organizationId: string, opts: { flowId?: string; now: Date 
   const r = schema.automationRun;
   const [flows, contacts, chats, resent] = await Promise.all([
     db
-      .select({ id: f.id, name: f.name, active: f.active, reachSince: f.reachWithoutChatSince })
+      .select({ id: f.id, name: f.name, active: f.active })
       .from(f)
       .where(scoped(f.organizationId, organizationId, inArray(f.id, flowIds))),
     db
@@ -299,7 +299,6 @@ async function build(organizationId: string, opts: { flowId?: string; now: Date 
       optedOut: !!contact.optedOut,
       hasChat: !!chat,
       canOpenChat: !!contact.phone?.trim() || (!!contact.waIdentity && !contact.waIdentity.startsWith("bsuid:")),
-      reachWithoutChat: !!flow.reachSince,
       plan,
       lastInboundAt: chat?.lastInboundAt ?? null,
       now: opts.now,

@@ -40,8 +40,6 @@ export type FlowDto = {
   editorMode?: "simple" | "canvas";
   /** 047 — Ver `FlowListItem.triggerSummary`. */
   triggerSummary?: string | null;
-  /** «También a clientes sin chat» (cumpleaños): desde cuándo está encendida (ISO), o `null` si está apagada. */
-  reachWithoutChatSince?: string | null;
   createdAt: string;
   updatedAt: string;
 };

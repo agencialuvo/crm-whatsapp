@@ -683,7 +683,7 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
     let target = await deps.loadTarget(row.organizationId, row.contactId);
     let openedChat = false;
     if (!target) {
-      // Sin chat: solo si la ejecución lo permite («También a clientes sin chat») y el paso es una plantilla APROBADA.
+      // Sin chat: solo si la ejecución lo permite (saludo de cumpleaños a un cliente sin chat) y el paso es una plantilla APROBADA.
       const runCtx = row.runId && deps.runContext ? await deps.runContext(row.organizationId, row.runId) : {};
       if (allowsOpenChat(runCtx) && deps.openConversation) {
         const templateId = isMedia ? undefined : (cfgResult.data as { templateId?: string }).templateId;

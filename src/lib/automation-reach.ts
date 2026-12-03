@@ -4,10 +4,9 @@ import { delayConfigSchema, delayToMs, sendWhatsappConfigSchema } from "@/lib/au
  * Automatizaciones — a quién se le puede escribir y por qué alguien queda OMITIDO. Reglas puras (sin base de datos):
  * las prueba la suite y las usan los disparadores, el motor y la pantalla.
  *
- * - Un cliente sin chat de WhatsApp solo recibe algo si el flujo tiene «También a clientes sin chat», el cliente tiene
- *   registrado que aceptó recibir WhatsApp, no está de baja y TODO lo que el flujo envía son plantillas aprobadas (sin
- *   chat no hay ventana de 24 h para texto libre ni adjuntos).
- * - Activar esa opción no manda saludos atrasados: solo cuentan los envíos programados DESPUÉS de activarla.
+ * - Cumpleaños: el saludo es para TODOS los clientes registrados, tengan chat o no (no hay opción que encender). A quien
+ *   no tiene chat se le abre con su número, si no está de baja y TODO lo que el flujo envía son plantillas aprobadas
+ *   (sin chat no hay ventana de 24 h para texto libre ni adjuntos).
  * - Un disparador que llega tarde (la re-evaluación de anuncios) no arranca un flujo cuyo primer mensaje es texto libre
  *   si la ventana de 24 h ya estará cerrada cuando ese mensaje salga.
  */
@@ -15,8 +14,9 @@ import { delayConfigSchema, delayToMs, sendWhatsappConfigSchema } from "@/lib/au
 /** Por qué un cliente evaluado no recibió el flujo. Se guarda en el historial (`automation_execution_log`, `skipped`). */
 export const SKIP_REASONS = {
   opted_out: "El cliente pidió no recibir mensajes automáticos.",
+  // `no_chat`, `no_consent` y `enabled_after_send` ya no se producen; se conservan para leer el historial antiguo.
   no_chat:
-    "No tiene un chat de WhatsApp y el flujo no tiene activada «También a clientes sin chat».",
+    "No tenía un chat de WhatsApp y el flujo no escribía a clientes sin chat (regla anterior).",
   no_chat_event: "No tiene un chat de WhatsApp: este disparador solo escribe a quien ya tiene uno.",
   no_phone: "No tiene un número de WhatsApp al que escribir.",
   // Ya no se produce (registrarlo en el sistema = aceptó); se conserva para leer omisiones antiguas del historial.
@@ -25,7 +25,7 @@ export const SKIP_REASONS = {
   needs_template:
     "Sin chat solo se puede escribir con plantillas aprobadas, y este flujo envía texto libre, adjuntos o una plantilla sin aprobar.",
   enabled_after_send:
-    "«También a clientes sin chat» se activó después de la hora de este envío: no se mandan mensajes atrasados.",
+    "La opción para clientes sin chat se activó después de la hora de este envío (regla anterior).",
   window_closed:
     "Pasaron más de 24 h desde su último mensaje y el primer envío del flujo no es una plantilla.",
   missed_day:
@@ -152,20 +152,13 @@ export type ReachDecision = { action: "enqueue"; openChat: boolean } | { action:
 
 export function decideBirthdayReach(input: {
   candidate: BirthdayCandidate;
-  /** Desde cuándo el flujo tiene «También a clientes sin chat» (`null` = apagada). */
-  reachWithoutChatSince: Date | null;
-  /** A qué hora sale el saludo programado. */
-  sendAt: Date;
   /** ¿El flujo se puede enviar sin chat? (solo plantillas aprobadas). */
   readiness: { ok: true } | { ok: false; reason: SkipReason };
 }): ReachDecision {
   const c = input.candidate;
   if (c.optedOut) return { action: "skip", reason: "opted_out" };
   if (c.hasChat) return { action: "enqueue", openChat: false };
-  if (!input.reachWithoutChatSince) return { action: "skip", reason: "no_chat" };
   if (!c.canOpenChat) return { action: "skip", reason: "no_phone" };
-  // Activarla no manda lo atrasado: el saludo de hoy a las 10:00 no sale si la opción se encendió a las 15:00.
-  if (input.sendAt.getTime() < input.reachWithoutChatSince.getTime()) return { action: "skip", reason: "enabled_after_send" };
   if (!input.readiness.ok) return { action: "skip", reason: input.readiness.reason };
   return { action: "enqueue", openChat: true };
 }

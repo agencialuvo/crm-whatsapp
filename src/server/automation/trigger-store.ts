@@ -15,8 +15,6 @@ export type FlowRef = {
   id: string;
   organizationId: string;
   triggerConfig: unknown;
-  /** «También a clientes sin chat»: desde cuándo está encendida (`null`/ausente = apagada). */
-  reachWithoutChatSince?: Date | null;
   createdAt?: Date;
 };
 
@@ -107,7 +105,6 @@ export const dbTriggerStore: TriggerStore = {
         id: f.id,
         organizationId: f.organizationId,
         triggerConfig: f.triggerConfig,
-        reachWithoutChatSince: f.reachWithoutChatSince,
         createdAt: f.createdAt,
       })
       .from(f)

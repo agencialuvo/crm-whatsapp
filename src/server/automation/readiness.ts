@@ -15,7 +15,7 @@ import { gapsOf, loadFlowTemplateSteps } from "@/server/automation/variable-chec
  * - `blocks`: lo que hace fallar el envío seguro (una plantilla sin aprobar, una variable que saldría vacía con los
  *   datos que ese disparador conoce). Encender el flujo con algo aquí responde 422 `flow_not_ready`.
  * - `warnings`: lo que no lo impide pero conviene saber (el primer mensaje es texto libre y el disparador puede llegar
- *   fuera de la ventana de 24 h; «También a clientes sin chat» sin plantillas).
+ *   fuera de la ventana de 24 h; un cumpleaños que no es solo de plantillas no llega a quien no tiene chat).
  * - `schedule`: «Programados hoy» y la próxima ejecución, de la cola real (y el próximo cumpleaños en los de cumpleaños).
  */
 
@@ -77,7 +77,7 @@ export async function flowReadiness(organizationId: string, flowId: string, now:
   const db = getDb();
   const f = schema.automationFlow;
   const [flow] = await db
-    .select({ triggerType: f.triggerType, triggerConfig: f.triggerConfig, reachSince: f.reachWithoutChatSince })
+    .select({ triggerType: f.triggerType, triggerConfig: f.triggerConfig })
     .from(f)
     .where(scoped(f.organizationId, organizationId, eq(f.id, flowId)))
     .limit(1);
@@ -105,8 +105,8 @@ export async function flowReadiness(organizationId: string, flowId: string, now:
       "El primer mensaje es texto libre o un adjunto: solo llega a quien te escribió en las últimas 24 h. Para llegar a todos, usa una plantilla aprobada."
     );
   }
-  if (flow.triggerType === "birthday" && flow.reachSince && !chatlessReadiness(plan).ok) {
-    warnings.push("«También a clientes sin chat» está encendida, pero solo funciona si todos los mensajes del flujo son plantillas aprobadas.");
+  if (flow.triggerType === "birthday" && !chatlessReadiness(plan).ok) {
+    warnings.push("Los clientes sin chat no recibirán este saludo: a ellos solo se les puede escribir si todos los mensajes del flujo son plantillas aprobadas.");
   }
 
   // Programados: la cola real.

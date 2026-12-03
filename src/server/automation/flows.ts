@@ -47,7 +47,6 @@ export function serializeFlow(f: FlowRow) {
     triggerConfig: (f.triggerConfig ?? null) as Record<string, unknown> | null,
     active: f.active,
     editorMode: f.editorMode,
-    reachWithoutChatSince: f.reachWithoutChatSince,
     createdAt: f.createdAt,
     updatedAt: f.updatedAt,
   };
@@ -341,15 +340,6 @@ export async function updateFlow(organizationId: string, id: string, patch: Flow
   if (patch.name !== undefined) set.name = patch.name;
   if (patch.triggerConfig !== undefined) {
     set.triggerConfig = await resolveTriggerConfig(organizationId, flow.triggerType, patch.triggerConfig, flow.triggerConfig as Record<string, unknown> | null);
-  }
-  if (patch.reachWithoutChat !== undefined) {
-    if (flow.triggerType !== "birthday") {
-      throw new AutomationError("not_birthday_flow", 422, "«También a clientes sin chat» solo existe en los flujos de cumpleaños");
-    }
-    // Se guarda DESDE CUÁNDO: solo cuentan los envíos programados después (activarla no manda saludos atrasados).
-    // Volver a encenderla ya encendida conserva la hora original.
-    if (!patch.reachWithoutChat) set.reachWithoutChatSince = null;
-    else if (!flow.reachWithoutChatSince) set.reachWithoutChatSince = new Date();
   }
   if (patch.active !== undefined) {
     // Encender un flujo vacío no hace nada y confunde: se pide al menos un paso.

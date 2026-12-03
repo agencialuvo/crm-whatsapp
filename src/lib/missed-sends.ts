@@ -8,8 +8,7 @@ import { chatlessReadiness, firstSendFitsWindow, type SendPlan } from "@/lib/aut
  * - El saludo de cumpleaños (el del día y el previo) solo el mismo día que tocaba: nunca fuera de fecha.
  * - El rescate, solo dentro de la ventana de cierre del mismo mes.
  * - Un flujo de anuncio (Combo Fresh) solo si TODO lo que envía son plantillas aprobadas.
- * - Sin chat: la opción «También a clientes sin chat» del flujo encendida, un número y solo plantillas aprobadas
- *   (estar registrado en el sistema ya cuenta como aceptar recibir WhatsApp). Con chat y texto libre, la ventana de 24 h tiene que seguir abierta.
+ * - Sin chat: un número y solo plantillas aprobadas (estar registrado ya cuenta como aceptar recibir WhatsApp). Con chat y texto libre, la ventana de 24 h tiene que seguir abierta.
  * - Nunca a quien se dio de baja, nunca con una variable vacía y nunca dos veces (cada pendiente se envía una vez).
  */
 
@@ -32,7 +31,6 @@ export const MISSED_BLOCKS = [
   "missing_variable",
   "needs_template",
   "window_closed",
-  "chatless_off",
   "no_phone",
 ] as const;
 export type MissedBlock = (typeof MISSED_BLOCKS)[number];
@@ -47,7 +45,6 @@ export const MISSED_BLOCK_TEXT: Record<MissedBlock, string> = {
   missing_variable: "Una variable de la plantilla quedaría vacía: complétala en el paso del flujo.",
   needs_template: "Solo se puede enviar con plantillas aprobadas, y este flujo envía texto libre, adjuntos o una plantilla sin aprobar.",
   window_closed: "Pasaron más de 24 h desde su último mensaje y el flujo empieza con texto libre.",
-  chatless_off: "No tiene chat: activa «También a clientes sin chat» en el flujo.",
   no_phone: "No tiene un número de WhatsApp en su ficha.",
 };
 
@@ -66,8 +63,6 @@ export type MissedCheck = {
   optedOut: boolean;
   hasChat: boolean;
   canOpenChat: boolean;
-  /** El flujo tiene «También a clientes sin chat» encendida. */
-  reachWithoutChat: boolean;
   plan: SendPlan;
   lastInboundAt: Date | null;
   now: Date;
@@ -92,7 +87,6 @@ export function decideMissedSend(c: MissedCheck): MissedDecision {
     if (onlyTemplates || firstSendFitsWindow(c.plan, c.lastInboundAt, c.now)) return { ok: true, openChat: false };
     return { ok: false, block: "window_closed" };
   }
-  if (!c.reachWithoutChat) return { ok: false, block: "chatless_off" };
   if (!c.canOpenChat) return { ok: false, block: "no_phone" };
   if (!onlyTemplates) return { ok: false, block: "needs_template" };
   return { ok: true, openChat: true };

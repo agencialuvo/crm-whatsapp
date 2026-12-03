@@ -2881,9 +2881,8 @@ export const automationFlow = pgTable(
     /** El paso por el que arranca el flujo en modo `canvas` (la salida del nodo disparador). NULL = no arranca nada. */
     entryStepId: text("entry_step_id").references((): AnyPgColumn => automationStep.id, { onDelete: "set null" }),
     /**
-     * «También a clientes sin chat» (flujos de cumpleaños): desde cuándo está encendida; NULL = apagada. A un cliente sin
-     * chat de WhatsApp se le abre la conversación con una plantilla aprobada. Solo cuentan los envíos programados DESPUÉS
-     * de esta hora: activarla no manda saludos atrasados.
+     * SIN USO (migración 0108): la opción «También a clientes sin chat» se quitó; el saludo de cumpleaños es siempre para
+     * todos, con o sin chat. La columna queda para no borrar datos con otra migración.
      */
     reachWithoutChatSince: timestamp("reach_without_chat_since"),
     createdAt: timestamp("created_at").notNull().defaultNow(),

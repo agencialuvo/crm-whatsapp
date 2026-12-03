@@ -33,7 +33,6 @@ const base = (over: Partial<MissedCheck> = {}): MissedCheck => ({
   optedOut: false,
   hasChat: true,
   canOpenChat: true,
-  reachWithoutChat: false,
   plan: onlyTemplates,
   lastInboundAt: null,
   now: NOW,
@@ -87,15 +86,14 @@ describe("decideMissedSend", () => {
     });
   });
 
-  it("sin chat: opción encendida, número y solo plantillas; entonces abre el chat (sin marca de consentimiento)", () => {
+  it("sin chat: con número y solo plantillas abre el chat (sin opción ni marca de consentimiento)", () => {
     const noChat = { hasChat: false };
-    expect(decideMissedSend(base({ ...noChat }))).toEqual({ ok: false, block: "chatless_off" });
-    expect(decideMissedSend(base({ ...noChat, reachWithoutChat: true, canOpenChat: false }))).toEqual({ ok: false, block: "no_phone" });
-    expect(decideMissedSend(base({ ...noChat, reachWithoutChat: true, plan: freeText }))).toEqual({
+    expect(decideMissedSend(base({ ...noChat, canOpenChat: false }))).toEqual({ ok: false, block: "no_phone" });
+    expect(decideMissedSend(base({ ...noChat, plan: freeText }))).toEqual({
       ok: false,
       block: "needs_template",
     });
-    expect(decideMissedSend(base({ ...noChat, reachWithoutChat: true }))).toEqual({ ok: true, openChat: true });
+    expect(decideMissedSend(base({ ...noChat }))).toEqual({ ok: true, openChat: true });
   });
 });
 
@@ -150,9 +148,9 @@ describe("aviso de «no se disparó»: motivo real y qué hacer", () => {
   });
 
   it("el texto invita a abrir la lista y dice qué hacer antes de cortarse", () => {
-    const { message } = birthdayAlertCopy("greeting_not_fired", { flowName: "Saludo", count: 4, reasons: ["chatless_off", "chatless_off"] });
+    const { message } = birthdayAlertCopy("greeting_not_fired", { flowName: "Saludo", count: 4, reasons: ["no_phone", "no_phone"] });
     expect(message).toContain("Ábrelo para ver a quiénes");
-    expect(message).toContain("Qué hacer: Activa «También a clientes sin chat»");
+    expect(message).toContain("Qué hacer: Agrega su celular");
     expect(message.indexOf("Ábrelo")).toBeLessThan(message.indexOf("Motivo"));
   });
 });

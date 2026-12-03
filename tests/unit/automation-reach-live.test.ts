@@ -4,11 +4,9 @@ import { readFileSync } from "node:fs";
 /**
  * Los envíos que no salían en BROTHERS, contra PostgreSQL REAL (`pnpm test:db`). Crea su propia organización y la borra.
  *
- * - El barrido de cumpleaños evalúa también a quien no tiene chat: con «También a clientes sin chat» encendida se le
- *   abre el chat (estar registrado ya cuenta como aceptar WhatsApp; sin lead, sin etapa, agente apagado) y recibe la
+ * - El barrido de cumpleaños evalúa también a quien no tiene chat: SIEMPRE se le abre el chat (estar registrado ya cuenta como aceptar WhatsApp; sin lead, sin etapa, agente apagado) y recibe la
  *   plantilla aprobada. Al resto lo deja «omitido» con su motivo (baja, sin número). Un contacto del Laboratorio ni se
  *   evalúa. Repetirlo no duplica nada.
- * - La opción se enciende y apaga por flujo, guarda desde cuándo, y solo existe en cumpleaños.
  * - Combo Fresh: quien ya recibió el flujo por el anuncio no lo recibe otra vez por la campaña.
  * - Rescate: `{{descuento}}` vacío se detecta antes de enviar; con el % de Caja, no.
  */
@@ -30,7 +28,6 @@ describe.skipIf(!live)("alcance de las automatizaciones (Postgres real)", () => 
   let store: (typeof import("@/server/automation/trigger-store"))["dbTriggerStore"];
   let engine: typeof import("@/server/automation/engine");
   let worker: typeof import("@/server/automation/worker");
-  let flows: typeof import("@/server/automation/flows");
   let variableCheck: typeof import("@/server/automation/variable-check");
   let rescueSettings: typeof import("@/server/business/birthday-rescue-settings");
   let lib: typeof import("@/lib/automation");
@@ -96,7 +93,6 @@ describe.skipIf(!live)("alcance de las automatizaciones (Postgres real)", () => 
     ({ dbTriggerStore: store } = await import("@/server/automation/trigger-store"));
     engine = await import("@/server/automation/engine");
     worker = await import("@/server/automation/worker");
-    flows = await import("@/server/automation/flows");
     variableCheck = await import("@/server/automation/variable-check");
     rescueSettings = await import("@/server/business/birthday-rescue-settings");
     lib = await import("@/lib/automation");
@@ -111,10 +107,8 @@ describe.skipIf(!live)("alcance de las automatizaciones (Postgres real)", () => 
       { id: tplRescate, organizationId: org, name: "rescate_cumpleanos", language: "es", category: "MARKETING", body: "¡Hola {{1}}! … tienes un {{2}}% de descuento", status: "approved" },
     ]);
 
-    // La opción se activó el 30/11 (antes de la hora del saludo).
     await flow(flowDia, "birthday", [{ stepType: "send_whatsapp", config: { templateId: tplDia, variables: ["{{name}}"] } }], {
       triggerConfig: { hour: 10, daysOffset: 0 },
-      reachWithoutChatSince: new Date("2026-11-30T12:00:00Z"),
     });
     // Flujos que NO deben arrancar al abrir un chat para el saludo.
     await flow(flowLead, "lead_created", [{ stepType: "send_whatsapp", config: { content: "Bienvenido" } }]);
@@ -195,36 +189,6 @@ describe.skipIf(!live)("alcance de las automatizaciones (Postgres real)", () => 
       .from(schema.automationExecutionLog)
       .where(and(eq(schema.automationExecutionLog.queueId, row!.id), eq(schema.automationExecutionLog.status, "success")));
     expect((ok!.metadata as { openedChat?: boolean }).openedChat).toBe(true);
-  });
-
-  it("«También a clientes sin chat»: se enciende y apaga por flujo, guarda desde cuándo y solo existe en cumpleaños", async () => {
-    const off = id("aut");
-    await flow(off, "birthday", [{ stepType: "send_whatsapp", config: { templateId: tplDia, variables: ["{{name}}"] } }], { active: false });
-    const before = Date.now();
-    const on = await flows.updateFlow(org, off, { reachWithoutChat: true });
-    const since = on.reachWithoutChatSince as Date;
-    expect(since.getTime()).toBeGreaterThanOrEqual(before - 1000);
-    // Volver a encenderla conserva la hora original (no «reinicia» el corte de atrasados).
-    const again = await flows.updateFlow(org, off, { reachWithoutChat: true });
-    expect((again.reachWithoutChatSince as Date).getTime()).toBe(since.getTime());
-    expect((await flows.updateFlow(org, off, { reachWithoutChat: false })).reachWithoutChatSince).toBeNull();
-    expect(await flows.updateFlow(org, flowLead, { reachWithoutChat: true }).catch((e) => e)).toMatchObject({ code: "not_birthday_flow", status: 422 });
-    // Otro negocio no puede tocarla.
-    expect(await flows.updateFlow(other, off, { reachWithoutChat: true }).catch((e) => e)).toMatchObject({ status: 404 });
-  });
-
-  it("activarla HOY después de las 10:00 no manda el saludo de hoy a quien no tiene chat", async () => {
-    const late = id("aut");
-    await flow(late, "birthday", [{ stepType: "send_whatsapp", config: { templateId: tplDia, variables: ["{{name}}"] } }], {
-      triggerConfig: { hour: 10, daysOffset: 0 },
-      reachWithoutChatSince: new Date("2026-12-01T20:00:00Z"), // 15:00 Lima
-    });
-    await contact("tarde");
-    await triggers.runBirthdayTrigger(new Date("2026-12-01T20:30:00Z"), store);
-    const runs = await runsOf(late);
-    expect(runs.some((r) => r.contactId === ct("tarde"))).toBe(false);
-    const skip = (await skipsOf(late)).find((s) => s.contactId === ct("tarde"));
-    expect((skip!.metadata as { reason: string }).reason).toBe("enabled_after_send");
   });
 
   it("una omisión se guarda una vez por disparo y conserva el ÚLTIMO motivo", async () => {
