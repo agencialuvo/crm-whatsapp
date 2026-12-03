@@ -128,7 +128,7 @@ describe("mensaje del rescate: beneficio y plazo, sin felicitar fuera de fecha",
 
   it("el contexto de la ejecución y las variables: alguien del día 6 rescatado el 28", () => {
     const ctx = buildBirthdayRunContext({ today: "2026-11-28", birthdayDay: 6, benefit: "20% de descuento" });
-    expect(ctx).toEqual({ benefit: "20% de descuento", monthEnd: "30 de noviembre", daysLeft: 2, birthday: "6 de noviembre", birthdayPassed: true });
+    expect(ctx).toEqual({ benefit: "20% de descuento", monthEnd: "30 de noviembre", daysLeft: 2, birthday: "6 de noviembre", birthdayPassed: true, percent: null });
     // Pasa por el contexto JSON de la ejecución y vuelve igual.
     const read = readBirthdayContext(JSON.parse(JSON.stringify({ birthday: ctx })));
     expect(read).toEqual(ctx);
@@ -262,10 +262,10 @@ describe("avisos de la campanita", () => {
     });
     expect(misses).toEqual(
       expect.arrayContaining([
-        { flowId: "f_dia", contactId: "beto", reason: "no_conversation" },
-        { flowId: "f_antes", contactId: "beto", reason: "no_conversation" },
-        { flowId: "f_antes", contactId: "caro", reason: "not_queued" },
-        { flowId: "f_antes", contactId: "dani", reason: "not_queued" }, // su -2 fue el 13
+        { flowId: "f_dia", contactId: "beto", reason: "no_conversation", sendDate: "2026-11-10" },
+        { flowId: "f_antes", contactId: "beto", reason: "no_conversation", sendDate: "2026-11-08" },
+        { flowId: "f_antes", contactId: "caro", reason: "not_queued", sendDate: "2026-11-14" },
+        { flowId: "f_antes", contactId: "dani", reason: "not_queued", sendDate: "2026-11-13" }, // su -2 fue el 13
       ])
     );
     expect(misses.some((m) => m.contactId === "ana")).toBe(false);

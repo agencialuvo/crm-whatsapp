@@ -39,6 +39,7 @@ import {
   type SendDecision,
 } from "@/lib/automation";
 import { AUTOMATION_RATE_LIMIT, decideRateLimit, rateLimitHoldExpired } from "@/lib/automation-compliance";
+import { allowsOpenChat } from "@/lib/automation-reach";
 import { dayLabelInTz, timeInTz } from "@/lib/time/slots";
 import type { CodeRunResult } from "@/server/automation/sandbox";
 import { isWindowOpen } from "@/server/inbox/window";
@@ -123,6 +124,11 @@ export type Deps = {
   loadStep(organizationId: string, stepId: string): Promise<Step | null>;
   isFlowActive(organizationId: string, flowId: string): Promise<boolean>;
   loadTarget(organizationId: string, contactId: string): Promise<Target | null>;
+  /**
+   * Abre el chat de un cliente que nunca escribió (sin lead, sin etapa, con el agente apagado). Solo se usa con una
+   * plantilla aprobada en una ejecución que lo permite (`context.openChat`). Opcional: sin él, sin chat = `no_conversation`.
+   */
+  openConversation?(organizationId: string, contactId: string): Promise<Target | null>;
   templateStatus(organizationId: string, templateId: string): Promise<string | null>;
   sendText(input: {
     organizationId: string;
@@ -674,8 +680,22 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
       return "cancelled";
     }
 
-    const target = await deps.loadTarget(row.organizationId, row.contactId);
-    if (!target) return await fail("no_conversation");
+    let target = await deps.loadTarget(row.organizationId, row.contactId);
+    let openedChat = false;
+    if (!target) {
+      // Sin chat: solo si la ejecución lo permite («También a clientes sin chat») y el paso es una plantilla APROBADA.
+      const runCtx = row.runId && deps.runContext ? await deps.runContext(row.organizationId, row.runId) : {};
+      if (allowsOpenChat(runCtx) && deps.openConversation) {
+        const templateId = isMedia ? undefined : (cfgResult.data as { templateId?: string }).templateId;
+        const status = templateId ? await deps.templateStatus(row.organizationId, templateId) : null;
+        if (!templateId || status !== "approved") {
+          return await fail("no_conversation_requires_template", { templateId: templateId ?? null, templateStatus: status });
+        }
+        target = await deps.openConversation(row.organizationId, row.contactId);
+        openedChat = !!target;
+      }
+      if (!target) return await fail("no_conversation");
+    }
     // Aserción del sandbox: una conversación del Laboratorio jamás toca la API real.
     if (target.isTest) return await fail("sandbox_conversation");
     if (target.channel !== "whatsapp") return await fail("not_whatsapp_channel");
@@ -833,7 +853,7 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
       contactId: row.contactId,
       queueId: row.id,
       status: "success",
-      metadata: { ...snapshot, windowOpen, waMessageId, messageId: sent.messageId, payload },
+      metadata: { ...snapshot, windowOpen, waMessageId, messageId: sent.messageId, payload, ...(openedChat ? { openedChat: true } : {}) },
     });
     await deps.completeAndAdvance(row, now);
     return "completed";

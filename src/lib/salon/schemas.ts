@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { consentInputSchema } from "@/lib/whatsapp-consent";
 import {
   isPersonName,
   normalizeStaffPhone,
@@ -397,6 +398,8 @@ export const saleInputSchema = z
     /** Cumpleaños (día y mes, sin año). Se piden juntos o ninguno. */
     birthdayDay: birthdayDay.nullish(),
     birthdayMonth: birthdayMonth.nullish(),
+    /** «Aceptó recibir WhatsApp» del cliente que se registra en la venta. Desde Caja solo se marca, nunca se quita. */
+    whatsappConsent: consentInputSchema.optional(),
     staffId: saleStaffId,
     /**
      * Lo vendido: uno o varios servicios u ofertas (el carrito). Sin `items`, vale la
@@ -505,6 +508,8 @@ const clientFields = {
       .max(500, "Máximo 500 caracteres")
       .nullish()
       .transform((v) => (v ? v : null)),
+    /** «Aceptó recibir WhatsApp». Sin él no se toca lo registrado. */
+    whatsappConsent: consentInputSchema.optional(),
 };
 
 /**
@@ -651,6 +656,7 @@ export const quickContactSchema = z.object({
     .string({ required_error: "Escribe el celular" })
     .trim()
     .regex(/^51\d{9}$/, "El celular debe tener exactamente 9 dígitos, solo números"),
+  whatsappConsent: consentInputSchema.optional(),
 });
 export type QuickContactInput = z.infer<typeof quickContactSchema>;
 export type NewBoardBookingInput = z.infer<typeof newBoardBookingSchema>;

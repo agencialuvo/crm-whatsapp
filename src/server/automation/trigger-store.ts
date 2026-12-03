@@ -1,4 +1,5 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { analyzeSendPlan, skipReasonText, type BirthdayCandidate, type SendPlan, type SkipReason } from "@/lib/automation-reach";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
@@ -14,6 +15,21 @@ export type FlowRef = {
   id: string;
   organizationId: string;
   triggerConfig: unknown;
+  /** «También a clientes sin chat»: desde cuándo está encendida (`null`/ausente = apagada). */
+  reachWithoutChatSince?: Date | null;
+  createdAt?: Date;
+};
+
+/** Un cliente que el disparador evaluó y NO recibió el flujo. Se guarda una vez por flujo, cliente y disparo. */
+export type SkipInput = {
+  organizationId: string;
+  flowId: string;
+  contactId: string;
+  /** La llave del disparo («birthday:2026», «ad_referral:campaign:…»). */
+  skipKey: string;
+  reason: SkipReason;
+  /** Datos para entender la omisión (fecha del saludo, horas desde el último mensaje…). */
+  detail?: Record<string, unknown>;
 };
 
 export type EnqueueInput = {
@@ -27,6 +43,11 @@ export type EnqueueInput = {
   bookingId?: string | null;
   /** Datos estables del arranque que se guardan en `automation_run.context` (anuncio, servicio…). */
   context?: Record<string, unknown>;
+  /**
+   * Otras llaves que cuentan como «ya lo recibió» para el mismo flujo y contacto (un anuncio y su campaña: si el flujo
+   * pasó de «por anuncio» a «por campaña», quien ya lo recibió por el anuncio no lo recibe otra vez).
+   */
+  equivalentKeys?: string[];
 };
 
 /** Lo que el orquestador necesita del mundo; en las pruebas se sustituye por dobles. */
@@ -37,10 +58,27 @@ export type TriggerStore = {
     triggerType: (typeof schema.automationFlow.$inferSelect)["triggerType"]
   ): Promise<FlowRef[]>;
   timezone(organizationId: string): Promise<string>;
-  /** Contactos con chat de WhatsApp real cuyo cumpleaños es alguno de esos (día, mes). */
-  birthdayContacts(organizationId: string, due: { day: number; month: number }[]): Promise<string[]>;
+  /**
+   * Los clientes cuyo cumpleaños es alguno de esos (día, mes), con o sin chat: quién tiene chat real, quién se dio de
+   * baja y a quién se le podría abrir el chat. Nunca un contacto del Laboratorio.
+   */
+  birthdayContacts(organizationId: string, due: { day: number; month: number }[]): Promise<BirthdayCandidate[]>;
+  /** Registra una omisión (idempotente). Opcional: sin él no se registra. */
+  logSkip?(input: SkipInput): Promise<void>;
+  /**
+   * Registra una omisión SOLO si ese disparo no dejó nada (ni ejecución ni otra omisión): para el día que el barrido no
+   * corrió. Nunca pisa un motivo ya registrado. Opcional.
+   */
+  logSkipIfUntouched?(input: SkipInput): Promise<boolean>;
+  /** Qué envía el flujo y cuál es su primer envío (para decidir si se puede abrir el chat o si cabe en la ventana). */
+  sendPlan?(organizationId: string, flowId: string): Promise<SendPlan>;
+  /** El último mensaje del cliente en su chat real (`null` si nunca escribió). */
+  lastInboundAt?(organizationId: string, contactId: string): Promise<Date | null>;
   hasRealConversation(organizationId: string, contactId: string): Promise<boolean>;
-  /** Encola el primer paso del flujo. `true` si insertó; `false` si ya estaba encolado o el flujo no tiene pasos. */
+  /**
+   * Encola el primer paso del flujo. `true` si insertó; `false` si ya estaba encolado, el flujo no tiene pasos o ya
+   * hay una ejecución de ese flujo y contacto con alguna de las `equivalentKeys`.
+   */
   enqueueFirstStep(input: EnqueueInput): Promise<boolean>;
   /**
    * Cancela las tareas PENDIENTES de una cita (cancelada, reprogramada, cerrada). Devuelve cuántas.
@@ -65,7 +103,13 @@ export const dbTriggerStore: TriggerStore = {
   async activeFlows(organizationId, triggerType) {
     const f = schema.automationFlow;
     return getDb()
-      .select({ id: f.id, organizationId: f.organizationId, triggerConfig: f.triggerConfig })
+      .select({
+        id: f.id,
+        organizationId: f.organizationId,
+        triggerConfig: f.triggerConfig,
+        reachWithoutChatSince: f.reachWithoutChatSince,
+        createdAt: f.createdAt,
+      })
       .from(f)
       .where(scoped(f.organizationId, organizationId, eq(f.triggerType, triggerType), eq(f.active, true)));
   },
@@ -75,23 +119,99 @@ export const dbTriggerStore: TriggerStore = {
   async birthdayContacts(organizationId, due) {
     if (due.length === 0) return [];
     const c = schema.contact;
-    const cv = schema.conversation;
+    // Todos los cumpleañeros, con y sin chat: quien no tiene chat ya no desaparece en silencio (queda «omitido» con su
+    // motivo, o se le abre el chat si el flujo lo permite). Un contacto con un chat del Laboratorio jamás cuenta.
     const rows = await getDb()
-      .selectDistinct({ id: c.id })
+      .select({
+        id: c.id,
+        optedOut: sql<boolean>`${c.optedOutAt} is not null`,
+        canOpenChat: sql<boolean>`(${c.phone} is not null and ${c.phone} <> '') or (${c.waIdentity} is not null and ${c.waIdentity} not like 'bsuid:%')`,
+        consented: sql<boolean>`${c.whatsappConsentAt} is not null`,
+        // `"contact"."id"` escrito completo: dentro de la subconsulta, un `"id"` suelto sería el de la conversación.
+        hasChat: sql<boolean>`exists (select 1 from "conversation" cv where cv."organization_id" = ${organizationId} and cv."contact_id" = "contact"."id" and cv."channel" = 'whatsapp' and cv."is_test" = false)`,
+      })
       .from(c)
-      // Solo quien tiene un chat de WhatsApp real: sin él no hay a dónde mandar el saludo.
-      .innerJoin(cv, eq(cv.contactId, c.id))
       .where(
         scoped(
           c.organizationId,
           organizationId,
-          eq(cv.organizationId, organizationId),
-          eq(cv.channel, "whatsapp"),
-          eq(cv.isTest, false),
-          or(...due.map((d) => and(eq(c.birthdayDay, d.day), eq(c.birthdayMonth, d.month))))
+          or(...due.map((d) => and(eq(c.birthdayDay, d.day), eq(c.birthdayMonth, d.month)))),
+          sql`not exists (select 1 from "conversation" cv where cv."organization_id" = ${organizationId} and cv."contact_id" = "contact"."id" and cv."is_test" = true)`
         )
       );
-    return rows.map((r) => r.id);
+    return rows.map((r) => ({
+      id: r.id,
+      hasChat: !!r.hasChat,
+      optedOut: !!r.optedOut,
+      canOpenChat: !!r.canOpenChat,
+      consented: !!r.consented,
+    }));
+  },
+
+  async logSkip(input) {
+    const l = schema.automationExecutionLog;
+    await getDb()
+      .insert(schema.automationExecutionLog)
+      .values({
+        id: newId("automationExecutionLog"),
+        organizationId: input.organizationId,
+        flowId: input.flowId,
+        contactId: input.contactId,
+        stepId: null,
+        queueId: null,
+        status: "skipped",
+        skipKey: input.skipKey,
+        metadata: { reason: input.reason, reasonText: skipReasonText(input.reason), skipKey: input.skipKey, ...(input.detail ?? {}) },
+      })
+      // Una línea por flujo, cliente y disparo; si el motivo cambia (p. ej. se activó la opción tarde) vale el último.
+      .onConflictDoUpdate({
+        target: [l.organizationId, l.flowId, l.contactId, l.skipKey],
+        targetWhere: sql`${l.status} = 'skipped'`,
+        set: { metadata: sql`excluded.metadata` },
+      });
+  },
+
+  async logSkipIfUntouched(input) {
+    const metadata = JSON.stringify({ reason: input.reason, reasonText: skipReasonText(input.reason), skipKey: input.skipKey, ...(input.detail ?? {}) });
+    const rows = [...(await getDb().execute(sql`
+      insert into "automation_execution_log" ("id", "organization_id", "flow_id", "contact_id", "step_id", "queue_id", "status", "skip_key", "metadata")
+      select ${newId("automationExecutionLog")}, ${input.organizationId}, ${input.flowId}, ${input.contactId}, null, null, 'skipped', ${input.skipKey}, ${metadata}::jsonb
+      where not exists (
+        select 1 from "automation_run" r
+        where r."organization_id" = ${input.organizationId} and r."flow_id" = ${input.flowId} and r."contact_id" = ${input.contactId} and r."dedupe_key" = ${input.skipKey}
+      )
+      on conflict do nothing
+      returning "id"`))];
+    return rows.length > 0;
+  },
+
+  async sendPlan(organizationId, flowId) {
+    const db = getDb();
+    await ensureEdges(organizationId, flowId);
+    const entry = await entryStepId(db, organizationId, flowId);
+    const s = schema.automationStep;
+    const e = schema.automationEdge;
+    const t = schema.template;
+    const [steps, edges, templates] = await Promise.all([
+      db.select({ id: s.id, stepType: s.stepType, config: s.config }).from(s).where(scoped(s.organizationId, organizationId, eq(s.flowId, flowId))),
+      db
+        .select({ sourceStepId: e.sourceStepId, targetStepId: e.targetStepId, sourceHandle: e.sourceHandle })
+        .from(e)
+        .where(scoped(e.organizationId, organizationId, eq(e.flowId, flowId))),
+      db.select({ id: t.id, status: t.status }).from(t).where(scoped(t.organizationId, organizationId)),
+    ]);
+    const approved = new Set(templates.filter((x) => x.status === "approved").map((x) => x.id));
+    return analyzeSendPlan(steps, edges, entry, (id) => approved.has(id));
+  },
+
+  async lastInboundAt(organizationId, contactId) {
+    const cv = schema.conversation;
+    const [row] = await getDb()
+      .select({ at: cv.lastInboundAt })
+      .from(cv)
+      .where(scoped(cv.organizationId, organizationId, eq(cv.contactId, contactId), eq(cv.channel, "whatsapp"), eq(cv.isTest, false)))
+      .limit(1);
+    return row?.at ?? null;
   },
 
   async hasRealConversation(organizationId, contactId) {
@@ -127,6 +247,19 @@ export const dbTriggerStore: TriggerStore = {
 
     return db.transaction(async (tx) => {
       const run = schema.automationRun;
+      const others = (input.equivalentKeys ?? []).filter((k) => k !== input.dedupeKey);
+      if (others.length > 0) {
+        // Dos disparos del mismo cliente y flujo con llaves distintas (anuncio y campaña) se serializan aquí: el segundo ve al primero.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${input.organizationId}|${input.flowId}|${input.contactId}`}))`);
+        const [prior] = await tx
+          .select({ id: run.id })
+          .from(run)
+          .where(
+            scoped(run.organizationId, input.organizationId, eq(run.flowId, input.flowId), eq(run.contactId, input.contactId), inArray(run.dedupeKey, others))
+          )
+          .limit(1);
+        if (prior) return false;
+      }
       const runId = newId("automationRun");
       const future = input.scheduledFor.getTime() > Date.now();
       // El índice único decide: dos disparos simultáneos del mismo evento crean un solo `run`.

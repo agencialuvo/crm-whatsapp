@@ -9,13 +9,16 @@ import {
   rescuePeriodOf,
   type RescueBlock,
 } from "@/lib/salon/birthday-campaign";
+import { renderVars } from "@/lib/automation";
+import { describeVariableGaps } from "@/lib/automation-reach";
 import { buildBirthdayRunContext } from "@/lib/salon/birthday-rescue";
 import { todayInTz } from "@/lib/time/slots";
 import { businessTimezone } from "@/server/analytics/period";
 import { AutomationError } from "@/server/automation/http";
 import { dbTriggerStore } from "@/server/automation/trigger-store";
 import { getBirthdayCampaign } from "@/server/business/birthday-campaign";
-import { flowGreetsLikeBirthday } from "@/server/business/birthday-rescue-settings";
+import { flowTemplateGaps, type FlowTemplateGap } from "@/server/automation/variable-check";
+import { birthdayPercent, flowGreetsLikeBirthday } from "@/server/business/birthday-rescue-settings";
 
 /**
  * Cumpleaños — Paso 3: rescate de fin de mes («Última oportunidad»).
@@ -70,6 +73,8 @@ export type RescueAudience = {
   windowDays: number;
   /** El beneficio en palabras, para `{{beneficio}}`. */
   benefit: string;
+  /** El % de cumpleaños de Caja, para `{{descuento}}` (`null` si el descuento no está encendido). */
+  percent?: number | null;
   clients: { id: string; day: number; rescueBlock: RescueBlock | null }[];
 };
 
@@ -77,6 +82,11 @@ export type RescueDeps = {
   loadFlow(organizationId: string, flowId: string): Promise<RescueFlow | null>;
   /** ¿El mensaje del flujo felicita como si fuera el día del cumpleaños? */
   flowGreets(organizationId: string, flowId: string): Promise<boolean>;
+  /**
+   * Las plantillas del flujo con valores que quedarían vacíos con estas variables (`{{descuento}}` sin % de Caja…).
+   * Opcional: sin él no se revisa.
+   */
+  templateGaps?(organizationId: string, flowId: string, render: (raw: string) => string): Promise<FlowTemplateGap[]>;
   /** El día del negocio, sus reglas y los cumpleañeros del mes con su bloqueo de rescate. */
   audience(organizationId: string, now: Date): Promise<RescueAudience>;
   /** Reclama el control del mes; `false` si ya estaba. */
@@ -105,11 +115,12 @@ export const dbRescueDeps: RescueDeps = {
     return row ?? null;
   },
   flowGreets: flowGreetsLikeBirthday,
+  templateGaps: flowTemplateGaps,
   async audience(organizationId, now) {
     const timezone = await businessTimezone(organizationId);
     const today = todayInTz(now, timezone);
-    const b = await getBirthdayCampaign(organizationId, today, timezone);
-    return { today, windowDays: b.rescue.windowDays, benefit: b.rescue.benefit, clients: b.clients };
+    const [b, percent] = await Promise.all([getBirthdayCampaign(organizationId, today, timezone), birthdayPercent(organizationId)]);
+    return { today, windowDays: b.rescue.windowDays, benefit: b.rescue.benefit, percent, clients: b.clients };
   },
   async claim(input) {
     const rows = await getDb()
@@ -179,13 +190,27 @@ export async function launchBirthdayRescue(
     );
   }
 
-  const { today, windowDays, benefit, clients } = await deps.audience(input.organizationId, input.now ?? deps.now());
+  const { today, windowDays, benefit, percent = null, clients } = await deps.audience(input.organizationId, input.now ?? deps.now());
   if (!inClosingWindow(today, windowDays)) {
     throw new AutomationError(
       "outside_window",
       409,
       `El rescate se envía en los últimos ${windowDays} días del mes (desde el día ${closingWindowStartDay(today, windowDays)})`
     );
+  }
+  // Ninguna plantilla puede salir con un valor vacío (Meta la rechaza entera): `{{descuento}}` toma el % de cumpleaños de
+  // Caja; si el descuento no está encendido, se avisa ANTES de enviar en vez de fallar cliente por cliente.
+  if (deps.templateGaps) {
+    const sample = buildBirthdayRunContext({ today, birthdayDay: Number(today.slice(8, 10)), benefit, percent });
+    const gaps = await deps.templateGaps(input.organizationId, flow.id, (raw) => renderVars(raw, { name: "Cliente", birthday: sample }));
+    if (gaps.length > 0) {
+      const usesDiscount = gaps.some((g) => g.gaps.some((x) => x.source && /descuento/i.test(x.source)));
+      throw new AutomationError(
+        "missing_variable",
+        422,
+        `${gaps.map((g) => describeVariableGaps(g.templateName, g.gaps)).join(" ")}${usesDiscount ? " Enciende el descuento de cumpleaños en Caja (con su %) o cambia esa variable del paso." : " Completa esa variable en el paso del flujo."}`
+      );
+    }
   }
   const period = rescuePeriodOf(today);
   const skipped: RescueLaunchResult["skipped"] = [];
@@ -233,7 +258,7 @@ export async function launchBirthdayRescue(
           period,
           triggeredBy: input.triggeredBy ?? "auto",
           mode: input.source ?? "manual",
-          birthday: buildBirthdayRunContext({ today, birthdayDay: day, benefit }),
+          birthday: buildBirthdayRunContext({ today, birthdayDay: day, benefit, percent }),
         },
       });
       if (started) enqueued += 1;

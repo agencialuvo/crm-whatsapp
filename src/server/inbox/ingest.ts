@@ -208,7 +208,12 @@ export async function getOrCreateContact(
 export async function getOrCreateConversation(
   organizationId: string,
   contactId: string,
-  opts?: { channel?: Channel; threadRef?: string | null }
+  opts?: {
+    channel?: Channel;
+    threadRef?: string | null;
+    /** Forzar el agente al crear (una automatización que abre el chat lo crea APAGADO). Sin él, hereda la pausa del contacto. */
+    aiEnabled?: boolean;
+  }
 ) {
   const db = getDb();
   const inserted = await db
@@ -222,7 +227,10 @@ export async function getOrCreateConversation(
       // 027: hereda la pausa del contacto en el mismo INSERT. Si se leyera
       // antes, cada mensaje entrante pagaría una consulta más, y entre la
       // lectura y la inserción cabría el primer turno del agente.
-      aiEnabled: sql<boolean>`coalesce((select not c.ai_paused from contact c where c.id = ${contactId}), true)`,
+      aiEnabled:
+        opts?.aiEnabled !== undefined
+          ? opts.aiEnabled
+          : sql<boolean>`coalesce((select not c.ai_paused from contact c where c.id = ${contactId}), true)`,
     })
     .onConflictDoNothing()
     .returning();

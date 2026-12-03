@@ -22,12 +22,12 @@ async function assertFlowOwned(organizationId: string, flowId: string) {
   if (!row) throw new AutomationError("not_found", 404, "El flujo no existe");
 }
 
-type LogStatus = "success" | "failed" | "skipped_rate_limit" | "skipped_opt_out";
+type LogStatus = "success" | "failed" | "skipped_rate_limit" | "skipped_opt_out" | "skipped";
 
 const STATUS_FILTER: Record<LogStatusFilter, readonly LogStatus[]> = {
   success: ["success"],
   failed: ["failed"],
-  skipped: ["skipped_rate_limit", "skipped_opt_out"],
+  skipped: ["skipped_rate_limit", "skipped_opt_out", "skipped"],
   skipped_rate_limit: ["skipped_rate_limit"],
   skipped_opt_out: ["skipped_opt_out"],
 };
@@ -60,6 +60,8 @@ export type FlowStats = {
     failed: number;
     skippedRateLimit: number;
     skippedOptOut: number;
+    /** Clientes que el disparador evaluó y no arrancaron el flujo (sin chat, ventana cerrada…), con su motivo. */
+    skippedNotStarted: number;
     total: number;
     lastExecutedAt: Date | null;
   };
@@ -107,6 +109,7 @@ export async function getStats(organizationId: string, flowId: string | null): P
     failed: byLog("failed"),
     skippedRateLimit: byLog("skipped_rate_limit"),
     skippedOptOut: byLog("skipped_opt_out"),
+    skippedNotStarted: byLog("skipped"),
     total: logRows.reduce((sum, r) => sum + r.n, 0),
     lastExecutedAt: lastRows[0]?.at ?? null,
   };
@@ -116,7 +119,7 @@ export async function getStats(organizationId: string, flowId: string | null): P
       pending: queue.pending + queue.processing,
       success: executions.success,
       failed: queue.failed,
-      skipped: executions.skippedRateLimit + executions.skippedOptOut,
+      skipped: executions.skippedRateLimit + executions.skippedOptOut + executions.skippedNotStarted,
     },
     queue,
     executions,

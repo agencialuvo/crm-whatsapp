@@ -1,3 +1,4 @@
+import type { BirthdayCandidate } from "@/lib/automation-reach";
 import { describe, expect, it, vi } from "vitest";
 import {
   loyaltyFlowMatches,
@@ -29,7 +30,7 @@ function fakeStore(o: { flows?: Record<string, FlowRef[]>; conversations?: strin
     listOrganizationIds: vi.fn(async () => ["org_1"]),
     activeFlows: vi.fn(async (_org: string, type: string) => o.flows?.[type] ?? []),
     timezone: vi.fn(async () => "UTC"),
-    birthdayContacts: vi.fn(async () => [] as string[]),
+    birthdayContacts: vi.fn(async () => [] as BirthdayCandidate[]),
     hasRealConversation: vi.fn(async (_org: string, contactId: string) => (o.conversations ?? ["ct_1"]).includes(contactId)),
     enqueueFirstStep: vi.fn(async (i: EnqueueInput) => {
       const k = [i.organizationId, i.flowId, i.contactId, i.dedupeKey].join("|");

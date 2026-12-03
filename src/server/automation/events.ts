@@ -1,3 +1,4 @@
+import type { SkipReason } from "@/lib/automation-reach";
 import type { FlowTriggerType } from "@/lib/automation-schemas";
 import type { FlowRef, TriggerStore } from "@/server/automation/trigger-store";
 
@@ -30,6 +31,10 @@ export type AutomationEvent = {
   matches?: (flow: FlowRef) => boolean;
   /** La llave de idempotencia de un flujo concreto (047: por alcance en los flujos de conjunto/campaña). Por defecto, `dedupeKey`. */
   dedupeKeyFor?: (flow: FlowRef) => string;
+  /** Otras llaves que cuentan como «ya lo recibió» para ese flujo (un anuncio y su campaña). */
+  equivalentKeysFor?: (flow: FlowRef) => string[];
+  /** Una última revisión por flujo (p. ej. la ventana de 24 h): si devuelve un motivo, el cliente queda omitido. */
+  gate?: (flow: FlowRef) => Promise<{ reason: SkipReason; detail?: Record<string, unknown> } | null>;
 };
 
 /** Devuelve cuántas ejecuciones nuevas arrancó (0 si no había flujos, no aplicaba o ya estaban arrancadas). */
@@ -40,20 +45,34 @@ export async function emitAutomationEvent(
 ): Promise<number> {
   const flows = (await store.activeFlows(event.organizationId, event.trigger)).filter((f) => event.matches?.(f) ?? true);
   if (flows.length === 0) return 0;
-  // Sin chat de WhatsApp real no hay a dónde mandar (y un contacto del Laboratorio jamás recibe nada): se evita
-  // llenar la cola de ejecuciones que fallarían al instante.
-  if (!(await store.hasRealConversation(event.organizationId, event.contactId))) return 0;
+  const keyOf = (flow: FlowRef) => event.dedupeKeyFor?.(flow) ?? event.dedupeKey;
+  const skip = async (flow: FlowRef, reason: SkipReason, detail?: Record<string, unknown>) =>
+    store.logSkip?.({ organizationId: event.organizationId, flowId: flow.id, contactId: event.contactId, skipKey: keyOf(flow), reason, ...(detail ? { detail } : {}) });
+
+  // Sin chat de WhatsApp real no hay a dónde mandar (y un contacto del Laboratorio jamás recibe nada): no se llena la
+  // cola de ejecuciones que fallarían al instante, pero el cliente queda «omitido» con su motivo en cada flujo.
+  if (!(await store.hasRealConversation(event.organizationId, event.contactId))) {
+    for (const flow of flows) await skip(flow, "no_chat_event");
+    return 0;
+  }
 
   let started = 0;
   for (const flow of flows) {
+    const blocked = event.gate ? await event.gate(flow) : null;
+    if (blocked) {
+      await skip(flow, blocked.reason, blocked.detail);
+      continue;
+    }
+    const equivalentKeys = event.equivalentKeysFor?.(flow);
     const inserted = await store.enqueueFirstStep({
       organizationId: event.organizationId,
       flowId: flow.id,
       contactId: event.contactId,
       scheduledFor: event.scheduledFor ?? now(),
-      dedupeKey: event.dedupeKeyFor?.(flow) ?? event.dedupeKey,
+      dedupeKey: keyOf(flow),
       ...(event.bookingId ? { bookingId: event.bookingId } : {}),
       ...(event.context ? { context: event.context } : {}),
+      ...(equivalentKeys && equivalentKeys.length > 0 ? { equivalentKeys } : {}),
     });
     if (inserted) started += 1;
   }

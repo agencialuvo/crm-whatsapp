@@ -1,4 +1,5 @@
 import { asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { flowReadiness } from "@/server/automation/readiness";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
@@ -46,6 +47,7 @@ export function serializeFlow(f: FlowRow) {
     triggerConfig: (f.triggerConfig ?? null) as Record<string, unknown> | null,
     active: f.active,
     editorMode: f.editorMode,
+    reachWithoutChatSince: f.reachWithoutChatSince,
     createdAt: f.createdAt,
     updatedAt: f.updatedAt,
   };
@@ -340,14 +342,30 @@ export async function updateFlow(organizationId: string, id: string, patch: Flow
   if (patch.triggerConfig !== undefined) {
     set.triggerConfig = await resolveTriggerConfig(organizationId, flow.triggerType, patch.triggerConfig, flow.triggerConfig as Record<string, unknown> | null);
   }
+  if (patch.reachWithoutChat !== undefined) {
+    if (flow.triggerType !== "birthday") {
+      throw new AutomationError("not_birthday_flow", 422, "«También a clientes sin chat» solo existe en los flujos de cumpleaños");
+    }
+    // Se guarda DESDE CUÁNDO: solo cuentan los envíos programados después (activarla no manda saludos atrasados).
+    // Volver a encenderla ya encendida conserva la hora original.
+    if (!patch.reachWithoutChat) set.reachWithoutChatSince = null;
+    else if (!flow.reachWithoutChatSince) set.reachWithoutChatSince = new Date();
+  }
   if (patch.active !== undefined) {
     // Encender un flujo vacío no hace nada y confunde: se pide al menos un paso.
     if (patch.active && !flow.active && (await countSteps(organizationId, id)) === 0) {
       throw new AutomationError("flow_without_steps", 409, "Agrega al menos un paso antes de encender el flujo");
     }
+    // Ni plantillas sin aprobar ni variables que saldrían vacías: WhatsApp rechazaría el envío cliente por cliente.
+    if (patch.active && !flow.active) {
+      const ready = await flowReadiness(organizationId, id);
+      if (ready.blocks.length > 0) throw new AutomationError("flow_not_ready", 422, ready.blocks.join(" "));
+    }
     set.active = patch.active;
   }
 
+  // Nada que cambiar (p. ej. encender una opción ya encendida): se devuelve el flujo tal cual.
+  if (Object.keys(set).length === 0) return withSummary(organizationId, serializeFlow(flow));
   const f = schema.automationFlow;
   const [row] = await getDb()
     .update(f)

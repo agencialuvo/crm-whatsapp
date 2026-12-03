@@ -100,6 +100,68 @@ function FixedExpensesOrigin({ data, currency }: { data: BreakEvenDto; currency:
   );
 }
 
+/**
+ * La base de la cuenta frente a «Gastos operativos»: la base son SOLO los gastos fijos del mes; los variables
+ * registrados (bebidas, insumos…) se suman en «Gastos operativos» pero no mueven la meta. Se dice cuánto hay de cada
+ * uno en el mes y en el periodo elegido, y cuánto habría que vender para cubrir también los variables.
+ */
+function ExpensesRelation({ data, currency }: { data: BreakEvenDto; currency: string }) {
+  const { month, range, withVariablesMonthlyCents } = data.operatingExpenses;
+  const o = data.fixedExpenses;
+  if (month.totalCents === 0 && range.totalCents === 0 && data.fixedExpensesMonthCents === 0) return null;
+  const name = monthLabel(data.month);
+  const baseNote =
+    o.source === "reference"
+      ? ` (referencia: los fijos cargados a mano en ${monthLabel(o.month)})`
+      : o.source === "projection"
+        ? " (incluye la proyección de tus fijos recurrentes)"
+        : "";
+  return (
+    <div className="space-y-1.5 rounded-md border bg-subtle px-3 py-2.5 text-xs text-text-2">
+      <p className="font-medium text-foreground">Base de la cuenta y «Gastos operativos»</p>
+      <dl className="space-y-1">
+        <div className="flex items-baseline justify-between gap-3">
+          <dt>
+            Base del punto de equilibrio: solo gastos fijos de {name}
+            {baseNote}
+          </dt>
+          <dd className="shrink-0 tabular-nums font-semibold text-foreground">{money(data.fixedExpensesMonthCents, currency)}</dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-3">
+          <dt>
+            Gastos registrados en {name}: fijos {money(month.fixedCents, currency)} + variables {money(month.variableCents, currency)}
+          </dt>
+          <dd className="shrink-0 tabular-nums font-medium text-foreground">{money(month.totalCents, currency)}</dd>
+        </div>
+        {!data.coversWholeMonth && (
+          <div className="flex items-baseline justify-between gap-3">
+            <dt>
+              «Gastos operativos» del periodo elegido: fijos {money(range.fixedCents, currency)} + variables{" "}
+              {money(range.variableCents, currency)}
+            </dt>
+            <dd className="shrink-0 tabular-nums font-medium text-foreground">{money(range.totalCents, currency)}</dd>
+          </div>
+        )}
+      </dl>
+      <p className="text-text-3">
+        {data.coversWholeMonth
+          ? "«Gastos operativos» suma fijos y variables del periodo; el punto de equilibrio usa solo los fijos del mes completo."
+          : `El punto de equilibrio usa los fijos de todo ${name}, también los fechados fuera del rango; «Gastos operativos» suma fijos y variables solo de las fechas del rango.`}{" "}
+        Los variables no cambian la meta: el margen ya descuenta las comisiones y nada se resta dos veces.
+      </p>
+      {withVariablesMonthlyCents !== null && (
+        <p>
+          Para cubrir también los {plural(month.variableCount, "gasto variable", "gastos variables")} ya registrados en {name} (
+          {money(month.variableCents, currency)}) tendrías que vender{" "}
+          <span className="font-semibold tabular-nums text-foreground">{money(withVariablesMonthlyCents, currency)}</span> en el mes
+          (fijos + variables ÷ margen {Math.round(data.contributionMargin * 100)} %). Es una referencia: la meta diaria sigue usando
+          solo los fijos.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Stat({ label, value, hint, strong }: { label: string; value: string; hint?: string; strong?: boolean }) {
   return (
     <div className="min-w-0 rounded-md border bg-subtle px-3 py-2.5">
@@ -128,7 +190,7 @@ export function BreakEvenCard({
   return (
     <Section
       title="Punto de equilibrio"
-      hint="Lo mínimo que debes vender en el mes para cubrir tus gastos fijos."
+      hint="Lo mínimo que debes vender en el mes para cubrir tus gastos fijos. Los variables se muestran aparte."
       loading={loading}
       hasData={d !== null}
     >
@@ -189,7 +251,7 @@ export function BreakEvenCard({
                   strong
                   label={`Punto de equilibrio de ${monthLabel(d.month)}`}
                   value={money(d.monthlyBreakEvenCents, currency)}
-                  hint={`gastos fijos del mes completo ${money(d.fixedExpensesMonthCents, currency)} ÷ margen de contribución ${Math.round(d.contributionMargin * 100)} %`}
+                  hint={`solo gastos fijos del mes completo ${money(d.fixedExpensesMonthCents, currency)} ÷ margen de contribución ${Math.round(d.contributionMargin * 100)} %`}
                 />
                 <Stat
                   label="Meta diaria mínima"
@@ -221,12 +283,7 @@ export function BreakEvenCard({
             </p>
           )}
 
-          {d.state === "ok" && !d.coversWholeMonth && (
-            <p className="text-xs text-text-3">
-              Usa los gastos fijos de todo {monthLabel(d.month)}, también los fechados después del rango elegido: por eso puede diferir
-              de «Gastos operativos», que solo suma las fechas del rango.
-            </p>
-          )}
+          {d.state !== "invalid_margin" && <ExpensesRelation data={d} currency={currency} />}
           {(d.state === "ok" || d.state === "invalid_margin") && <FixedExpensesOrigin data={d} currency={currency} />}
           {d.state === "ok" && d.operationalDaysSource !== "schedule" && (
             <p className="text-xs text-text-3">

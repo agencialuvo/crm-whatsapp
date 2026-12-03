@@ -37,6 +37,7 @@ import { useLoyaltyMilestones } from "@/components/automatizaciones/use-loyalty-
 import { loyaltyHitoWarning } from "@/lib/automation";
 import { HistoryPanel } from "@/components/automatizaciones/history-panel";
 import { ManualRunDialog } from "@/components/automatizaciones/manual-run-dialog";
+import { FlowReadinessPanel } from "@/components/automatizaciones/flow-readiness-panel";
 import { RefreshButton, StatsPanel, useAutomationStats } from "@/components/automatizaciones/stats-panel";
 import { FlowCanvasLazy } from "@/components/automatizaciones/canvas/flow-canvas-loader";
 import { StepDialog } from "@/components/automatizaciones/step-dialog";
@@ -121,6 +122,8 @@ export function FlowDetailClient({ flowId }: { flowId: string }) {
   const [historyKey, setHistoryKey] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
   const monitor = useAutomationStats(flowId);
+  // Sube cada vez que se guarda un paso: la revisión «¿listo para encender?» se vuelve a pedir.
+  const [readinessTick, setReadinessTick] = useState(0);
 
   const ordered = useMemo(() => sortSteps(steps), [steps]);
 
@@ -237,6 +240,7 @@ export function FlowDetailClient({ flowId }: { flowId: string }) {
   }
 
   const upsertStep = useCallback((saved: StepDto) => {
+    setReadinessTick((n) => n + 1);
     setSteps((prev) => (prev.some((s) => s.id === saved.id) ? prev.map((s) => (s.id === saved.id ? saved : s)) : [...prev, saved]));
   }, []);
 
@@ -400,6 +404,7 @@ export function FlowDetailClient({ flowId }: { flowId: string }) {
             {block ?? (flow.active ? "Se ejecuta solo cuando pasa lo que lo activa." : "No se ejecutará hasta que lo enciendas.")}
           </p>
         </div>
+        <FlowReadinessPanel flowId={flow.id} reloadKey={`${flow.active}|${flow.updatedAt}|${steps.map((s) => s.id).join(",")}|${readinessTick}`} />
       </section>
 
       {actionError && (

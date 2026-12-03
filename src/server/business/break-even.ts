@@ -7,12 +7,14 @@ import {
   RECENT_DAYS,
   SALES_WEEKDAYS_DAYS,
   computeBreakEven,
+  expensesSplit,
   monthBounds,
   pickAvgTicket,
   pickCommissionRate,
   previousMonthStart,
   weekdaysFromWeeklyHours,
   type BreakEvenDto,
+  type ExpensesSplit,
   type FixedExpenseLine,
   type FixedExpensesSource,
   type OperationalDaysSource,
@@ -104,6 +106,23 @@ export async function fixedExpensesOfMonth(
   };
 }
 
+/**
+ * Gastos REGISTRADOS entre dos instantes (por el día del gasto, como Gastos y la tarjeta «Gastos operativos»),
+ * partidos en fijos y variables. Solo filas: nada proyectado ni de referencia.
+ */
+async function expensesSplitBetween(organizationId: string, start: Date, end: Date): Promise<ExpensesSplit> {
+  const e = schema.expenseItem;
+  const [row] = await getDb()
+    .select({
+      fixed: sql<number>`coalesce(sum(${e.totalPriceCents}) filter (where ${e.isFixed}), 0)::float8`,
+      variable: sql<number>`coalesce(sum(${e.totalPriceCents}) filter (where not ${e.isFixed}), 0)::float8`,
+      variableCount: sql<number>`(count(*) filter (where not ${e.isFixed}))::int`,
+    })
+    .from(e)
+    .where(scoped(e.organizationId, organizationId, gte(e.expenseDate, start), lt(e.expenseDate, end)));
+  return expensesSplit(row?.fixed ?? 0, row?.variable ?? 0, row?.variableCount ?? 0);
+}
+
 /** Porcentajes de comisión configurados en profesionales activos y servicios (la última red de seguridad de la tasa). */
 async function configuredCommissionPercentages(organizationId: string): Promise<number[]> {
   const db = getDb();
@@ -162,7 +181,8 @@ export async function getBreakEven(organizationId: string, period: ResolvedPerio
   const recentWindow = resolvePeriod({ from: addDaysISO(to, -(RECENT_DAYS - 1)), to, timezone: period.timezone });
 
   const currentMonth = today.slice(0, 7);
-  const [currentFixed, periodTotals, recentTotals, configured, days, rules, ended] = await Promise.all([
+  const wholeMonth = resolvePeriod({ from: monthFrom, to: monthBounds(to).to, timezone: period.timezone });
+  const [currentFixed, periodTotals, recentTotals, configured, days, rules, ended, monthExpenses, rangeExpenses] = await Promise.all([
     fixedExpensesOfMonth(organizationId, monthFrom, period.timezone),
     salesTotals(organizationId, period.start, period.end),
     salesTotals(organizationId, recentWindow.start, recentWindow.end),
@@ -171,6 +191,9 @@ export async function getBreakEven(organizationId: string, period: ResolvedPerio
     // Meses futuros: las repeticiones vigentes se proyectan (no se crean filas).
     monthFrom.slice(0, 7) > currentMonth ? loadProjectableRules(organizationId, monthFrom.slice(0, 7)) : Promise.resolve([]),
     countEndedBefore(organizationId, monthFrom.slice(0, 7)),
+    // Fijos y variables registrados: del mes entero y del rango (lo que suma «Gastos operativos»).
+    expensesSplitBetween(organizationId, wholeMonth.start, wholeMonth.end),
+    expensesSplitBetween(organizationId, period.start, period.end),
   ]);
 
   let fixed: { cents: number; rows: number; recurringRows: number; lines: FixedExpenseLine[] } = currentFixed;
@@ -224,5 +247,6 @@ export async function getBreakEven(organizationId: string, period: ResolvedPerio
     commissionRateSource: rate.source,
     avgTicketCents: pickAvgTicket(periodTotals, recentTotals),
     revenueCents: periodTotals.revenueCents,
+    operatingExpenses: { month: monthExpenses, range: rangeExpenses },
   });
 }

@@ -1,10 +1,45 @@
 import { eq } from "drizzle-orm";
-import { adReferralDedupeKey, adReferralDedupeKeyFor, matchesAdTrigger, parseAdReferralConfig, type AdHierarchy } from "@/lib/automation";
+import { adReferralDedupeKey, adReferralDedupeKeyFor, adReferralEquivalentKeys, matchesAdTrigger, parseAdReferralConfig, type AdHierarchy } from "@/lib/automation";
+import { firstSendFitsWindow, type SendPlan } from "@/lib/automation-reach";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { emitAutomationEvent } from "@/server/automation/events";
 import { automationsEnabled } from "@/server/automation/flag";
-import { dbTriggerStore, type TriggerStore } from "@/server/automation/trigger-store";
+import { dbTriggerStore, type FlowRef, type TriggerStore } from "@/server/automation/trigger-store";
+
+/**
+ * La revisión de la ventana de 24 h de un disparo de anuncio: si el primer envío del flujo es texto libre o un adjunto y
+ * la ventana ya estará cerrada cuando salga, el cliente queda omitido (antes fallaba con `out_of_window_requires_template`).
+ * Una plantilla siempre pasa.
+ */
+export function adWindowGate(
+  organizationId: string,
+  store: TriggerStore,
+  lastInboundAt: () => Promise<Date | null>,
+  now: () => Date
+): (flow: FlowRef) => Promise<{ reason: "window_closed"; detail: Record<string, unknown> } | null> {
+  const plans = new Map<string, SendPlan>();
+  let last: Date | null | undefined;
+  return async (flow) => {
+    if (!store.sendPlan) return null;
+    let plan = plans.get(flow.id);
+    if (!plan) {
+      plan = await store.sendPlan(organizationId, flow.id);
+      plans.set(flow.id, plan);
+    }
+    if (last === undefined) last = await lastInboundAt();
+    const at = now();
+    if (firstSendFitsWindow(plan, last, at)) return null;
+    return {
+      reason: "window_closed",
+      detail: {
+        lastInboundAt: last?.toISOString() ?? null,
+        hoursSinceLastMessage: last ? Math.round(((at.getTime() - last.getTime()) / 3_600_000) * 10) / 10 : null,
+        firstSend: plan.first?.kind ?? null,
+      },
+    };
+  };
+}
 
 /**
  * Automatizaciones — el disparador `ad_referral`: una conversación registró su anuncio de origen.
@@ -99,6 +134,13 @@ export async function emitAdReferral(
         contactId: input.contactId,
         dedupeKey: adReferralDedupeKey(input.sourceId),
         dedupeKeyFor: (f) => adReferralDedupeKeyFor(parseAdReferralConfig(f.triggerConfig), input.sourceId),
+        equivalentKeysFor: () => adReferralEquivalentKeys(hierarchy),
+        gate: adWindowGate(
+          input.organizationId,
+          store,
+          async () => (store.lastInboundAt ? store.lastInboundAt(input.organizationId, input.contactId) : null),
+          now
+        ),
         context,
         matches: (f) => matchesAdTrigger(parseAdReferralConfig(f.triggerConfig), hierarchy) === "yes",
       },

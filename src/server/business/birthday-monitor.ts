@@ -10,6 +10,7 @@ import {
   rescuePeriodOf,
 } from "@/lib/salon/birthday-campaign";
 import {
+  alertReasonOfSkip,
   birthdayAlertCopy,
   birthdayAlertKey,
   collectFailureAlerts,
@@ -87,7 +88,13 @@ export async function raiseBirthdayAlert(
     await notify(organizationId, {
       ...copy,
       category: "whatsapp",
-      link: input.flowId ? `/automatizaciones/${input.flowId}` : "/panel",
+      // Los avisos de clientes afectados llevan a la lista «Envíos pendientes» de ese flujo; el del rescate que no salió, al flujo.
+      link:
+        input.kind === "rescue_not_fired"
+          ? input.flowId
+            ? `/automatizaciones/${input.flowId}`
+            : "/panel"
+          : `/automatizaciones/pendientes${input.flowId ? `?flujo=${input.flowId}` : ""}`,
     });
     return true;
   } catch (err) {
@@ -174,11 +181,22 @@ async function greetingMisses(organizationId: string, today: string, timezone: s
     .from(c)
     .where(scoped(c.organizationId, organizationId, eq(c.birthdayMonth, month)));
   const r = schema.automationRun;
-  const runs = await getDb()
-    .select({ flowId: r.flowId, contactId: r.contactId })
-    .from(r)
-    .where(scoped(r.organizationId, organizationId, eq(r.dedupeKey, birthdayDedupeKey(year)), inArray(r.flowId, flows.map((x) => x.id))));
+  const l = schema.automationExecutionLog;
+  const flowIds = flows.map((x) => x.id);
+  const [runs, skips] = await Promise.all([
+    getDb()
+      .select({ flowId: r.flowId, contactId: r.contactId })
+      .from(r)
+      .where(scoped(r.organizationId, organizationId, eq(r.dedupeKey, birthdayDedupeKey(year)), inArray(r.flowId, flowIds))),
+    // Lo que el barrido registró como «omitido» (con su motivo): así el aviso dice la causa real.
+    getDb()
+      .select({ flowId: l.flowId, contactId: l.contactId, reason: sql<string | null>`${l.metadata}->>'reason'` })
+      .from(l)
+      .where(scoped(l.organizationId, organizationId, eq(l.status, "skipped"), eq(l.skipKey, birthdayDedupeKey(year)), inArray(l.flowId, flowIds))),
+  ]);
+  const skipped = new Map(skips.flatMap((x) => (x.contactId ? [[`${x.flowId}|${x.contactId}`, alertReasonOfSkip(x.reason)] as const] : [])));
   return expectedGreetingMisses({
+    skipped,
     today,
     year,
     flows: flows.map((x) => ({
@@ -198,6 +216,8 @@ async function greetingMisses(organizationId: string, today: string, timezone: s
 export type MonitorResult = { alerts: number };
 
 /** Revisa el mes de una organización y avisa lo nuevo: fallos de saludo y de rescate, y saludos que no salieron. */
+export { greetingMisses, monitorRuns, monitorSends };
+
 export async function checkBirthdayAlerts(organizationId: string, today: string, timezone: string): Promise<MonitorResult> {
   const year = Number(today.slice(0, 4));
   const month = Number(today.slice(5, 7));

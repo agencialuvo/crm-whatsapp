@@ -59,6 +59,17 @@ export async function saveRescueSettings(organizationId: string, input: RescueSe
   return input;
 }
 
+/** El % de cumpleaños de Caja si el descuento está encendido (`{{descuento}}` del rescate); `null` si no. */
+export async function birthdayPercent(organizationId: string): Promise<number | null> {
+  const l = schema.loyaltySettings;
+  const [row] = await getDb()
+    .select({ enabled: l.birthdayEnabled, pct: l.birthdayPercentage })
+    .from(l)
+    .where(scoped(l.organizationId, organizationId))
+    .limit(1);
+  return row?.enabled && row.pct > 0 ? row.pct : null;
+}
+
 /** El beneficio en palabras: el texto del negocio o el descuento de cumpleaños de Caja. */
 export async function resolveBenefit(organizationId: string, benefitText: string | null): Promise<string> {
   if (benefitText?.trim()) return benefitText.trim();

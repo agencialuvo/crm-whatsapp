@@ -4,6 +4,7 @@ import { businessTimezone } from "@/server/analytics/period";
 import { processRow, type Deps, type Row } from "@/server/automation/engine";
 import * as queue from "@/server/automation/queue";
 import { applyTag, contactFacts, moveContactToStage } from "@/server/automation/actions";
+import { runFailureAlerts } from "@/server/automation/failure-alerts";
 import { runBirthdayTrigger } from "@/server/automation/triggers";
 import { runBirthdayMonitor } from "@/server/business/birthday-monitor";
 import { sweepExpenseRecurrences } from "@/server/business/expense-recurrence";
@@ -11,6 +12,7 @@ import { salonEnabled } from "@/server/business/flag";
 import { loadMediaFile } from "@/server/automation/media";
 import { handoffConversation } from "@/server/automation/handoff";
 import { isOptedOut } from "@/server/automation/opt-out";
+import { openConversationForAutomation } from "@/server/automation/open-chat";
 import { codeJsEnabled } from "@/server/automation/flag";
 import { runSandboxedCode } from "@/server/automation/sandbox";
 
@@ -46,6 +48,7 @@ export function defaultDeps(): Deps {
       (await queue.resolveReplyWait({ organizationId: row.organizationId, runId: row.runId!, handle })).resolved,
     timezone: businessTimezone,
     loadTarget: queue.loadTarget,
+    openConversation: openConversationForAutomation,
     templateStatus: queue.templateStatus,
     // Nunca de IA (`aiGenerated`): lo escribió el dueño del negocio, no el agente.
     // 044: lo que envía un flujo NO es la «primera respuesta» de un operador: no avanza el lead de etapa.
@@ -142,6 +145,9 @@ export async function tickTriggers(now: Date = new Date()): Promise<void> {
     if (run.enqueued > 0) {
       console.log(`[automatizaciones] cumpleaños: ${run.enqueued} saludo(s) en cola`);
     }
+    // Envíos que fallaron en cualquier flujo: un aviso por flujo y día en la campanita.
+    const failed = await runFailureAlerts(now);
+    if (failed.alerts > 0) console.log(`[automatizaciones] ${failed.alerts} aviso(s) de envíos fallidos`);
     // Cumpleaños del Panel (módulo SALON): rescate automático de fin de mes y avisos de fallos en la campanita.
     if (salonEnabled()) {
       const watch = await runBirthdayMonitor(now);

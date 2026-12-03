@@ -184,7 +184,11 @@ export function StatsPanel({
           value={s?.skipped ?? null}
           icon={SkipForward}
           tone="warning"
-          hint={e ? `${e.skippedRateLimit} por frecuencia · ${e.skippedOptOut} por baja` : "Cargando…"}
+          hint={
+            e
+              ? `${e.skippedRateLimit} por frecuencia · ${e.skippedOptOut} por baja${e.skippedNotStarted ? ` · ${e.skippedNotStarted} sin arrancar (sin chat, ventana cerrada…)` : ""}`
+              : "Cargando…"
+          }
         />
       </div>
     </section>

@@ -15,6 +15,7 @@ import { isPersonName, sanitizePersonName } from "@/lib/salon/staff-fields";
 import type { BoardDto, BoardSlot, ContactMatchDto, SaleOptionsDto } from "@/lib/salon/types";
 import { longDayLabel } from "@/lib/time/calendar";
 import { overlaps } from "@/lib/time/slots";
+import { ConsentField, consentPayload, EMPTY_CONSENT, type ConsentValue } from "@/components/consent-field";
 
 const PHONE_DIGITS = 9;
 
@@ -57,6 +58,7 @@ export function NewBookingDialog({
   // «Crear cliente rápido»: nombre y celular.
   const [quick, setQuick] = useState<{ name: string; phone: string } | null>(null);
   const [quickBusy, setQuickBusy] = useState(false);
+  const [quickConsent, setQuickConsent] = useState<ConsentValue>(EMPTY_CONSENT);
 
   const [startUtc, setStartUtc] = useState(initialStartUtc ?? "");
   const [itemValue, setItemValue] = useState("");
@@ -194,6 +196,8 @@ export function NewBookingDialog({
     if (quick.phone.length !== PHONE_DIGITS) {
       next.quickPhone = `El celular debe tener ${PHONE_DIGITS} dígitos`;
     }
+    const whatsappConsent = consentPayload(quickConsent);
+    if (!whatsappConsent) next.quickConsent = "Indica cómo aceptó recibir WhatsApp";
     if (Object.keys(next).length > 0) {
       setErrors(next);
       return;
@@ -203,10 +207,11 @@ export function NewBookingDialog({
     try {
       const r = await apiFetch<{ contact: { id: string; name: string } }>("/api/negocio/contactos", {
         method: "POST",
-        json: { name, phone: `51${quick.phone}` },
+        json: { name, phone: `51${quick.phone}`, ...(whatsappConsent?.accepted ? { whatsappConsent } : {}) },
       });
       setContact({ id: r.contact.id, name: r.contact.name });
       setQuick(null);
+      setQuickConsent(EMPTY_CONSENT);
       setCustomerText("");
     } catch (err) {
       setErrors({ quickPhone: describeError(err) });
@@ -372,6 +377,8 @@ export function NewBookingDialog({
                     />
                   </Field>
                 </div>
+                <ConsentField id="nb-quick-consent" value={quickConsent} onChange={setQuickConsent} disabled={quickBusy} />
+                {errors.quickConsent && <p className="text-xs text-danger-text">{errors.quickConsent}</p>}
                 <div className="flex justify-end">
                   <Button type="button" size="sm" onClick={() => void createQuick()} disabled={quickBusy}>
                     {quickBusy ? "Creando…" : "Crear y usar"}

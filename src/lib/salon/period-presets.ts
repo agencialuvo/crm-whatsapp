@@ -17,17 +17,20 @@ export function endOfMonth(day: string): string {
 }
 
 /**
- * Atajos del Panel: hoy, la semana (de lunes a hoy), el mes y el mes pasado. Las fechas sueltas están en el selector.
+ * Atajos del Panel: hoy, ayer (con `yesterday`, solo el Panel), la semana (de lunes a hoy), el mes y el mes pasado. Las fechas sueltas están en el selector.
  * «Este mes» es el mes COMPLETO (del 1 al último día), igual que «Este mes» en Gastos: así la «Ganancia neta»
  * incluye los gastos fechados más adelante en el mes y coincide con la de Gastos.
  */
-export function dashboardPresets(today: string): { label: string; range: Range }[] {
+export function dashboardPresets(today: string, options: { yesterday?: boolean } = {}): { label: string; range: Range }[] {
   const weekday = new Date(`${today}T00:00:00Z`).getUTCDay(); // 0 = domingo
   const monday = addDaysISO(today, -((weekday + 6) % 7));
   const monthStart = `${today.slice(0, 8)}01`;
   const lastMonthEnd = addDaysISO(monthStart, -1);
+  const yesterday = addDaysISO(today, -1);
   return [
     { label: "Hoy", range: { from: today, to: today } },
+    // «Ayer» = el día anterior al «hoy» del NEGOCIO, de principio a fin (desde y hasta ese mismo día).
+    ...(options.yesterday ? [{ label: "Ayer", range: { from: yesterday, to: yesterday } }] : []),
     { label: "Esta semana", range: { from: monday, to: today } },
     { label: "Este mes", range: { from: monthStart, to: endOfMonth(today) } },
     { label: "Mes pasado", range: { from: `${lastMonthEnd.slice(0, 8)}01`, to: lastMonthEnd } },

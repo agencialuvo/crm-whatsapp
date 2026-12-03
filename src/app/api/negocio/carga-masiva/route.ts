@@ -38,7 +38,7 @@ export const POST = withAuth(async (session, req: Request) => {
   if (!(file instanceof File)) return apiError(422, "invalid_body", "Falta el archivo (campo «file»).");
 
   try {
-    const result = await runImport(session.organizationId, modulo as BulkModule, Buffer.from(await file.arrayBuffer()));
+    const result = await runImport(session.organizationId, modulo as BulkModule, Buffer.from(await file.arrayBuffer()), session.userId);
     return Response.json(result);
   } catch (err) {
     return salonErrorResponse(err);

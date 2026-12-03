@@ -9,6 +9,7 @@ import {
   type StaffInput,
 } from "@/lib/salon/schemas";
 import { parseMoneyToCents } from "@/lib/money";
+import { parseConsentCell, parseConsentSource, type ConsentSource } from "@/lib/whatsapp-consent";
 
 /**
  * Módulo SALON — carga masiva desde Excel: qué columnas tiene cada plantilla y
@@ -111,6 +112,18 @@ export const BULK_COLUMNS: Record<BulkModule, BulkColumn[]> = {
     { key: "cumple_dia", required: false, help: "Día del cumpleaños, 1 a 31 (con el mes)", examples: ["15", ""] },
     { key: "cumple_mes", required: false, help: "Mes del cumpleaños, 1 a 12 (con el día)", examples: ["8", ""] },
     { key: "notas", required: false, help: "Hasta 500 caracteres", examples: ["Prefiere corte bajo", ""] },
+    {
+      key: "acepta_whatsapp",
+      required: false,
+      help: "si solo si el cliente aceptó recibir WhatsApp del negocio. Vacío: no",
+      examples: ["si", ""],
+    },
+    {
+      key: "forma_consentimiento",
+      required: false,
+      help: "Cómo lo aceptó: presencial, formulario, mensaje u otro (obligatoria si acepta)",
+      examples: ["presencial", ""],
+    },
   ],
 };
 
@@ -285,6 +298,8 @@ export type ClientRowData = {
   birthdayDay: number | null;
   birthdayMonth: number | null;
   notes: string | null;
+  /** «acepta_whatsapp» = si (con su forma). `null` = no consta: nunca se asume. */
+  consent: { accepted: true; source: ConsentSource } | null;
 };
 
 export function parseClientRow(row: number, c: Cells): ParsedRow<ClientRowData> {
@@ -298,6 +313,19 @@ export function parseClientRow(row: number, c: Cells): ParsedRow<ClientRowData> 
   const mes = mesRaw === "" ? null : parseInteger(mesRaw);
   if (diaRaw !== "" && dia === null) errors.push({ row, column: "cumple_dia", message: "El día debe ser un número" });
   if (mesRaw !== "" && mes === null) errors.push({ row, column: "cumple_mes", message: "El mes debe ser un número" });
+
+  let consent: ClientRowData["consent"] = null;
+  const accepts = parseConsentCell(c.acepta_whatsapp);
+  if (!accepts.ok) {
+    errors.push({ row, column: "acepta_whatsapp", message: "Escribe si o no (vacío: no)" });
+  } else if (accepts.accepted) {
+    const source = parseConsentSource(c.forma_consentimiento);
+    if (!source) {
+      errors.push({ row, column: "forma_consentimiento", message: "Indica cómo lo aceptó: presencial, formulario, mensaje u otro" });
+    } else {
+      consent = { accepted: true, source };
+    }
+  }
 
   const parsed = clientInputSchema.safeParse({
     name: c.nombre ?? "",
@@ -327,6 +355,7 @@ export function parseClientRow(row: number, c: Cells): ParsedRow<ClientRowData> 
       birthdayDay: d.birthdayDay,
       birthdayMonth: d.birthdayMonth,
       notes: d.notes,
+      consent,
     },
   };
 }

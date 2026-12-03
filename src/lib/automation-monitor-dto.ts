@@ -27,12 +27,14 @@ export type StatsDto = {
     failed: number;
     skippedRateLimit: number;
     skippedOptOut: number;
+    /** Clientes evaluados que no arrancaron el flujo (sin chat, ventana cerrada…). Ausente en respuestas viejas. */
+    skippedNotStarted?: number;
     total: number;
     lastExecutedAt: string | null;
   };
 };
 
-export type LogStatus = "success" | "failed" | "skipped_rate_limit" | "skipped_opt_out";
+export type LogStatus = "success" | "failed" | "skipped_rate_limit" | "skipped_opt_out" | "skipped";
 
 export type LogDto = {
   id: string;
@@ -65,6 +67,7 @@ export const LOG_STATUS_LABELS: Record<string, string> = {
   failed: "Fallido",
   skipped_rate_limit: "Omitido · frecuencia",
   skipped_opt_out: "Omitido · baja",
+  skipped: "Omitido",
 };
 
 export const logStatusLabel = (status: string): string => LOG_STATUS_LABELS[status] ?? status;
@@ -111,6 +114,10 @@ const ERROR_EXPLANATIONS: [RegExp, string][] = [
   ],
   [/media_file_missing/, "El archivo existe en la biblioteca pero no se pudo leer del servidor: vuelve a subirlo."],
   [/max_attempts_exceeded/, "Se agotaron los reintentos: el envío falló todas las veces que se intentó."],
+  [
+    /no_conversation_requires_template/,
+    "El cliente no tiene chat de WhatsApp: solo se le puede abrir con una plantilla aprobada, y este paso no lo es.",
+  ],
   [/no_conversation/, "El contacto no tiene una conversación de WhatsApp a la que enviar."],
   [/sandbox_conversation/, "Es una conversación de prueba del Laboratorio: nunca se le envía por la API real."],
   [/not_whatsapp_channel/, "La conversación del contacto no es de WhatsApp."],
@@ -134,6 +141,8 @@ const asText = (v: unknown): string | null => (typeof v === "string" && v.trim()
 
 /** El nombre del paso tal como estaba al ejecutarse (la «foto» de `metadata.step`), o el del tipo. */
 export function logStepTitle(log: Pick<LogDto, "step" | "metadata">): string {
+  // Una omisión del disparador no llegó a ningún paso.
+  if (asText(log.metadata?.skipKey)) return "Disparador · no arrancó";
   const snap = asRecord(log.metadata?.step);
   const name = asText(snap?.stepName);
   if (name) return name;
@@ -179,7 +188,8 @@ export function describeLog(log: Pick<LogDto, "status" | "step" | "error" | "met
     attempt,
     error,
     errorHint: explainError(error),
-    skipReason: SKIP_REASONS[log.status] ?? null,
+    // Las omisiones del disparador traen su motivo en español (`metadata.reasonText`).
+    skipReason: SKIP_REASONS[log.status] ?? asText(md?.reasonText) ?? null,
     waMessageId: asText(md?.waMessageId),
     messageId: asText(md?.messageId),
     windowOpen: typeof md?.windowOpen === "boolean" ? md.windowOpen : null,

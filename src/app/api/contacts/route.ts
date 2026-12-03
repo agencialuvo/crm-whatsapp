@@ -1,4 +1,6 @@
 import { desc, eq, inArray } from "drizzle-orm";
+import { consentInputSchema } from "@/lib/whatsapp-consent";
+import { consentColumnsForNew } from "@/server/contact-consent";
 import { z } from "zod";
 import { apiError, parseBody, withAuth } from "@/lib/api";
 import { getDb, schema } from "@/lib/db";
@@ -93,6 +95,8 @@ const createSchema = z.object({
   source: z.enum(["anuncio", "organico", "referido", "conocido", "otro"]).optional(),
   /** Etapa inicial del lead; si no viene, la primera abierta del tablero. */
   stageId: z.string().min(1).optional(),
+  /** «Aceptó recibir WhatsApp» (desmarcado si no viene). */
+  whatsappConsent: consentInputSchema.optional(),
 });
 
 export const POST = withAuth(async (session, req: Request) => {
@@ -112,6 +116,7 @@ export const POST = withAuth(async (session, req: Request) => {
       waIdentity: phone,
       notes: body.data.notes ?? null,
       source: body.data.source ?? null,
+      ...consentColumnsForNew(body.data.whatsappConsent, session.userId),
     })
     // El canal entra en el target porque entra en el índice único desde 014
     // (`contact_org_channel_identity_uq`). Postgres exige que el ON CONFLICT

@@ -159,6 +159,8 @@ export const flowPatchSchema = z
     name: flowName.optional(),
     triggerConfig: z.record(z.unknown()).nullable().optional(),
     active: z.boolean().optional(),
+    /** «También a clientes sin chat» (solo flujos de cumpleaños). */
+    reachWithoutChat: z.boolean().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: "Envía al menos un campo para actualizar" });

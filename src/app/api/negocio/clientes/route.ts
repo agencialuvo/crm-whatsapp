@@ -53,7 +53,7 @@ export const POST = withAuth(async (session, req: Request) => {
   if (!body.ok) return body.response;
   try {
     // Sin nombre ni celular es una venta de mostrador: no hay ficha que devolver.
-    const client = await createSalonClient(session.organizationId, body.data);
+    const client = await createSalonClient(session.organizationId, body.data, session.userId);
     return Response.json(client ?? { client: null, counterSale: true }, { status: 201 });
   } catch (err) {
     return salonErrorResponse(err);

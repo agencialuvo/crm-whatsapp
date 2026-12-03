@@ -7,6 +7,7 @@ import { SearchSelect, type SearchSelectOption } from "@/components/ui/search-se
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { Field } from "@/components/negocio/fields";
 import { Modal, ModalFooter } from "@/components/negocio/modal";
+import { Switch } from "@/components/ui/switch";
 import { BIRTHDAY_DEFAULT_HOUR, adScopeOf, loyaltyHitoWarning, loyaltyMilestoneLabel, parseAdReferralConfig, type AdReferralConfig } from "@/lib/automation";
 import { useLoyaltyMilestones } from "@/components/automatizaciones/use-loyalty-milestones";
 import { AdTriggerPicker } from "@/components/automatizaciones/ad-trigger-picker";
@@ -68,6 +69,9 @@ export function FlowDialog({
     typeof flow?.triggerConfig?.hour === "number" ? String(flow.triggerConfig.hour) : String(BIRTHDAY_DEFAULT_HOUR)
   );
   const [daysOffset, setDaysOffset] = useState(String(offsetOf(flow?.triggerConfig ?? null)));
+  // «También a clientes sin chat»: apagada por defecto; solo se manda al guardar si cambió.
+  const initialReach = !!flow?.reachWithoutChatSince;
+  const [reachWithoutChat, setReachWithoutChat] = useState(initialReach);
   const [stageId, setStageId] = useState(
     typeof flow?.triggerConfig?.toStageId === "string" ? flow.triggerConfig.toStageId : ""
   );
@@ -132,8 +136,9 @@ export function FlowDialog({
     const found: Record<string, string> = {};
 
     if (!editing && !triggerType) found.triggerType = "Elige cuándo se activa el flujo";
+    const reachChanged = triggerType === "birthday" && reachWithoutChat !== initialReach;
     const schema = editing
-      ? flowPatchSchema.safeParse({ name, triggerConfig })
+      ? flowPatchSchema.safeParse({ name, triggerConfig, ...(reachChanged ? { reachWithoutChat } : {}) })
       : flowCreateSchema.safeParse({ name, triggerType, triggerConfig });
     if (!schema.success) {
       for (const issue of schema.error.issues) {
@@ -263,6 +268,28 @@ export function FlowDialog({
               ariaLabel="Hora del saludo"
               disabled={busy}
             />
+          </Field>
+        )}
+
+        {triggerType === "birthday" && editing && (
+          <Field
+            label="También a clientes sin chat"
+            htmlFor="flow-reach"
+            hint={
+              reachWithoutChat
+                ? "Encendida: a quien no tiene chat solo se le escribe si tiene marcado «Aceptó recibir WhatsApp» y no se dio de baja (con una plantilla aprobada). Los demás quedan como «omitidos» con su motivo en el historial."
+                : "Apagada: solo reciben el saludo los clientes que ya tienen un chat de WhatsApp contigo. Los demás quedan como «omitidos» en el historial."
+            }
+          >
+            <div className="flex items-center gap-3">
+              <Switch
+                checked={reachWithoutChat}
+                onCheckedChange={setReachWithoutChat}
+                label="También a clientes sin chat"
+                disabled={busy}
+              />
+              <span className="text-sm text-muted-foreground">{reachWithoutChat ? "Encendida" : "Apagada"}</span>
+            </div>
           </Field>
         )}
 

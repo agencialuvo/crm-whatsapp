@@ -51,6 +51,7 @@ import type {
   ContactMatchDto,
   SaleOptionsDto,
 } from "@/lib/salon/types";
+import { ConsentField, consentChanged, consentPayload, consentValueOf, EMPTY_CONSENT, type ConsentValue } from "@/components/consent-field";
 
 /** Celular de Perú: +51 fijo y exactamente 9 dígitos. */
 const LOCAL = /^51\d{9}$/;
@@ -109,6 +110,7 @@ export function ClientDialog({
   const [day, setDay] = useState("");
   const [month, setMonth] = useState("");
   const [notes, setNotes] = useState("");
+  const [consent, setConsent] = useState<ConsentValue>(EMPTY_CONSENT);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -152,6 +154,7 @@ export function ClientDialog({
     setDay(c.birthdayDay != null ? String(c.birthdayDay) : "");
     setMonth(c.birthdayMonth != null ? String(c.birthdayMonth) : "");
     setNotes(c.notes ?? "");
+    setConsent(consentValueOf(c.whatsappConsent));
   }
 
   useEffect(() => {
@@ -214,12 +217,21 @@ export function ClientDialog({
     setFormError(null);
     setSaved(false);
 
+    const consentToSend = consentPayload(consent);
+    if (!consentToSend) {
+      setErrors({ whatsappConsent: "Indica cómo aceptó recibir WhatsApp" });
+      return;
+    }
+    // Se manda solo si cambió (edición) o si se marcó (alta): nunca se quita sin querer.
+    const sendConsent =
+      currentId === null ? consentToSend.accepted : consentChanged(consent, detail?.client.whatsappConsent);
     const fields = {
       name,
       phone: phone ? `51${phone}` : "",
       birthdayDay: day ? Number(day) : null,
       birthdayMonth: month ? Number(month) : null,
       notes,
+      ...(sendConsent ? { whatsappConsent: consentToSend } : {}),
     };
     const parsed =
       currentId === null
@@ -751,6 +763,17 @@ export function ClientDialog({
                   />
                 </>
               ))}
+
+            <ConsentField
+              id="client-consent"
+              value={consent}
+              onChange={(v) => {
+                setConsent(v);
+                clearError("whatsappConsent");
+              }}
+              saved={detail?.client.whatsappConsent}
+              disabled={busy}
+            />
 
             {/* Las notas son del perfil: se editan en «Editar cliente». */}
             {!creating && (

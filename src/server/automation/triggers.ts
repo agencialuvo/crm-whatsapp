@@ -21,6 +21,7 @@ import {
   tagFlowMatches,
   BOOKING_ANCHOR_KEY,
 } from "@/lib/automation";
+import { OPEN_CHAT_KEY, chatlessReadiness, decideBirthdayReach, type ReachDecision } from "@/lib/automation-reach";
 import type { LoyaltyMilestone } from "@/lib/db/schema";
 import { todayInTz } from "@/lib/time/slots";
 import { emitAutomationEvent } from "@/server/automation/events";
@@ -39,7 +40,14 @@ import { dbTriggerStore, type TriggerStore } from "@/server/automation/trigger-s
  * con dobles. Apagado (`AUTOMATIONS`) no hace nada y no consulta la base.
  */
 
-export type BirthdayRun = { organizations: number; flows: number; contacts: number; enqueued: number };
+export type BirthdayRun = {
+  organizations: number;
+  flows: number;
+  contacts: number;
+  enqueued: number;
+  /** Clientes evaluados que NO recibieron el saludo (quedan «omitidos» en el historial con su motivo). */
+  skipped: number;
+};
 
 /**
  * Encola, HOY (en la zona horaria de cada negocio), el saludo de cumpleaños de cada flujo `birthday`
@@ -50,7 +58,7 @@ export async function runBirthdayTrigger(
   now: Date = new Date(),
   store: TriggerStore = dbTriggerStore
 ): Promise<BirthdayRun> {
-  const run: BirthdayRun = { organizations: 0, flows: 0, contacts: 0, enqueued: 0 };
+  const run: BirthdayRun = { organizations: 0, flows: 0, contacts: 0, enqueued: 0, skipped: 0 };
   for (const organizationId of await store.listOrganizationIds()) {
     try {
       const flows = await store.activeFlows(organizationId, "birthday");
@@ -62,7 +70,7 @@ export async function runBirthdayTrigger(
       const today = todayInTz(now, timezone);
       // Cada flujo mira un cumpleaños distinto según su `daysOffset` (0 = hoy, -1 = mañana…): los
       // contactos se piden una vez por fecha objetivo, no una vez por flujo.
-      const byTarget = new Map<string, string[]>();
+      const byTarget = new Map<string, Awaited<ReturnType<TriggerStore["birthdayContacts"]>>>();
 
       for (const flow of flows) {
         run.flows += 1;
@@ -80,17 +88,65 @@ export async function runBirthdayTrigger(
         // Una vez por contacto, flujo y cumpleaños: el año es el del cumpleaños (el 31 de dic. un
         // saludo «1 día antes» es del cumpleaños del 1 de ene. del año que viene).
         const { year } = splitISODate(target);
-        for (const contactId of contacts) {
+        const dedupeKey = birthdayDedupeKey(year);
+        const reachWithoutChatSince = flow.reachWithoutChatSince ?? null;
+        // Si el flujo sirve para abrir un chat (solo plantillas aprobadas) se calcula una vez, y solo si hace falta.
+        let readiness: ReturnType<typeof chatlessReadiness> | null = null;
+        for (const candidate of contacts) {
+          let decision: ReachDecision = decideBirthdayReach({ candidate, reachWithoutChatSince, sendAt, readiness: { ok: true } });
+          if (decision.action === "enqueue" && decision.openChat) {
+            readiness ??= store.sendPlan
+              ? chatlessReadiness(await store.sendPlan(organizationId, flow.id))
+              : { ok: false, reason: "needs_template" };
+            decision = decideBirthdayReach({ candidate, reachWithoutChatSince, sendAt, readiness });
+          }
+          if (decision.action === "skip") {
+            run.skipped += 1;
+            await store.logSkip?.({
+              organizationId,
+              flowId: flow.id,
+              contactId: candidate.id,
+              skipKey: dedupeKey,
+              reason: decision.reason,
+              detail: { birthday: target, sendAt: sendAt.toISOString() },
+            });
+            continue;
+          }
           const inserted = await store.enqueueFirstStep({
             organizationId,
             flowId: flow.id,
-            contactId,
+            contactId: candidate.id,
             // Si el barrido llega después de esa hora (la app arrancó tarde), queda vencida y sale al
             // instante: un saludo tarde, el mismo día, vale más que ninguno.
             scheduledFor: sendAt,
-            dedupeKey: birthdayDedupeKey(year),
+            dedupeKey,
+            // Sin chat: el motor abre la conversación con la plantilla (y solo con plantilla).
+            ...(decision.openChat ? { context: { [OPEN_CHAT_KEY]: true } } : {}),
           });
           if (inserted) run.enqueued += 1;
+        }
+
+        // El día anterior: si el barrido no corrió (la app estuvo detenida todo el día), quien debía recibir el saludo
+        // queda «omitido» con ese motivo. No se envía tarde; desde «Envíos pendientes» se ve a quién le faltó.
+        if (store.logSkipIfUntouched) {
+          const yesterday = addDaysISO(today, -1);
+          const yTarget = birthdayTargetDate(yesterday, config.daysOffset);
+          const ySendAt = birthdaySendAt(yesterday, config.hour, timezone);
+          // Solo si el flujo ya existía a esa hora; nunca pisa un motivo ni una ejecución registrados.
+          if (ySendAt && (!flow.createdAt || flow.createdAt.getTime() < ySendAt.getTime())) {
+            const yKey = birthdayDedupeKey(splitISODate(yTarget).year);
+            for (const candidate of await store.birthdayContacts(organizationId, birthdaysDueOn(yTarget))) {
+              if (candidate.optedOut) continue;
+              await store.logSkipIfUntouched({
+                organizationId,
+                flowId: flow.id,
+                contactId: candidate.id,
+                skipKey: yKey,
+                reason: "missed_day",
+                detail: { birthday: yTarget, sendAt: ySendAt.toISOString() },
+              });
+            }
+          }
         }
       }
     } catch (err) {
@@ -98,6 +154,10 @@ export async function runBirthdayTrigger(
     }
   }
   return run;
+}
+
+function addDaysISO(iso: string, days: number): string {
+  return new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 type LeadEvent = { organizationId: string; leadId: string; contactId: string };

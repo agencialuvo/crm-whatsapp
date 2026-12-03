@@ -1309,6 +1309,14 @@ export const contact = pgTable(
     optedOutAt: timestamp("opted_out_at"),
     /** Cómo se dio de baja: la palabra clave de su mensaje o la marca manual del operador. */
     optOutSource: text("opt_out_source", { enum: ["keyword", "manual"] }),
+    /**
+     * Consentimiento para recibir WhatsApp del negocio: cuándo se registró (NULL = no consta), cómo se obtuvo y quién
+     * lo registró. Nunca se marca solo (ni por el origen «conocido» ni por tener chat): lo registra una persona. Hoy lo
+     * exige solo escribirle primero a quien no tiene chat («También a clientes sin chat», «Enviar ahora»).
+     */
+    whatsappConsentAt: timestamp("whatsapp_consent_at"),
+    whatsappConsentSource: text("whatsapp_consent_source", { enum: ["presencial", "formulario", "mensaje", "otro"] }),
+    whatsappConsentBy: text("whatsapp_consent_by").references(() => user.id, { onDelete: "set null" }),
     archivedAt: timestamp("archived_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -2873,6 +2881,12 @@ export const automationFlow = pgTable(
     viewport: jsonb("viewport"),
     /** El paso por el que arranca el flujo en modo `canvas` (la salida del nodo disparador). NULL = no arranca nada. */
     entryStepId: text("entry_step_id").references((): AnyPgColumn => automationStep.id, { onDelete: "set null" }),
+    /**
+     * «También a clientes sin chat» (flujos de cumpleaños): desde cuándo está encendida; NULL = apagada. A un cliente sin
+     * chat de WhatsApp se le abre la conversación con una plantilla aprobada. Solo cuentan los envíos programados DESPUÉS
+     * de esta hora: activarla no manda saludos atrasados.
+     */
+    reachWithoutChatSince: timestamp("reach_without_chat_since"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -3065,10 +3079,13 @@ export const automationExecutionLog = pgTable(
       .references(() => contact.id, { onDelete: "cascade" }),
     /** La tarea de la cola que lo produjo: llave de idempotencia (un solo éxito por tarea). */
     queueId: text("queue_id").references(() => automationQueue.id, { onDelete: "set null" }),
+    /** `skipped`: el disparador evaluó al cliente y NO arrancó el flujo (el motivo va en `metadata.reason`). */
     status: text("status", {
-      enum: ["success", "failed", "skipped_rate_limit", "skipped_opt_out"],
+      enum: ["success", "failed", "skipped_rate_limit", "skipped_opt_out", "skipped"],
     }).notNull(),
     metadata: jsonb("metadata"), // Payload enviado, response de Meta API, variables inyectadas
+    /** Solo en `skipped`: la llave del disparo omitido («birthday:2026»). Un cliente se omite una vez por disparo. */
+    skipKey: text("skip_key"),
     executedAt: timestamp("executed_at").notNull().defaultNow(),
   },
   (t) => [
@@ -3079,6 +3096,10 @@ export const automationExecutionLog = pgTable(
     uniqueIndex("automation_log_queue_success_uq")
       .on(t.queueId)
       .where(sql`${t.status} = 'success'`),
+    // Idempotencia de las omisiones: el barrido corre cada 30 min y no repite la misma línea.
+    uniqueIndex("automation_log_skip_uq")
+      .on(t.organizationId, t.flowId, t.contactId, t.skipKey)
+      .where(sql`${t.status} = 'skipped'`),
   ]
 );
 

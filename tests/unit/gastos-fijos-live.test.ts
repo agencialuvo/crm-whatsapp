@@ -95,6 +95,27 @@ describe.skipIf(!live)("gastos fijos: origen, último monto y copia (Postgres re
     expect(d.fixedExpenses.lines.map((l) => l.name)).toEqual(["Alquiler"]);
   });
 
+  it("los variables del mes se informan aparte (mes y rango), sin mover la base ni la meta; otro negocio no cuenta", async () => {
+    await add(A, "Bebidas", 4_000, "2026-11-05", false);
+    await add(A, "Hielo", 1_000, "2026-11-14", false);
+    await add(B, "Bebidas B", 99_000, "2026-11-14", false); // de otro negocio: no se suma
+    const month = await be.getBreakEven(A, period("2026-11-01", "2026-11-30"), TODAY);
+    expect(month.fixedExpensesMonthCents).toBe(82_000); // la base sigue siendo solo los fijos
+    expect(month.operatingExpenses.month).toEqual({ fixedCents: 82_000, variableCents: 5_000, variableCount: 2, totalCents: 87_000 });
+    expect(month.operatingExpenses.range).toEqual(month.operatingExpenses.month);
+    const margin = month.contributionMargin;
+    expect(month.monthlyBreakEvenCents).toBe(Math.round(82_000 / margin));
+    expect(month.operatingExpenses.withVariablesMonthlyCents).toBe(Math.round(87_000 / margin));
+
+    // «Ayer» (un solo día): «Gastos operativos» del rango es solo ese día; la base sigue siendo el mes entero.
+    const ayer = await be.getBreakEven(A, period("2026-11-14", "2026-11-14"), TODAY);
+    expect(ayer.coversWholeMonth).toBe(false);
+    expect(ayer.operatingExpenses.range).toEqual({ fixedCents: 0, variableCents: 1_000, variableCount: 1, totalCents: 1_000 });
+    expect(ayer.operatingExpenses.month.totalCents).toBe(87_000);
+    expect(ayer.fixedExpensesMonthCents).toBe(82_000);
+    expect(ayer.monthlyBreakEvenCents).toBe(month.monthlyBreakEvenCents);
+  });
+
   it("copiar: la vista previa trae solo los fijos del mes anterior, con su fecha nueva y el repetido marcado", async () => {
     await db.delete(schema.expenseItem).where(eq(schema.expenseItem.organizationId, B));
     await add(B, "Alquiler", 100_000, "2026-10-31", true, "Local central");

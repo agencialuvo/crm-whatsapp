@@ -33,7 +33,7 @@ const FILTERS_OPEN_KEY = "panel-filtros-abiertos";
 /**
  * Módulo SALON — panel ejecutivo (solo dueño/administrador).
  *
- * Un solo selector de fechas (Hoy, Esta semana, Este mes o fechas a mano)
+ * Un solo selector de fechas (Hoy, Ayer, Esta semana, Este mes, Mes pasado o fechas a mano; arranca en «Este mes»)
  * recalcula las tarjetas con su tendencia, los gráficos de ingresos, servicios y
  * métodos de pago, y el equipo; los cumpleaños son siempre los del mes en curso del negocio
  * (retención: a quién saludar), no dependen del rango.
@@ -142,7 +142,7 @@ export function DashboardClient({
   return (
     <div className={`${PAGE_CONTAINER} space-y-5`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <RangePicker value={range} onChange={setRange} today={today} presets={dashboardPresets(today)} />
+        <RangePicker value={range} onChange={setRange} today={today} presets={dashboardPresets(today, { yesterday: true })} />
         <FiltersButton open={filtersOpen} onToggle={toggleFilters} active={filtersActive} controls={filtersId} />
       </div>
 

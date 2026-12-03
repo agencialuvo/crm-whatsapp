@@ -1,4 +1,6 @@
 import { count, eq } from "drizzle-orm";
+import { consentInputSchema } from "@/lib/whatsapp-consent";
+import { applyConsent } from "@/server/contact-consent";
 import { z } from "zod";
 import { apiError, parseBody, withAuth } from "@/lib/api";
 import { getDb, schema } from "@/lib/db";
@@ -72,6 +74,8 @@ const patchSchema = z.object({
   /** 037 — Baja de mensajes automáticos: `true` la marca (y cancela sus ejecuciones vivas), `false` la levanta. */
   optedOut: z.boolean().optional(),
   archived: z.boolean().optional(),
+  /** «Aceptó recibir WhatsApp»: marcarlo exige la forma; se guarda la fecha y quién lo registró. */
+  whatsappConsent: consentInputSchema.optional(),
   /**
    * Parche de la ficha: solo las claves que cambian. `null` borra una clave.
    * No es un reemplazo — el agente sigue escribiendo mientras el dueño
@@ -130,6 +134,11 @@ export const PATCH = withAuth(async (session, req: Request, ctx: Params) => {
   }
   // 037: la baja manual usa el MISMO camino que la palabra clave (marca + cancela las ejecuciones vivas).
   let contactRow = updated[0];
+  if (body.data.whatsappConsent !== undefined) {
+    if (await applyConsent(session.organizationId, id, body.data.whatsappConsent, session.userId)) {
+      contactRow = (await getContactById(session.organizationId, id)) ?? contactRow;
+    }
+  }
   if (body.data.optedOut !== undefined) {
     if (body.data.optedOut) await applyOptOut({ organizationId: session.organizationId, contactId: id, source: "manual" });
     else await clearOptOut(session.organizationId, id);

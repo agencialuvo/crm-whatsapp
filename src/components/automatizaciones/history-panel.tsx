@@ -214,6 +214,8 @@ export function HistoryPanel({
                       <td className="max-w-[16rem] px-4 py-3">
                         {d.error ? (
                           <p className="truncate text-xs text-danger-text" title={d.error}>{d.error}</p>
+                        ) : log.status === "skipped" && d.skipReason ? (
+                          <p className="truncate text-xs text-text-2" title={d.skipReason}>{d.skipReason}</p>
                         ) : (
                           <span className="text-text-3">—</span>
                         )}

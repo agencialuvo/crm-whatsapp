@@ -794,7 +794,11 @@ export function renderVars(
         return d <= 0 ? "hoy es el último día" : d === 1 ? "queda 1 día" : `quedan ${d} días`;
       }
       if (key === "premio") return vars.loyalty?.title?.trim() || "";
-      if (key === "descuento") return vars.loyalty?.discountPercentage != null ? String(vars.loyalty.discountPercentage) : "";
+      // El % del premio de fidelidad; en un rescate de cumpleaños, el % de cumpleaños configurado en Caja (nunca un número fijo).
+      if (key === "descuento") {
+        if (vars.loyalty?.discountPercentage != null) return String(vars.loyalty.discountPercentage);
+        return vars.birthday?.percent != null ? String(vars.birthday.percent) : "";
+      }
       // Disparador de cada sello: cuánto falta y cuál es el próximo premio (vacías en un flujo de premio o de otro tipo).
       if (key === "faltan") return vars.loyalty?.stampsToNext != null ? String(vars.loyalty.stampsToNext) : "";
       if (key === "proximo_premio") return vars.loyalty?.nextTitle?.trim() || "";
@@ -827,6 +831,8 @@ export type BirthdayRunContext = {
   birthday: string | null;
   /** ¿El cumpleaños ya pasó cuando salió el rescate? */
   birthdayPassed: boolean | null;
+  /** El % de cumpleaños de Caja (`{{descuento}}`), si el descuento está encendido; `null` si no hay. */
+  percent?: number | null;
 };
 
 /** `context.birthday` de una ejecución, o `null` si no nació de un rescate. Ignora lo que no tenga la forma esperada. */
@@ -842,6 +848,7 @@ export function readBirthdayContext(ctx: Record<string, unknown> | null | undefi
     daysLeft: o.daysLeft,
     birthday: typeof o.birthday === "string" ? o.birthday : null,
     birthdayPassed: typeof o.birthdayPassed === "boolean" ? o.birthdayPassed : null,
+    percent: typeof o.percent === "number" && Number.isFinite(o.percent) && o.percent > 0 ? o.percent : null,
   };
 }
 
@@ -1176,4 +1183,17 @@ export function adReferralDedupeKeyFor(cfg: AdReferralConfig, sourceId: string):
   if (level === "adset") return `ad_referral:adset:${id}`;
   if (level === "campaign") return `ad_referral:campaign:${id}`;
   return adReferralDedupeKey(sourceId);
+}
+
+/**
+ * Las llaves que significan «este contacto ya recibió el flujo por ESTE anuncio»: la del anuncio, la de su conjunto y la de
+ * su campaña (las que se conozcan). Cambiar un flujo de «por anuncio» a «por campaña» cambia su llave; sin esto, quien ya
+ * lo recibió por el anuncio lo recibía otra vez por la campaña.
+ */
+export function adReferralEquivalentKeys(ad: AdHierarchy): string[] {
+  return [
+    adReferralDedupeKey(ad.adId),
+    ...(ad.adsetId ? [`ad_referral:adset:${ad.adsetId}`] : []),
+    ...(ad.campaignId ? [`ad_referral:campaign:${ad.campaignId}`] : []),
+  ];
 }

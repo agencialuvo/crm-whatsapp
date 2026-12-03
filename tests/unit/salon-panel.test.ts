@@ -43,6 +43,14 @@ describe("panel: con qué se compara el periodo", () => {
       to: "2026-10-19",
     });
   });
+
+  it("un solo día que cae el 1 («Ayer» o «Hoy») se compara con el día anterior, no con el mes anterior", () => {
+    expect(range("2026-12-01", "2026-12-01")).toEqual({
+      kind: "previous",
+      from: "2026-11-30",
+      to: "2026-11-30",
+    });
+  });
 });
 
 describe("panel: variación", () => {

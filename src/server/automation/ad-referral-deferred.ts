@@ -1,9 +1,17 @@
 import { eq, gte, inArray } from "drizzle-orm";
-import { adReferralDedupeKey, adReferralDedupeKeyFor, adScopeOf, matchesAdTrigger, parseAdReferralConfig, type AdHierarchy } from "@/lib/automation";
+import {
+  adReferralDedupeKey,
+  adReferralDedupeKeyFor,
+  adReferralEquivalentKeys,
+  adScopeOf,
+  matchesAdTrigger,
+  parseAdReferralConfig,
+  type AdHierarchy,
+} from "@/lib/automation";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { chunk } from "@/lib/meta/ads";
-import { loadAdContext, loadAdHierarchy } from "@/server/automation/ad-referral";
+import { adWindowGate, loadAdContext, loadAdHierarchy } from "@/server/automation/ad-referral";
 import { emitAutomationEvent } from "@/server/automation/events";
 import { automationsEnabled } from "@/server/automation/flag";
 import { dbTriggerStore, type TriggerStore } from "@/server/automation/trigger-store";
@@ -17,7 +25,9 @@ import { dbTriggerStore, type TriggerStore } from "@/server/automation/trigger-s
  * últimas 48 h con ese `source_id` y SOLO para los flujos de conjunto/campaña (los de anuncio ya arrancaron).
  *
  * Es idempotente: `automation_run` es único por organización + flujo + contacto + llave, así que repetirlo (cada
- * sincronización lo llama) no duplica nada. Y nunca lanza: el catálogo ya se guardó y es lo que importa.
+ * sincronización lo llama) no duplica nada; y quien ya recibió el flujo por el anuncio, su conjunto o su campaña no lo
+ * recibe otra vez (`adReferralEquivalentKeys`). Llega TARDE (hasta 48 h después del mensaje): si el primer envío es texto
+ * libre y la ventana de 24 h ya estará cerrada, el cliente queda omitido con su motivo en vez de fallar. Nunca lanza.
  */
 
 export const DEFERRED_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -46,7 +56,12 @@ export async function emitDeferredAdReferrals(
       if (lote.length === 0) continue;
       // Bloque 3 — Solo atribuciones de conversaciones REALES: una del Laboratorio (`is_test`) jamás arranca flujos.
       const rows = await getDb()
-        .select({ contactId: a.contactId, sourceId: a.sourceId, headline: a.headline })
+        .select({
+          contactId: a.contactId,
+          sourceId: a.sourceId,
+          headline: a.headline,
+          lastInboundAt: schema.conversation.lastInboundAt,
+        })
         .from(a)
         .innerJoin(schema.conversation, eq(schema.conversation.id, a.conversationId))
         .where(
@@ -74,6 +89,8 @@ export async function emitDeferredAdReferrals(
             contactId: r.contactId,
             dedupeKey: adReferralDedupeKey(sourceId),
             dedupeKeyFor: (f) => adReferralDedupeKeyFor(parseAdReferralConfig(f.triggerConfig), sourceId),
+            equivalentKeysFor: () => adReferralEquivalentKeys(h!),
+            gate: adWindowGate(organizationId, store, async () => r.lastInboundAt ?? null, () => now),
             context,
             matches: (f) => {
               const cfg = parseAdReferralConfig(f.triggerConfig);

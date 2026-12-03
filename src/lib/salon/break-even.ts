@@ -10,6 +10,11 @@ import { weekdayIndex } from "@/lib/time/calendar";
  *   margen de contribución      = 1 − (comisiones ÷ ingresos)
  *   meta diaria                 = equilibrio mensual ÷ días operativos del mes
  *
+ * La BASE son solo los gastos FIJOS del mes (lo que hay que pagar se venda o no). El margen solo descuenta las
+ * comisiones (el único costo que crece con cada venta), así que no se descuenta nada dos veces. Los gastos
+ * VARIABLES registrados en el mes (bebidas, insumos…) no mueven la meta: se muestran aparte, con lo que habría
+ * que vender para cubrirlos además de los fijos (`(fijos + variables del mes) ÷ margen`), solo como referencia.
+ *
  * Los días de la semana van como en el calendario del negocio: 0 = lunes … 6 = domingo.
  */
 
@@ -79,6 +84,33 @@ export function fixedExpensesHref(origin: Pick<FixedExpensesOrigin, "from" | "to
   return `/gastos?${new URLSearchParams({ from: origin.from, to: origin.to, kind: "fixed" })}`;
 }
 
+/** Gastos REGISTRADOS (filas de Gastos, por su fecha) partidos en fijos y variables. */
+export type ExpensesSplit = { fixedCents: number; variableCents: number; variableCount: number; totalCents: number };
+
+/**
+ * Cómo se relaciona la base del punto de equilibrio con «Gastos operativos»: los gastos registrados del mes de la
+ * cuenta y los del rango consultado (que es lo que suma la tarjeta «Gastos operativos»), y lo que habría que vender
+ * para cubrir también los variables ya registrados en el mes.
+ */
+export type OperatingExpensesRelation = {
+  /** Mes entero de la cuenta. */
+  month: ExpensesSplit;
+  /** El rango consultado: el mismo total que la tarjeta «Gastos operativos». */
+  range: ExpensesSplit;
+  /**
+   * (base fija + variables registrados del mes) ÷ margen. Referencia: no cambia la meta ni el avance. `null` sin
+   * variables en el mes o si la cuenta no está `ok`.
+   */
+  withVariablesMonthlyCents: number | null;
+};
+
+const EMPTY_SPLIT: ExpensesSplit = { fixedCents: 0, variableCents: 0, variableCount: 0, totalCents: 0 };
+
+/** Arma un `ExpensesSplit` (el total siempre es fijos + variables). */
+export function expensesSplit(fixedCents: number, variableCents: number, variableCount: number): ExpensesSplit {
+  return { fixedCents, variableCents, variableCount, totalCents: fixedCents + variableCents };
+}
+
 export type BreakEvenDto = {
   state: BreakEvenState;
   /** El mes calendario que se cubre (`AAAA-MM`): el del último día del rango consultado. */
@@ -125,6 +157,8 @@ export type BreakEvenDto = {
   today: { date: string; closed: boolean };
   /** El rango consultado incluye hoy. */
   rangeIncludesToday: boolean;
+  /** Fijos y variables registrados (mes y rango) frente a la base de la cuenta. */
+  operatingExpenses: OperatingExpensesRelation;
 };
 
 /* ------------------------------ fechas ------------------------------ */
@@ -217,6 +251,8 @@ export function computeBreakEven(input: {
   commissionRateSource: CommissionRateSource;
   avgTicketCents: number | null;
   revenueCents: number;
+  /** Gastos registrados del mes y del rango; sin ellos, ceros. */
+  operatingExpenses?: { month: ExpensesSplit; range: ExpensesSplit };
 }): BreakEvenDto {
   const month = monthBounds(input.to);
   const source: FixedExpensesSource = input.fixedSource ?? (input.usingPreviousMonthFixedExpenses ? "reference" : "month");
@@ -258,6 +294,13 @@ export function computeBreakEven(input: {
   const elapsedOperationalDays = countOperationalDays(input.from, lastElapsed, weekdays);
   const currentDailyPaceCents = elapsedOperationalDays > 0 ? Math.round(input.revenueCents / elapsedOperationalDays) : null;
 
+  const monthExpenses = input.operatingExpenses?.month ?? EMPTY_SPLIT;
+  // Mismo margen que la meta: los variables NO son comisiones, así que dividir por él no descuenta nada dos veces.
+  const withVariablesMonthlyCents =
+    monthlyBreakEvenCents !== null && monthExpenses.variableCents > 0
+      ? Math.round((input.fixedExpensesMonthCents + monthExpenses.variableCents) / contributionMargin)
+      : null;
+
   let coveredPercent: number | null = null;
   let progress: BreakEvenProgress | null = null;
   if (rangeBreakEvenCents !== null && rangeBreakEvenCents > 0) {
@@ -296,5 +339,10 @@ export function computeBreakEven(input: {
     currentDailyPaceCents,
     today: { date: input.today, closed: !weekdays.includes(weekdayIndex(input.today)) },
     rangeIncludesToday,
+    operatingExpenses: {
+      month: monthExpenses,
+      range: input.operatingExpenses?.range ?? EMPTY_SPLIT,
+      withVariablesMonthlyCents,
+    },
   };
 }

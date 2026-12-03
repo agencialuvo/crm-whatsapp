@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronRight, Copy, Plus, Search, Trash2, Zap } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { DataTablePagination, DataTableToolbar } from "@/components/ui/data-table-pagination";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SearchInput } from "@/components/ui/search-input";
@@ -129,7 +129,12 @@ export function AutomationsClient() {
           Mensajes y esperas que se ejecutan solos cuando pasa algo con un cliente: su cumpleaños, un cambio de
           etapa o un lead nuevo.
         </p>
-        {newButton}
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/automatizaciones/pendientes" className={buttonVariants({ variant: "outline" })}>
+            Envíos pendientes
+          </Link>
+          {newButton}
+        </div>
       </div>
 
       {flows !== null && flows.length > 0 && (

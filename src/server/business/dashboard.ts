@@ -78,7 +78,7 @@ async function hasCommissionRules(organizationId: string): Promise<boolean> {
 
 /**
  * Con qué se compara el periodo: «este mes» contra el mismo tramo del mes
- * anterior; cualquier otro, contra el tramo anterior de igual duración.
+ * anterior; cualquier otro (y un solo día), contra el tramo anterior de igual duración.
  */
 export function comparisonRange(period: ResolvedPeriod): {
   kind: "month" | "previous";
@@ -86,7 +86,8 @@ export function comparisonRange(period: ResolvedPeriod): {
   to: string;
 } {
   const { from, to } = period.dto;
-  const startsMonth = from.endsWith("-01") && from.slice(0, 7) === to.slice(0, 7);
+  // Un solo día («Hoy», «Ayer») se compara siempre con el día anterior, también si cae el día 1.
+  const startsMonth = from !== to && from.endsWith("-01") && from.slice(0, 7) === to.slice(0, 7);
   if (!startsMonth) {
     return { kind: "previous", from: period.dto.previousFrom, to: period.dto.previousTo };
   }

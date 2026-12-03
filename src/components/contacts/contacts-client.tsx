@@ -35,6 +35,8 @@ import { DialogCloseButton } from "@/components/ui/dialog-close";
 import { SearchSelect } from "@/components/ui/search-select";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { PAGE_CONTAINER } from "@/lib/page-container";
+import { ConsentField, consentChanged, consentPayload, consentValueOf, type ConsentValue } from "@/components/consent-field";
+import type { ConsentInput } from "@/lib/whatsapp-consent";
 
 export function ContactsClient() {
   const router = useRouter();
@@ -361,12 +363,20 @@ function EditDialog({
 }: {
   contact: ContactDto;
   onClose: () => void;
-  onSave: (patch: { name: string; notes: string; aiPaused?: boolean; optedOut?: boolean }) => Promise<void>;
+  onSave: (patch: {
+    name: string;
+    notes: string;
+    aiPaused?: boolean;
+    optedOut?: boolean;
+    whatsappConsent?: ConsentInput;
+  }) => Promise<void>;
 }) {
   const [name, setName] = useState(contact.name);
   const [notes, setNotes] = useState(contact.notes ?? "");
   const [aiPaused, setAiPaused] = useState(contact.aiPaused ?? false);
   const [optedOut, setOptedOut] = useState(contact.optedOut ?? false);
+  const [consent, setConsent] = useState<ConsentValue>(consentValueOf(contact.whatsappConsent));
+  const consentToSend = consentPayload(consent);
 
   return (
     <div
@@ -430,13 +440,14 @@ function EditDialog({
               </span>
             </span>
           </label>
+          <ConsentField id="edit-consent" value={consent} onChange={setConsent} saved={contact.whatsappConsent} />
         </div>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
             Cancelar
           </Button>
           <Button
-            disabled={!name.trim()}
+            disabled={!name.trim() || !consentToSend}
             onClick={() =>
               void onSave({
                 name: name.trim(),
@@ -445,6 +456,7 @@ function EditDialog({
                 // de la Bandeja cada vez que alguien corrige un nombre.
                 ...(aiPaused !== (contact.aiPaused ?? false) ? { aiPaused } : {}),
                 ...(optedOut !== (contact.optedOut ?? false) ? { optedOut } : {}),
+                ...(consentToSend && consentChanged(consent, contact.whatsappConsent) ? { whatsappConsent: consentToSend } : {}),
               })
             }
           >

@@ -36,7 +36,7 @@ export const PATCH = withAuth(async (session, req: Request, ctx: Params) => {
   if (!body.ok) return body.response;
   const { id } = await ctx.params;
   try {
-    return Response.json(await updateSalonClient(session.organizationId, id, body.data));
+    return Response.json(await updateSalonClient(session.organizationId, id, body.data, session.userId));
   } catch (err) {
     return salonErrorResponse(err);
   }

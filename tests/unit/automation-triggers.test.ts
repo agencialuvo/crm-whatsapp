@@ -102,7 +102,7 @@ function fakeStore(o: FakeOpts = {}) {
     birthdayContacts: vi.fn(async (org: string, due: { day: number; month: number }[]) =>
       (o.birthdays?.[org] ?? [])
         .filter((b) => due.some((d) => d.day === b.day && d.month === b.month))
-        .map((b) => b.contactId)
+        .map((b) => ({ id: b.contactId, hasChat: true, optedOut: false, canOpenChat: true, consented: false }))
     ),
     hasRealConversation: vi.fn(async (_org: string, contactId: string) => (o.conversations ?? ["ct_1"]).includes(contactId)),
     enqueueFirstStep: vi.fn(async (i: EnqueueInput) => {
@@ -145,7 +145,7 @@ describe("runBirthdayTrigger", () => {
     const run = await runBirthdayTrigger(NOW, store);
     expect(store.birthdayContacts).toHaveBeenCalledWith("org_1", [{ day: 14, month: 3 }]);
     expect(enqueued.map((e) => e.contactId)).toEqual(["ct_lima"]);
-    expect(run).toEqual({ organizations: 1, flows: 1, contacts: 1, enqueued: 1 });
+    expect(run).toEqual({ organizations: 1, flows: 1, contacts: 1, enqueued: 1, skipped: 0 });
   });
 
   it("programa el saludo a las 10:00 locales con la llave del año", async () => {
@@ -192,7 +192,7 @@ describe("runBirthdayTrigger", () => {
     const { store } = fakeStore({ orgs: ["org_1"], flows: {} });
     const run = await runBirthdayTrigger(NOW, store);
     expect(store.birthdayContacts).not.toHaveBeenCalled();
-    expect(run).toEqual({ organizations: 0, flows: 0, contacts: 0, enqueued: 0 });
+    expect(run).toEqual({ organizations: 0, flows: 0, contacts: 0, enqueued: 0, skipped: 0 });
   });
 
   it("un flujo sin pasos no encola nada", async () => {
