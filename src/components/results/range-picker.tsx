@@ -16,6 +16,7 @@ export function RangePicker({
   onChange,
   today,
   presets,
+  all,
 }: {
   value: Range;
   onChange: (r: Range) => void;
@@ -23,28 +24,38 @@ export function RangePicker({
   today: string;
   /** Atajos propios (el cierre de caja necesita «Hoy» y «Ayer»); por defecto, los de Resultados. */
   presets?: { label: string; range: Range }[];
+  /**
+   * Opcional: un atajo «Todos» (sin fechas) antes de los demás. Mientras está activo ningún otro atajo se marca;
+   * elegir un atajo o una fecha llama a `onChange` y quien lo usa lo apaga.
+   */
+  all?: { active: boolean; onSelect: () => void };
 }) {
   const atajos = presets ?? shortcuts(today);
-  const activo = atajos.find(
-    (a) => a.range.from === value.from && a.range.to === value.to
-  );
+  const activo = all?.active
+    ? undefined
+    : atajos.find((a) => a.range.from === value.from && a.range.to === value.to);
+  const chip = (pressed: boolean) =>
+    cn(
+      "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
+      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      pressed ? "border-brand bg-brand-tint text-brand-text" : "text-text-2 hover:bg-accent hover:text-foreground"
+    );
 
   return (
     <div className="flex flex-wrap items-center gap-2">
       <div className="flex flex-wrap gap-1" role="group" aria-label="Periodo">
+        {all && (
+          <button type="button" aria-pressed={all.active} onClick={all.onSelect} className={chip(all.active)}>
+            Todos
+          </button>
+        )}
         {atajos.map((a) => (
           <button
             key={a.label}
             type="button"
             aria-pressed={activo?.label === a.label}
             onClick={() => onChange(a.range)}
-            className={cn(
-              "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              activo?.label === a.label
-                ? "border-brand bg-brand-tint text-brand-text"
-                : "text-text-2 hover:bg-accent hover:text-foreground"
-            )}
+            className={chip(activo?.label === a.label)}
           >
             {a.label}
           </button>

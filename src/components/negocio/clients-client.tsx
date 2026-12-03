@@ -56,9 +56,16 @@ export function ClientsClient({
   today: string;
 }) {
   const [query, setQuery] = useState("");
-  // Como en el Panel: arranca en «Este mes» (del 1 al último día, en la zona del negocio). Solo quienes
-  // compraron en el rango, con visitas, última visita y total de ese periodo.
-  const [range, setRange] = useState<Range>({ from: `${today.slice(0, 8)}01`, to: endOfMonth(today) });
+  // Arranca en «Todos»: la lista completa, con visitas, última visita y total de toda la vida. Con un periodo
+  // (un atajo o fechas), solo quienes compraron en él, con los números de esas fechas.
+  // `rangeValue` es lo que muestran los selectores de fecha; con «Todos» queda «Este mes» de referencia.
+  const [allTime, setAllTime] = useState(true);
+  const [rangeValue, setRangeValue] = useState<Range>({ from: `${today.slice(0, 8)}01`, to: endOfMonth(today) });
+  const range: Range | null = allTime ? null : rangeValue;
+  const pickRange = useCallback((r: Range) => {
+    setRangeValue(r);
+    setAllTime(false);
+  }, []);
   // Filtros propios de Clientes (bajo «Filtros»): afinan la lista ya cargada, sin pedir de nuevo.
   const [filters, setFilters] = useState<ClientFilters>(NO_CLIENT_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -79,7 +86,7 @@ export function ClientsClient({
   const [notice, setNotice] = useState<string | null>(null);
   const ctrlRef = useRef<AbortController | null>(null);
 
-  const load = useCallback(async (q: string, period: Range) => {
+  const load = useCallback(async (q: string, period: Range | null) => {
     ctrlRef.current?.abort();
     const ctrl = new AbortController();
     ctrlRef.current = ctrl;
@@ -88,8 +95,11 @@ export function ClientsClient({
     try {
       const params = new URLSearchParams();
       if (q.trim()) params.set("q", q.trim());
-      params.set("from", period.from);
-      params.set("to", period.to);
+      // Sin periodo («Todos»), el servidor devuelve a todos los clientes y los totales de toda la vida.
+      if (period) {
+        params.set("from", period.from);
+        params.set("to", period.to);
+      }
       const qs = params.toString();
       const res = await apiFetch<Listing>(`/api/negocio/clientes${qs ? `?${qs}` : ""}`, { signal: ctrl.signal });
       if (ctrl.signal.aborted) return;
@@ -130,7 +140,7 @@ export function ClientsClient({
   const table = useDataTable(clients, {
     view: "clientes",
     defaultPageSize: DEFAULT_PAGE_SIZE,
-    resetKey: `${query}|${range.from}|${range.to}|${filters.visits}|${filters.birthday}`,
+    resetKey: `${query}|${range ? `${range.from}|${range.to}` : "all"}|${filters.visits}|${filters.birthday}`,
   });
   const rows = table.rows;
   const allOnPage = rows.length > 0 && rows.every((x) => selected.has(x.id));
@@ -187,7 +197,13 @@ export function ClientsClient({
       {/* La misma barra y el mismo contenedor del Panel (`mx-auto max-w-6xl space-y-5`): fechas siempre a la vista
           y «Filtros» a la derecha, que pliega los filtros propios de Clientes. */}
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <RangePicker value={range} onChange={setRange} today={today} presets={dashboardPresets(today)} />
+        <RangePicker
+          value={rangeValue}
+          onChange={pickRange}
+          today={today}
+          presets={dashboardPresets(today)}
+          all={{ active: allTime, onSelect: () => setAllTime(true) }}
+        />
         <FiltersButton
           open={filtersOpen}
           onToggle={() => setFiltersOpen((o) => !o)}
@@ -256,7 +272,9 @@ export function ClientsClient({
       </div>
 
       <p className="-mt-3 text-xs text-text-3">
-        Clientes que compraron en el periodo; «Visitas», «Última visita» y «Total invertido» cuentan solo esas fechas.
+        {range
+          ? "Clientes que compraron en el periodo; «Visitas», «Última visita» y «Total invertido» cuentan solo esas fechas."
+          : "Todos tus clientes; «Visitas», «Última visita» y «Total invertido» son de toda la vida."}
       </p>
 
       {data?.truncated && clients.length > 0 && (
@@ -313,8 +331,10 @@ export function ClientsClient({
       ) : clients.length === 0 ? (
         <p className="rounded-md border border-dashed px-4 py-8 text-center text-sm text-text-2">
           {query.trim() || filtersActive
-            ? "Ningún cliente coincide con la búsqueda o los filtros en este periodo."
-            : "Ningún cliente compró en este periodo. Elige otras fechas, o crea uno con «Nuevo cliente»."}
+            ? `Ningún cliente coincide con la búsqueda o los filtros${range ? " en este periodo" : ""}.`
+            : range
+              ? "Ningún cliente compró en este periodo. Elige otras fechas, o crea uno con «Nuevo cliente»."
+              : "Todavía no tienes clientes. Crea uno con «Nuevo cliente» o súbelos con la carga masiva."}
         </p>
       ) : (
         <>
