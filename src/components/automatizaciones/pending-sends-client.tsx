@@ -78,8 +78,7 @@ export function PendingSendsClient({ flowId }: { flowId: string | null }) {
     <div className="space-y-4">
       <p className="text-sm text-text-2">
         Mensajes de automatizaciones que no se entregaron. Nada se reenvía solo: elige a quién y confirma. El saludo de
-        cumpleaños solo se puede enviar el mismo día que tocaba, y a quien no tiene chat solo con su consentimiento y
-        plantillas aprobadas.
+        cumpleaños solo se puede enviar el mismo día que tocaba, y a quien no tiene chat solo con plantillas aprobadas.
       </p>
       {flowId && (
         <p className="text-xs text-text-3">

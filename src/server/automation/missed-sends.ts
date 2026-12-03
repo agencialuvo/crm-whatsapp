@@ -45,7 +45,7 @@ import { dbRescueDeps } from "@/server/business/birthday-rescue";
  * flujos por anuncio que fallaron en los últimos 7 días. Nada se reenvía solo: solo con «Enviar ahora», y el servidor
  * vuelve a calcular todo al enviar (la lista de la pantalla solo dice cuáles; nunca agrega a nadie ni salta un candado).
  * El envío pasa por el motor (`enqueueFirstStep`), así que hereda la baja, el tope, la ventana de 24 h, las monedas y
- * la apertura del chat solo con plantilla y consentimiento.
+ * la apertura del chat solo con plantilla aprobada.
  */
 
 const AD_LOOKBACK_DAYS = 7;
@@ -96,7 +96,7 @@ async function collect(organizationId: string, today: string, timezone: string, 
     out.push({ kind: "greeting", flowId: m.flowId, contactId: m.contactId, key: greetKey, reason: m.reason, date: m.sendDate, hadRun: false, context: {} });
   }
 
-  // 2. Los omitidos de HOY (todavía se pueden enviar, p. ej. si se registró el consentimiento después del barrido).
+  // 2. Los omitidos de HOY (todavía se pueden enviar, p. ej. si se agregó el número o se encendió la opción después del barrido).
   const l = schema.automationExecutionLog;
   const c = schema.contact;
   const r = schema.automationRun;
@@ -222,7 +222,6 @@ async function build(organizationId: string, opts: { flowId?: string; now: Date 
         phone: c.phone,
         waIdentity: c.waIdentity,
         optedOut: sql<boolean>`${c.optedOutAt} is not null`,
-        consented: sql<boolean>`${c.whatsappConsentAt} is not null`,
       })
       .from(c)
       .where(scoped(c.organizationId, organizationId, inArray(c.id, contactIds))),
@@ -300,7 +299,6 @@ async function build(organizationId: string, opts: { flowId?: string; now: Date 
       optedOut: !!contact.optedOut,
       hasChat: !!chat,
       canOpenChat: !!contact.phone?.trim() || (!!contact.waIdentity && !contact.waIdentity.startsWith("bsuid:")),
-      consented: !!contact.consented,
       reachWithoutChat: !!flow.reachSince,
       plan,
       lastInboundAt: chat?.lastInboundAt ?? null,

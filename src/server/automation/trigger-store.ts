@@ -126,7 +126,6 @@ export const dbTriggerStore: TriggerStore = {
         id: c.id,
         optedOut: sql<boolean>`${c.optedOutAt} is not null`,
         canOpenChat: sql<boolean>`(${c.phone} is not null and ${c.phone} <> '') or (${c.waIdentity} is not null and ${c.waIdentity} not like 'bsuid:%')`,
-        consented: sql<boolean>`${c.whatsappConsentAt} is not null`,
         // `"contact"."id"` escrito completo: dentro de la subconsulta, un `"id"` suelto sería el de la conversación.
         hasChat: sql<boolean>`exists (select 1 from "conversation" cv where cv."organization_id" = ${organizationId} and cv."contact_id" = "contact"."id" and cv."channel" = 'whatsapp' and cv."is_test" = false)`,
       })
@@ -144,7 +143,6 @@ export const dbTriggerStore: TriggerStore = {
       hasChat: !!r.hasChat,
       optedOut: !!r.optedOut,
       canOpenChat: !!r.canOpenChat,
-      consented: !!r.consented,
     }));
   },
 

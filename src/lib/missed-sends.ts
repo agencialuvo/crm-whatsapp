@@ -8,8 +8,8 @@ import { chatlessReadiness, firstSendFitsWindow, type SendPlan } from "@/lib/aut
  * - El saludo de cumpleaños (el del día y el previo) solo el mismo día que tocaba: nunca fuera de fecha.
  * - El rescate, solo dentro de la ventana de cierre del mismo mes.
  * - Un flujo de anuncio (Combo Fresh) solo si TODO lo que envía son plantillas aprobadas.
- * - Sin chat: la opción «También a clientes sin chat» del flujo encendida, el consentimiento registrado, un número y
- *   solo plantillas aprobadas. Con chat y texto libre, la ventana de 24 h tiene que seguir abierta.
+ * - Sin chat: la opción «También a clientes sin chat» del flujo encendida, un número y solo plantillas aprobadas
+ *   (estar registrado en el sistema ya cuenta como aceptar recibir WhatsApp). Con chat y texto libre, la ventana de 24 h tiene que seguir abierta.
  * - Nunca a quien se dio de baja, nunca con una variable vacía y nunca dos veces (cada pendiente se envía una vez).
  */
 
@@ -34,7 +34,6 @@ export const MISSED_BLOCKS = [
   "window_closed",
   "chatless_off",
   "no_phone",
-  "no_consent",
 ] as const;
 export type MissedBlock = (typeof MISSED_BLOCKS)[number];
 
@@ -50,7 +49,6 @@ export const MISSED_BLOCK_TEXT: Record<MissedBlock, string> = {
   window_closed: "Pasaron más de 24 h desde su último mensaje y el flujo empieza con texto libre.",
   chatless_off: "No tiene chat: activa «También a clientes sin chat» en el flujo.",
   no_phone: "No tiene un número de WhatsApp en su ficha.",
-  no_consent: "No tiene chat ni registrado que aceptó recibir WhatsApp.",
 };
 
 export type MissedCheck = {
@@ -68,7 +66,6 @@ export type MissedCheck = {
   optedOut: boolean;
   hasChat: boolean;
   canOpenChat: boolean;
-  consented: boolean;
   /** El flujo tiene «También a clientes sin chat» encendida. */
   reachWithoutChat: boolean;
   plan: SendPlan;
@@ -97,7 +94,6 @@ export function decideMissedSend(c: MissedCheck): MissedDecision {
   }
   if (!c.reachWithoutChat) return { ok: false, block: "chatless_off" };
   if (!c.canOpenChat) return { ok: false, block: "no_phone" };
-  if (!c.consented) return { ok: false, block: "no_consent" };
   if (!onlyTemplates) return { ok: false, block: "needs_template" };
   return { ok: true, openChat: true };
 }
@@ -134,7 +130,7 @@ export type MissedSendDto = {
   date: string | null;
   /** Qué saldrá: el nombre de la primera plantilla, o «Texto libre». */
   willSend: string;
-  /** Si se le abrirá el chat (cliente sin chat, con consentimiento). */
+  /** Si se le abrirá el chat (cliente sin chat). */
   opensChat: boolean;
   /** `null` = se puede enviar ahora. */
   block: MissedBlock | null;

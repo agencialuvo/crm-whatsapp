@@ -102,7 +102,7 @@ function fakeStore(o: FakeOpts = {}) {
     birthdayContacts: vi.fn(async (org: string, due: { day: number; month: number }[]) =>
       (o.birthdays?.[org] ?? [])
         .filter((b) => due.some((d) => d.day === b.day && d.month === b.month))
-        .map((b) => ({ id: b.contactId, hasChat: true, optedOut: false, canOpenChat: true, consented: false }))
+        .map((b) => ({ id: b.contactId, hasChat: true, optedOut: false, canOpenChat: true }))
     ),
     hasRealConversation: vi.fn(async (_org: string, contactId: string) => (o.conversations ?? ["ct_1"]).includes(contactId)),
     enqueueFirstStep: vi.fn(async (i: EnqueueInput) => {

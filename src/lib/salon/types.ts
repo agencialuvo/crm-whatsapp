@@ -1,4 +1,3 @@
-import type { ConsentDto } from "@/lib/whatsapp-consent";
 import type { EstadoEnvio, EstadoVariante } from "@/lib/medios";
 import type { SaleLoyaltyDto } from "@/lib/loyalty";
 import type { CommissionSource } from "@/lib/salon/commission";
@@ -276,8 +275,6 @@ export type SalonClientDto = {
   totalCents: number;
   /** Instante UTC (ISO) en que se creó el registro; solo se muestra la fecha. */
   registeredAt: string;
-  /** «Aceptó recibir WhatsApp». */
-  whatsappConsent: ConsentDto;
 };
 
 /**

@@ -15,10 +15,8 @@ import {
   type BulkModule,
   type BulkResult,
   type BulkRowError,
-  type ClientRowData,
 } from "@/lib/salon/bulk";
 import { SalonError } from "@/server/business/http";
-import { applyConsent, consentColumnsForNew } from "@/server/contact-consent";
 
 /**
  * Módulo SALON — carga masiva desde Excel (.xlsx).
@@ -324,7 +322,7 @@ export async function importStaff(organizationId: string, rows: SheetRow[]): Pro
  * marca como cliente. Quien ya es cliente se omite. No se registra una venta: son
  * clientes que el negocio ya tenía (su historial empieza con su próxima venta).
  */
-export async function importClients(organizationId: string, rows: SheetRow[], actorUserId: string | null = null): Promise<BulkResult> {
+export async function importClients(organizationId: string, rows: SheetRow[]): Promise<BulkResult> {
   const db = getDb();
   const c = schema.contact;
   const errors: BulkRowError[] = [];
@@ -356,8 +354,6 @@ export async function importClients(organizationId: string, rows: SheetRow[], ac
   const seenInFile = new Set<string>();
   const inserts: (typeof c.$inferInsert)[] = [];
   const promote: { id: string; day: number | null; month: number | null }[] = [];
-  // «acepta_whatsapp = si» en un contacto que ya existía: se registra (nunca se quita desde un archivo).
-  const consents: { id: string; consent: NonNullable<ClientRowData["consent"]> }[] = [];
   for (const { data, row } of good) {
     const phone = normalizeMx(data.phone);
     if (seenInFile.has(phone)) {
@@ -367,13 +363,8 @@ export async function importClients(organizationId: string, rows: SheetRow[], ac
     seenInFile.add(phone);
     const existing = byPhone.get(phone);
     if (existing) {
-      if (data.consent) consents.push({ id: existing.id, consent: data.consent });
       if (existing.salonClient) {
-        skipped.push({
-          row,
-          column: "celular",
-          message: data.consent ? "Ya es cliente: se registró que acepta WhatsApp" : "Ya es cliente",
-        });
+        skipped.push({ row, column: "celular", message: "Ya es cliente" });
       } else {
         promote.push({ id: existing.id, day: data.birthdayDay, month: data.birthdayMonth });
       }
@@ -391,7 +382,6 @@ export async function importClients(organizationId: string, rows: SheetRow[], ac
       birthdayDay: data.birthdayDay,
       birthdayMonth: data.birthdayMonth,
       notes: data.notes,
-      ...consentColumnsForNew(data.consent ?? undefined, actorUserId),
     });
   }
 
@@ -413,9 +403,6 @@ export async function importClients(organizationId: string, rows: SheetRow[], ac
         })
         .where(and(eq(c.organizationId, organizationId), eq(c.id, p.id)));
     }
-    for (const k of consents) {
-      await applyConsent(organizationId, k.id, k.consent, actorUserId, { onlyGrant: true, db: tx });
-    }
   });
   return finish(rows.length, inserts.length + promote.length, skipped, errors);
 }
@@ -425,14 +412,9 @@ function finish(total: number, created: number, skipped: BulkRowError[], errors:
   return { total, created, skipped: skipped.sort(byRow), errors: errors.sort(byRow) };
 }
 
-export async function runImport(
-  organizationId: string,
-  module: BulkModule,
-  buffer: Buffer,
-  actorUserId: string | null = null
-): Promise<BulkResult> {
+export async function runImport(organizationId: string, module: BulkModule, buffer: Buffer): Promise<BulkResult> {
   const rows = await readSheet(buffer, module);
   if (module === "servicios") return importServices(organizationId, rows);
   if (module === "equipo") return importStaff(organizationId, rows);
-  return importClients(organizationId, rows, actorUserId);
+  return importClients(organizationId, rows);
 }

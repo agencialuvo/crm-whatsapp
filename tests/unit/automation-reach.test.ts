@@ -88,7 +88,7 @@ describe("ventana de 24 h de un disparo tardío (Combo Fresh, 25/11 18:44)", () 
 describe("decideBirthdayReach", () => {
   const sendAt = new Date("2026-12-01T15:00:00Z"); // 10:00 Lima
   const ok = { ok: true } as const;
-  const c = (over: Partial<BirthdayCandidate> = {}): BirthdayCandidate => ({ id: "ct", hasChat: false, optedOut: false, canOpenChat: true, consented: true, ...over });
+  const c = (over: Partial<BirthdayCandidate> = {}): BirthdayCandidate => ({ id: "ct", hasChat: false, optedOut: false, canOpenChat: true, ...over });
   it("con chat → se encola como siempre (sin abrir nada)", () => {
     expect(decideBirthdayReach({ candidate: c({ hasChat: true }), reachWithoutChatSince: null, sendAt, readiness: ok })).toEqual({ action: "enqueue", openChat: false });
   });
@@ -114,19 +114,16 @@ describe("decideBirthdayReach", () => {
     expect(decideBirthdayReach({ candidate: c({ canOpenChat: false }), reachWithoutChatSince: since, sendAt, readiness: ok })).toMatchObject({ reason: "no_phone" });
     expect(decideBirthdayReach({ candidate: c(), reachWithoutChatSince: since, sendAt, readiness: { ok: false, reason: "needs_template" } })).toMatchObject({ reason: "needs_template" });
   });
-  it("sin consentimiento registrado → omitido «no_consent», aunque la opción esté encendida y el flujo sea de plantillas", () => {
+  it("estar registrado ya cuenta como aceptar: no se pide ninguna marca de consentimiento (la baja sí se respeta)", () => {
     const since = new Date("2026-01-01T00:00:00Z");
-    expect(decideBirthdayReach({ candidate: c({ consented: false }), reachWithoutChatSince: since, sendAt, readiness: ok })).toEqual({ action: "skip", reason: "no_consent" });
-    // A quien ya tiene chat no le cambia nada (por ahora no se le exige el consentimiento).
-    expect(decideBirthdayReach({ candidate: c({ hasChat: true, consented: false }), reachWithoutChatSince: since, sendAt, readiness: ok })).toEqual({ action: "enqueue", openChat: false });
-    // La baja gana al consentimiento.
+    expect(decideBirthdayReach({ candidate: c(), reachWithoutChatSince: since, sendAt, readiness: ok })).toEqual({ action: "enqueue", openChat: true });
     expect(decideBirthdayReach({ candidate: c({ optedOut: true }), reachWithoutChatSince: since, sendAt, readiness: ok })).toMatchObject({ reason: "opted_out" });
   });
 });
 
 /* ─── El barrido de cumpleaños con un almacén falso ─── */
 
-type Person = { id: string; day: number; month: number; hasChat?: boolean; optedOut?: boolean; canOpenChat?: boolean; consented?: boolean };
+type Person = { id: string; day: number; month: number; hasChat?: boolean; optedOut?: boolean; canOpenChat?: boolean };
 
 function birthdayStore(flows: FlowRef[], people: Person[], plan: SendPlan) {
   const keys = new Set<string>();
@@ -139,7 +136,7 @@ function birthdayStore(flows: FlowRef[], people: Person[], plan: SendPlan) {
     birthdayContacts: vi.fn(async (_o: string, due: { day: number; month: number }[]) =>
       people
         .filter((p) => due.some((d) => d.day === p.day && d.month === p.month))
-        .map((p) => ({ id: p.id, hasChat: p.hasChat ?? false, optedOut: p.optedOut ?? false, canOpenChat: p.canOpenChat ?? true, consented: p.consented ?? true }))
+        .map((p) => ({ id: p.id, hasChat: p.hasChat ?? false, optedOut: p.optedOut ?? false, canOpenChat: p.canOpenChat ?? true }))
     ),
     hasRealConversation: vi.fn(async () => true),
     enqueueFirstStep: vi.fn(async (i: EnqueueInput) => {

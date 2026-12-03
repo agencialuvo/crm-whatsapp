@@ -1,4 +1,3 @@
-import type { ConsentDto } from "@/lib/whatsapp-consent";
 /** DTOs que viajan por la API interna (lado cliente). */
 
 import type { Channel } from "@/lib/channels";
@@ -163,8 +162,6 @@ export type ContactDto = {
   /** 037 — Pidió no recibir mensajes automáticos (baja); el motor de automatizaciones no le envía. */
   optedOut?: boolean;
   optedOutAt?: string | null;
-  /** «Aceptó recibir WhatsApp». */
-  whatsappConsent?: ConsentDto;
 };
 
 /* ============================================================

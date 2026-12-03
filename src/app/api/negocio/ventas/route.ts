@@ -72,7 +72,7 @@ export const POST = withAuth(async (session, req: Request) => {
     );
   }
   try {
-    const result = await registerServiceSale(session.organizationId, body.data, session.userId);
+    const result = await registerServiceSale(session.organizationId, body.data);
     return Response.json(result, { status: 201 });
   } catch (err) {
     return salonErrorResponse(err);

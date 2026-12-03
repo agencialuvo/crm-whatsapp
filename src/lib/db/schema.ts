@@ -1310,9 +1310,8 @@ export const contact = pgTable(
     /** Cómo se dio de baja: la palabra clave de su mensaje o la marca manual del operador. */
     optOutSource: text("opt_out_source", { enum: ["keyword", "manual"] }),
     /**
-     * Consentimiento para recibir WhatsApp del negocio: cuándo se registró (NULL = no consta), cómo se obtuvo y quién
-     * lo registró. Nunca se marca solo (ni por el origen «conocido» ni por tener chat): lo registra una persona. Hoy lo
-     * exige solo escribirle primero a quien no tiene chat («También a clientes sin chat», «Enviar ahora»).
+     * SIN USO (migración 0109): el negocio decidió que registrar al cliente ya cuenta como aceptar WhatsApp, así que no
+     * se pide ni se lee ninguna marca. Las columnas quedan (vacías) para no borrar datos con otra migración.
      */
     whatsappConsentAt: timestamp("whatsapp_consent_at"),
     whatsappConsentSource: text("whatsapp_consent_source", { enum: ["presencial", "formulario", "mensaje", "otro"] }),

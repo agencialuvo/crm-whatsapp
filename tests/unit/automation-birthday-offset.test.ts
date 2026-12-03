@@ -93,7 +93,7 @@ function fakeStore(flows: FlowRef[], birthdays: Birthday[], timezone = "America/
     birthdayContacts: vi.fn(async (_org: string, due: { day: number; month: number }[]) =>
       birthdays
         .filter((b) => due.some((d) => d.day === b.day && d.month === b.month))
-        .map((b) => ({ id: b.contactId, hasChat: true, optedOut: false, canOpenChat: true, consented: false }))
+        .map((b) => ({ id: b.contactId, hasChat: true, optedOut: false, canOpenChat: true }))
     ),
     hasRealConversation: vi.fn(async () => true),
     enqueueFirstStep: vi.fn(async (i: EnqueueInput) => {

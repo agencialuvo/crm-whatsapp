@@ -1,6 +1,4 @@
 import { and, desc, eq, gte, ilike, inArray, lt, or, sql } from "drizzle-orm";
-import { applyConsent, consentColumnsForNew } from "@/server/contact-consent";
-import { consentDto, type ConsentInput } from "@/lib/whatsapp-consent";
 import { getDb, schema } from "@/lib/db";
 import { serviceNameSql } from "@/server/business/service-label-sql";
 import { newId } from "@/lib/db/ids";
@@ -47,8 +45,6 @@ const clientColumns = {
   birthdayMonth: c.birthdayMonth,
   notes: c.notes,
   salonClient: c.salonClient,
-  consentAt: c.whatsappConsentAt,
-  consentSource: c.whatsappConsentSource,
   registeredAt: c.createdAt,
   visits: sql<number>`count(${sale.id})::int`,
   lastVisitAt: sql<Date | null>`max(${sale.createdAt})`,
@@ -63,26 +59,21 @@ type ClientRow = {
   birthdayMonth: number | null;
   notes: string | null;
   salonClient: boolean;
-  consentAt: Date | string | null;
-  consentSource: string | null;
   registeredAt: Date | string;
   visits: number;
   lastVisitAt: Date | string | null;
   totalCents: number;
 };
 
-function omitSalonClient(r: ClientRow): Omit<ClientRow, "salonClient" | "consentAt" | "consentSource"> {
-  const { salonClient, consentAt, consentSource, ...rest } = r;
+function omitSalonClient(r: ClientRow): Omit<ClientRow, "salonClient"> {
+  const { salonClient, ...rest } = r;
   void salonClient;
-  void consentAt;
-  void consentSource;
   return rest;
 }
 
 function toDto(r: ClientRow): SalonClientDto {
   return {
     ...omitSalonClient(r),
-    whatsappConsent: consentDto({ at: r.consentAt ? new Date(r.consentAt) : null, source: r.consentSource }),
     registeredAt: new Date(r.registeredAt).toISOString(),
     lastVisitAt: r.lastVisitAt ? new Date(r.lastVisitAt).toISOString() : null,
   };
@@ -301,7 +292,6 @@ export async function getSalonClient(
 export async function createSalonClient(
   organizationId: string,
   input: ClientCreateInput,
-  actorUserId: string | null = null,
 ): Promise<SalonClientDetailDto | null> {
   const db = getDb();
   const name = input.name?.trim() || null;
@@ -338,8 +328,7 @@ export async function createSalonClient(
     amountCents: input.amountCents,
     paymentMethod: input.paymentMethod,
     customCommissionPercentage: input.customCommissionPercentage ?? null,
-    whatsappConsent: input.whatsappConsent,
-  }, actorUserId);
+  });
 
   const [created] = await db
     .select({ id: schema.serviceSale.contactId })
@@ -375,7 +364,6 @@ export async function updateSalonClient(
   organizationId: string,
   contactId: string,
   input: ClientInput,
-  actorUserId: string | null = null,
 ): Promise<SalonClientDetailDto> {
   const db = getDb();
   const [current] = await db
@@ -452,8 +440,6 @@ export async function updateSalonClient(
     }
     throw err;
   }
-  // «Aceptó recibir WhatsApp»: en la edición se puede marcar o quitar (sin el campo, no se toca).
-  if (input.whatsappConsent) await applyConsent(organizationId, contactId, input.whatsappConsent, actorUserId);
   return getSalonClient(organizationId, contactId);
 }
 
@@ -595,8 +581,7 @@ export async function removeSalonClient(
  */
 export async function quickCreateContact(
   organizationId: string,
-  input: { name: string; phone: string; whatsappConsent?: ConsentInput },
-  actorUserId: string | null = null,
+  input: { name: string; phone: string },
 ): Promise<{ id: string; name: string; phone: string; existing: boolean }> {
   const phone = normalizeMx(input.phone);
   const db = getDb();
@@ -616,11 +601,7 @@ export async function quickCreateContact(
     return found;
   };
   const existing = await find();
-  if (existing) {
-    // Un contacto que ya existía: marcarlo aquí lo registra; dejarlo sin marcar no le quita nada.
-    if (input.whatsappConsent) await applyConsent(organizationId, existing.id, input.whatsappConsent, actorUserId, { onlyGrant: true });
-    return { ...existing, phone, existing: true };
-  }
+  if (existing) return { ...existing, phone, existing: true };
 
   const [created] = await db
     .insert(schema.contact)
@@ -632,7 +613,6 @@ export async function quickCreateContact(
       phone,
       waIdentity: phone,
       source: "conocido",
-      ...consentColumnsForNew(input.whatsappConsent, actorUserId),
     })
     .onConflictDoNothing({
       target: [schema.contact.organizationId, schema.contact.channel, schema.contact.waIdentity],

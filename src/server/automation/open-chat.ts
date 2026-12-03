@@ -14,17 +14,17 @@ import type { Target } from "@/server/automation/engine";
  *   no avanza el embudo), así que no dispara «Lead nuevo», «Cambio de etapa» ni ningún otro flujo.
  * - El agente de IA queda APAGADO en esa conversación: si el cliente responde al saludo lo atiende una persona.
  * - Un contacto dado de baja, del Laboratorio o sin número no recibe chat (`null`).
- * - Solo a quien tiene registrado que aceptó recibir WhatsApp («Aceptó recibir WhatsApp» en su ficha).
+ * - Registrar al cliente en el sistema ya cuenta como que aceptó recibir WhatsApp (decisión del negocio): no se pide
+ *   una marca aparte. Quien pide no recibir mensajes queda dado de baja y no se le escribe.
  */
 export async function openConversationForAutomation(organizationId: string, contactId: string): Promise<Target | null> {
   const c = schema.contact;
   const [contact] = await getDb()
-    .select({ phone: c.phone, waIdentity: c.waIdentity, optedOutAt: c.optedOutAt, consentAt: c.whatsappConsentAt })
+    .select({ phone: c.phone, waIdentity: c.waIdentity, optedOutAt: c.optedOutAt })
     .from(c)
     .where(scoped(c.organizationId, organizationId, eq(c.id, contactId)))
     .limit(1);
   if (!contact || contact.optedOutAt) return null;
-  if (!contact.consentAt) return null;
   const reachable = !!contact.phone?.trim() || (!!contact.waIdentity && !contact.waIdentity.startsWith("bsuid:"));
   if (!reachable) return null;
   const conversation = await getOrCreateConversation(organizationId, contactId, { aiEnabled: false });

@@ -27,7 +27,6 @@ import { formatPeruPhone } from "@/lib/salon/format";
 import { birthdayAllowsItems, restrictedServices, stampsAllowItems, type LoyaltyCardViewDto } from "@/lib/loyalty";
 import { isBirthdayMonth } from "@/lib/salon/insights";
 import type { ContactMatchDto, RegisteredSaleDto, SaleOptionsDto } from "@/lib/salon/types";
-import { ConsentField, consentPayload, EMPTY_CONSENT, type ConsentValue } from "@/components/consent-field";
 
 /** Código de país fijo (Perú): quien cobra solo escribe los 9 dígitos del celular. */
 const PHONE_DIGITS = 9;
@@ -85,8 +84,6 @@ export function SaleDialog({
   const [customerPhone, setCustomerPhone] = useState("");
   const [birthdayDay, setBirthdayDay] = useState("");
   const [birthdayMonth, setBirthdayMonth] = useState("");
-  // «Aceptó recibir WhatsApp»: desde Caja solo se registra (marcarlo); dejarlo sin marcar no quita nada.
-  const [consent, setConsent] = useState<ConsentValue>(EMPTY_CONSENT);
   // Un contacto (cliente o solo WhatsApp) elegido de las sugerencias: se le cobra a ÉL, sin duplicar su ficha.
   const [picked, setPicked] = useState<ContactMatchDto | null>(null);
   const matches = useContactMatches({
@@ -246,21 +243,12 @@ export function SaleDialog({
     setBirthdayMonth("");
   }
 
-  // Hay a quién registrarle el consentimiento: un contacto elegido o un celular escrito (no un cliente de mostrador).
-  const hasCustomer = !!contact || !!picked || customerPhone.length === PHONE_DIGITS;
-
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setFormError(null);
 
     if (!contact && !picked && customerPhone.length > 0 && customerPhone.length !== PHONE_DIGITS) {
       setErrors({ customerPhone: `El celular debe tener ${PHONE_DIGITS} dígitos` });
-      return;
-    }
-
-    const consentToSend = consentPayload(consent);
-    if (!consentToSend) {
-      setErrors({ whatsappConsent: "Indica cómo aceptó recibir WhatsApp" });
       return;
     }
 
@@ -279,7 +267,6 @@ export function SaleDialog({
       customerPhone: contact || picked || !customerPhone ? null : `51${customerPhone}`,
       birthdayDay: birthdayDay ? Number(birthdayDay) : null,
       birthdayMonth: birthdayMonth ? Number(birthdayMonth) : null,
-      ...(consentToSend.accepted && hasCustomer ? { whatsappConsent: consentToSend } : {}),
       staffId: staffId || null,
       // Hoy se guarda «ahora»; otro día (pasado o futuro) se guarda a ese día.
       soldOn: soldOn && soldOn !== today ? soldOn : null,
@@ -486,10 +473,6 @@ export function SaleDialog({
               </p>
             )}
           </fieldset>
-
-          {hasCustomer && (
-            <ConsentField id="sale-consent" value={consent} onChange={setConsent} disabled={busy} />
-          )}
 
           <div className="grid gap-4 sm:grid-cols-2">
             {!noStaff && (

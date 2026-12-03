@@ -248,9 +248,9 @@ export const ALERT_REASON_LABEL: Record<AlertReason, string> = {
 export const ALERT_REASON_ACTION: Partial<Record<AlertReason, string>> = {
   out_of_window: "Usa una plantilla aprobada en el primer mensaje del flujo.",
   no_credit: "Recarga monedas y vuelve a enviar desde la lista.",
-  no_conversation: "Registra en su ficha que aceptó recibir WhatsApp y activa «También a clientes sin chat» en el flujo.",
+  no_conversation: "Activa «También a clientes sin chat» en el flujo (solo con plantillas aprobadas) o envíale desde la lista.",
   chatless_off: "Activa «También a clientes sin chat» en el flujo (solo con plantillas aprobadas).",
-  no_consent: "Marca «Aceptó recibir WhatsApp» en la ficha del cliente si de verdad lo aceptó.",
+  no_consent: "Ya no hace falta marcar nada: vuelve a enviarle desde la lista.",
   needs_template: "Cambia los mensajes del flujo por plantillas aprobadas.",
   no_phone: "Agrega su celular en la ficha del cliente.",
   missing_variable: "Completa la variable del paso o enciende el descuento de cumpleaños en Caja.",

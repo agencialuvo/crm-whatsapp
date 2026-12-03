@@ -19,8 +19,9 @@ export const SKIP_REASONS = {
     "No tiene un chat de WhatsApp y el flujo no tiene activada «También a clientes sin chat».",
   no_chat_event: "No tiene un chat de WhatsApp: este disparador solo escribe a quien ya tiene uno.",
   no_phone: "No tiene un número de WhatsApp al que escribir.",
+  // Ya no se produce (registrarlo en el sistema = aceptó); se conserva para leer omisiones antiguas del historial.
   no_consent:
-    "No tiene registrado que aceptó recibir mensajes de WhatsApp: sin chat solo se escribe a quien lo aceptó.",
+    "No tenía registrado que aceptó recibir mensajes de WhatsApp (regla anterior).",
   needs_template:
     "Sin chat solo se puede escribir con plantillas aprobadas, y este flujo envía texto libre, adjuntos o una plantilla sin aprobar.",
   enabled_after_send:
@@ -145,8 +146,6 @@ export type BirthdayCandidate = {
   optedOut: boolean;
   /** Tiene un número al que se le puede abrir el chat. */
   canOpenChat: boolean;
-  /** Tiene registrado que aceptó recibir WhatsApp (sin esto no se le abre el chat). */
-  consented: boolean;
 };
 
 export type ReachDecision = { action: "enqueue"; openChat: boolean } | { action: "skip"; reason: SkipReason };
@@ -165,7 +164,6 @@ export function decideBirthdayReach(input: {
   if (c.hasChat) return { action: "enqueue", openChat: false };
   if (!input.reachWithoutChatSince) return { action: "skip", reason: "no_chat" };
   if (!c.canOpenChat) return { action: "skip", reason: "no_phone" };
-  if (!c.consented) return { action: "skip", reason: "no_consent" };
   // Activarla no manda lo atrasado: el saludo de hoy a las 10:00 no sale si la opción se encendió a las 15:00.
   if (input.sendAt.getTime() < input.reachWithoutChatSince.getTime()) return { action: "skip", reason: "enabled_after_send" };
   if (!input.readiness.ok) return { action: "skip", reason: input.readiness.reason };

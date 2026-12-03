@@ -277,7 +277,7 @@ export function FlowDialog({
             htmlFor="flow-reach"
             hint={
               reachWithoutChat
-                ? "Encendida: a quien no tiene chat solo se le escribe si tiene marcado «Aceptó recibir WhatsApp» y no se dio de baja (con una plantilla aprobada). Los demás quedan como «omitidos» con su motivo en el historial."
+                ? "Encendida: a los clientes registrados sin chat también se les escribe, si tienen número y no se dieron de baja (solo con plantillas aprobadas). Los demás quedan como «omitidos» con su motivo en el historial."
                 : "Apagada: solo reciben el saludo los clientes que ya tienen un chat de WhatsApp contigo. Los demás quedan como «omitidos» en el historial."
             }
           >

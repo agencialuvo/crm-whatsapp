@@ -4,12 +4,10 @@ import { readFileSync } from "node:fs";
 /**
  * Los envíos que no salían en BROTHERS, contra PostgreSQL REAL (`pnpm test:db`). Crea su propia organización y la borra.
  *
- * - El barrido de cumpleaños evalúa también a quien no tiene chat y lo deja «omitido» con su motivo (una línea por
- *   disparo): sin consentimiento registrado, baja, sin número… Un contacto del Laboratorio ni se evalúa. Repetirlo no
- *   duplica nada.
- * - Consentimiento: con la opción encendida, a quien tiene registrado «Aceptó recibir WhatsApp» se le abre el chat (sin
- *   lead, sin etapa, agente apagado) y recibe la plantilla aprobada. Sin ese registro, ni la opción ni una ejecución con
- *   `openChat` colada en la cola abren un chat ni envían nada; tampoco crean lead, mueven etapa ni arrancan otros flujos.
+ * - El barrido de cumpleaños evalúa también a quien no tiene chat: con «También a clientes sin chat» encendida se le
+ *   abre el chat (estar registrado ya cuenta como aceptar WhatsApp; sin lead, sin etapa, agente apagado) y recibe la
+ *   plantilla aprobada. Al resto lo deja «omitido» con su motivo (baja, sin número). Un contacto del Laboratorio ni se
+ *   evalúa. Repetirlo no duplica nada.
  * - La opción se enciende y apaga por flujo, guarda desde cuándo, y solo existe en cumpleaños.
  * - Combo Fresh: quien ya recibió el flujo por el anuncio no lo recibe otra vez por la campaña.
  * - Rescate: `{{descuento}}` vacío se detecta antes de enviar; con el % de Caja, no.
@@ -122,8 +120,7 @@ describe.skipIf(!live)("alcance de las automatizaciones (Postgres real)", () => 
     await flow(flowLead, "lead_created", [{ stepType: "send_whatsapp", config: { content: "Bienvenido" } }]);
     await flow(flowStage, "stage_changed", [{ stepType: "send_whatsapp", config: { content: "Avanzaste" } }]);
 
-    await contact("alejandro"); // sin chat, con número, sin consentimiento
-    await contact("acepto", { whatsappConsentAt: new Date("2026-11-15T12:00:00Z"), whatsappConsentSource: "presencial" }); // sin chat, aceptó
+    await contact("alejandro"); // sin chat, con número
     await contact("conchat");
     await db.insert(schema.conversation).values({ id: id("cv"), organizationId: org, contactId: ct("conchat"), lastInboundAt: new Date("2026-11-20T12:00:00Z") });
     await contact("baja", { optedOutAt: new Date("2026-10-01T00:00:00Z") });
@@ -140,25 +137,25 @@ describe.skipIf(!live)("alcance de las automatizaciones (Postgres real)", () => 
     for (const o of [org, other]) await db.delete(schema.organization).where(eq(schema.organization.id, o));
   });
 
-  it("el barrido evalúa a TODOS los cumpleañeros: encola a quien tiene chat o aceptó, y omite con motivo al resto (sin consentimiento, baja, sin número)", async () => {
+  it("el barrido evalúa a TODOS los cumpleañeros: encola a quien tiene chat o número, y omite con motivo al resto (baja, sin número)", async () => {
     const run = await triggers.runBirthdayTrigger(NOW, store);
     const runs = await runsOf(flowDia);
     const byId = Object.fromEntries(runs.map((r) => [r.contactId, r]));
-    // Con chat: normal. Sin chat pero con «Aceptó recibir WhatsApp»: la ejecución lleva `openChat`.
-    expect(Object.keys(byId).sort()).toEqual([ct("acepto"), ct("conchat")].sort());
+    // Con chat: normal. Sin chat y con número: la ejecución lleva `openChat` (no se pide marca de consentimiento).
+    expect(Object.keys(byId).sort()).toEqual([ct("alejandro"), ct("conchat")].sort());
     expect(runs.every((r) => r.dedupeKey === "birthday:2026")).toBe(true);
     expect(byId[ct("conchat")]!.context).toEqual({});
-    expect(byId[ct("acepto")]!.context).toEqual({ openChat: true });
+    expect(byId[ct("alejandro")]!.context).toEqual({ openChat: true });
 
     const queue = await db.select().from(schema.automationQueue).where(eq(schema.automationQueue.flowId, flowDia));
     expect(queue.every((q) => q.scheduledFor.toISOString() === "2026-12-01T15:00:00.000Z")).toBe(true);
 
     const skips = await skipsOf(flowDia);
     const byContact = Object.fromEntries(skips.map((s) => [s.contactId, (s.metadata as { reason: string }).reason]));
-    expect(byContact).toEqual({ [ct("alejandro")]: "no_consent", [ct("baja")]: "opted_out", [ct("sinnumero")]: "no_phone" });
+    expect(byContact).toEqual({ [ct("baja")]: "opted_out", [ct("sinnumero")]: "no_phone" });
     expect((skips[0]!.metadata as { reasonText: string }).reasonText).toMatch(/[a-z]/);
     // El contacto del Laboratorio ni se evalúa; el de otra organización tampoco.
-    expect(run.skipped).toBe(3);
+    expect(run.skipped).toBe(2);
     expect(runs.some((r) => r.contactId === ct("lab") || r.contactId === ct("ajeno"))).toBe(false);
   });
 
@@ -166,53 +163,14 @@ describe.skipIf(!live)("alcance de las automatizaciones (Postgres real)", () => 
     await triggers.runBirthdayTrigger(new Date(NOW.getTime() + 30 * 60_000), store);
     await triggers.runBirthdayTrigger(new Date(NOW.getTime() + 6 * 3_600_000), store);
     expect(await runsOf(flowDia)).toHaveLength(2);
-    expect(await skipsOf(flowDia)).toHaveLength(3);
+    expect(await skipsOf(flowDia)).toHaveLength(2);
   });
 
-  it("SIN consentimiento: aunque una ejecución con openChat llegara a la cola, el motor no abre el chat ni envía nada", async () => {
-    expect(
-      await store.enqueueFirstStep({
-        organizationId: org,
-        flowId: flowDia,
-        contactId: ct("alejandro"),
-        scheduledFor: new Date("2026-12-01T15:00:00Z"),
-        dedupeKey: "birthday:2026",
-        context: { openChat: true },
-      })
-    ).toBe(true);
+  it("sin chat: el motor abre el chat (sin lead, sin etapa, agente apagado) y envía la plantilla aprobada", async () => {
     const [row] = await db
       .select()
       .from(schema.automationQueue)
       .where(and(eq(schema.automationQueue.flowId, flowDia), eq(schema.automationQueue.contactId, ct("alejandro"))));
-    const sent: unknown[] = [];
-    const deps = {
-      ...worker.defaultDeps(),
-      now: () => new Date("2026-12-01T15:00:05Z"),
-      // Envío simulado: nada sale a Meta (y aquí no debe ni llamarse).
-      sendTemplate: async (input: unknown) => {
-        sent.push(input);
-        return { messageId: id("msg") };
-      },
-    };
-    await engine.processRow({ ...row!, attempts: 1 } as never, deps);
-    expect(sent).toEqual([]);
-    expect(await db.select().from(schema.conversation).where(eq(schema.conversation.contactId, ct("alejandro")))).toHaveLength(0);
-    expect(await db.select().from(schema.lead).where(eq(schema.lead.contactId, ct("alejandro")))).toHaveLength(0);
-    expect(await db.select().from(schema.leadStageEvent).where(eq(schema.leadStageEvent.organizationId, org))).toHaveLength(0);
-    expect(await runsOf(flowLead)).toHaveLength(0);
-    expect(await runsOf(flowStage)).toHaveLength(0);
-    const [log] = await db
-      .select()
-      .from(schema.automationExecutionLog)
-      .where(and(eq(schema.automationExecutionLog.queueId, row!.id), eq(schema.automationExecutionLog.status, "failed")));
-    expect((log!.metadata as { error: string }).error).toBe("no_conversation");
-  });
-
-  it("con consentimiento: el motor abre el chat (sin lead, sin etapa, agente apagado) y envía la plantilla aprobada", async () => {
-    const [row] = await db
-      .select()
-      .from(schema.automationQueue)
-      .where(and(eq(schema.automationQueue.flowId, flowDia), eq(schema.automationQueue.contactId, ct("acepto"))));
     const sent: { templateId?: string }[] = [];
     const deps = {
       ...worker.defaultDeps(),
@@ -226,10 +184,10 @@ describe.skipIf(!live)("alcance de las automatizaciones (Postgres real)", () => 
     await engine.processRow({ ...row!, attempts: 1 } as never, deps as never);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.templateId).toBe(tplDia);
-    const convs = await db.select().from(schema.conversation).where(eq(schema.conversation.contactId, ct("acepto")));
+    const convs = await db.select().from(schema.conversation).where(eq(schema.conversation.contactId, ct("alejandro")));
     expect(convs).toHaveLength(1);
     expect(convs[0]!.aiEnabled).toBe(false);
-    expect(await db.select().from(schema.lead).where(eq(schema.lead.contactId, ct("acepto")))).toHaveLength(0);
+    expect(await db.select().from(schema.lead).where(eq(schema.lead.contactId, ct("alejandro")))).toHaveLength(0);
     expect(await runsOf(flowLead)).toHaveLength(0);
     expect(await runsOf(flowStage)).toHaveLength(0);
     const [ok] = await db
@@ -266,8 +224,7 @@ describe.skipIf(!live)("alcance de las automatizaciones (Postgres real)", () => 
     const runs = await runsOf(late);
     expect(runs.some((r) => r.contactId === ct("tarde"))).toBe(false);
     const skip = (await skipsOf(late)).find((s) => s.contactId === ct("tarde"));
-    // Sin consentimiento registrado, ese motivo va antes (el corte de atrasados se prueba sin base de datos).
-    expect((skip!.metadata as { reason: string }).reason).toBe("no_consent");
+    expect((skip!.metadata as { reason: string }).reason).toBe("enabled_after_send");
   });
 
   it("una omisión se guarda una vez por disparo y conserva el ÚLTIMO motivo", async () => {

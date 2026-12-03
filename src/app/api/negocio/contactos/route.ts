@@ -19,7 +19,7 @@ export const POST = withAuth(async (session, req: Request) => {
   const body = await parseBody(req, quickContactSchema);
   if (!body.ok) return body.response;
   try {
-    const contact = await quickCreateContact(session.organizationId, body.data, session.userId);
+    const contact = await quickCreateContact(session.organizationId, body.data);
     return Response.json({ contact }, { status: contact.existing ? 200 : 201 });
   } catch (err) {
     return salonErrorResponse(err);

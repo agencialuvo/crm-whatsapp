@@ -11,7 +11,7 @@ import { alertReasonOfSkip, birthdayAlertCopy, classifyFailure, expectedGreeting
 
 /**
  * «Envíos pendientes» (reglas puras, sin base de datos): qué se puede mandar a mano con «Enviar ahora» y por qué no.
- * Nada fuera de fecha, Combo Fresh solo con plantillas aprobadas, sin chat solo con consentimiento, nunca dos veces.
+ * Nada fuera de fecha, Combo Fresh solo con plantillas aprobadas, sin chat solo con plantillas, nunca dos veces.
  */
 
 const NOW = new Date("2026-12-03T15:00:00Z");
@@ -33,7 +33,6 @@ const base = (over: Partial<MissedCheck> = {}): MissedCheck => ({
   optedOut: false,
   hasChat: true,
   canOpenChat: true,
-  consented: false,
   reachWithoutChat: false,
   plan: onlyTemplates,
   lastInboundAt: null,
@@ -88,16 +87,15 @@ describe("decideMissedSend", () => {
     });
   });
 
-  it("sin chat: opción encendida, número, consentimiento y solo plantillas; entonces abre el chat", () => {
+  it("sin chat: opción encendida, número y solo plantillas; entonces abre el chat (sin marca de consentimiento)", () => {
     const noChat = { hasChat: false };
     expect(decideMissedSend(base({ ...noChat }))).toEqual({ ok: false, block: "chatless_off" });
     expect(decideMissedSend(base({ ...noChat, reachWithoutChat: true, canOpenChat: false }))).toEqual({ ok: false, block: "no_phone" });
-    expect(decideMissedSend(base({ ...noChat, reachWithoutChat: true }))).toEqual({ ok: false, block: "no_consent" });
-    expect(decideMissedSend(base({ ...noChat, reachWithoutChat: true, consented: true, plan: freeText }))).toEqual({
+    expect(decideMissedSend(base({ ...noChat, reachWithoutChat: true, plan: freeText }))).toEqual({
       ok: false,
       block: "needs_template",
     });
-    expect(decideMissedSend(base({ ...noChat, reachWithoutChat: true, consented: true }))).toEqual({ ok: true, openChat: true });
+    expect(decideMissedSend(base({ ...noChat, reachWithoutChat: true }))).toEqual({ ok: true, openChat: true });
   });
 });
 
@@ -152,9 +150,9 @@ describe("aviso de «no se disparó»: motivo real y qué hacer", () => {
   });
 
   it("el texto invita a abrir la lista y dice qué hacer antes de cortarse", () => {
-    const { message } = birthdayAlertCopy("greeting_not_fired", { flowName: "Saludo", count: 4, reasons: ["no_consent", "no_consent"] });
+    const { message } = birthdayAlertCopy("greeting_not_fired", { flowName: "Saludo", count: 4, reasons: ["chatless_off", "chatless_off"] });
     expect(message).toContain("Ábrelo para ver a quiénes");
-    expect(message).toContain("Qué hacer: Marca «Aceptó recibir WhatsApp»");
+    expect(message).toContain("Qué hacer: Activa «También a clientes sin chat»");
     expect(message.indexOf("Ábrelo")).toBeLessThan(message.indexOf("Motivo"));
   });
 });

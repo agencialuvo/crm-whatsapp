@@ -1,5 +1,4 @@
 import { asc, desc, eq, gte, inArray, isNotNull, lt, or, sql, type AnyColumn } from "drizzle-orm";
-import { applyConsent } from "@/server/contact-consent";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { birthdayAllowsItems, birthdayDiscountedCents, type SaleLoyaltyDto } from "@/lib/loyalty";
@@ -317,9 +316,7 @@ async function computeSplit(
  */
 export async function registerServiceSale(
   organizationId: string,
-  input: SaleInput,
-  /** Quien registra la venta: queda como quien registró el consentimiento, si se marcó. */
-  actorUserId: string | null = null
+  input: SaleInput
 ): Promise<RegisteredSaleDto> {
   const db = getDb();
 
@@ -531,10 +528,6 @@ export async function registerServiceSale(
         .where(
           scoped(schema.contact.organizationId, organizationId, eq(schema.contact.id, c.id))
         );
-      // «Aceptó recibir WhatsApp» marcado en la venta: se registra; desde Caja nunca se quita.
-      if (input.whatsappConsent) {
-        await applyConsent(organizationId, c.id, input.whatsappConsent, actorUserId, { onlyGrant: true, db: tx });
-      }
     }
     if (!customerName) customerName = "Cliente de mostrador";
 

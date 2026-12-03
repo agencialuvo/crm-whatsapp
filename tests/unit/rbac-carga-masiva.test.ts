@@ -49,7 +49,7 @@ describe("carga masiva por rol", () => {
       expect(res.headers.get("content-disposition")).toContain("plantilla-equipo.xlsx");
       expect((await upload("equipo")).status, role).toBe(200);
     }
-    expect(runImport).toHaveBeenCalledWith("org_a", "equipo", expect.any(Buffer), expect.anything());
+    expect(runImport).toHaveBeenCalledWith("org_a", "equipo", expect.any(Buffer));
   });
 
   it("un módulo que no existe es 422", async () => {

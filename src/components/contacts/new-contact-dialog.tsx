@@ -10,7 +10,6 @@ import { DialogCloseButton } from "@/components/ui/dialog-close";
 import { SearchSelect } from "@/components/ui/search-select";
 import { PhoneInput } from "@/components/negocio/fields";
 import { isPersonName, sanitizePersonName, STAFF_PHONE_DIGITS } from "@/lib/salon/staff-fields";
-import { ConsentField, consentPayload, EMPTY_CONSENT, type ConsentValue } from "@/components/consent-field";
 
 const SOURCES: { value: SourceValue; label: string }[] = [
   { value: "referido", label: "Referido" },
@@ -45,7 +44,6 @@ export function NewContactDialog({
   const [touched, setTouched] = useState({ name: false, phone: false });
   const [source, setSource] = useState<SourceValue>("referido");
   const [notes, setNotes] = useState("");
-  const [consent, setConsent] = useState<ConsentValue>(EMPTY_CONSENT);
   const [stages, setStages] = useState<StageDto[]>([]);
   const [stageId, setStageId] = useState("");
   const [saving, setSaving] = useState(false);
@@ -67,8 +65,7 @@ export function NewContactDialog({
 
   async function guardar() {
     // Con algo mal, el botón no está apagado: al pulsarlo se muestran los avisos.
-    const whatsappConsent = consentPayload(consent);
-    if (!listo || !whatsappConsent) {
+    if (!listo) {
       setTouched({ name: true, phone: true });
       return;
     }
@@ -84,7 +81,6 @@ export function NewContactDialog({
         source,
         notes: notes.trim() || undefined,
         stageId: stageId || undefined,
-        whatsappConsent,
       }),
     }).catch(() => null);
     setSaving(false);
@@ -226,7 +222,6 @@ export function NewContactDialog({
               placeholder="Prefiere corte degradado bajo, viene cada 15 días"
             />
           </div>
-          <ConsentField id="nc-consent" value={consent} onChange={setConsent} />
         </div>
 
         {duplicado && (
