@@ -28,7 +28,7 @@ type MediaAsset = typeof schema.mediaAsset.$inferSelect;
 export type FilaSaliente = {
   type: string;
   text: string | null;
-  origin: "ai" | "operator" | "template";
+  origin: "ai" | "operator" | "template" | "automation";
   aiGenerated?: boolean;
   mediaAssetId?: string | null;
   media?: MediaAsset | null;

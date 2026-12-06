@@ -32,7 +32,7 @@ externas: el trabajo en segundo plano (agente, Laboratorio) es in-process.
 | Quieres cambiar… | Toca… |
 |---|---|
 | El cerebro/proveedor LLM | `src/lib/ai/` (adaptador OpenRouter-compatible, `chatJson<T>`) |
-| El comportamiento/prompt del agente | `src/server/ai/prompts.ts` |
+| El comportamiento/prompt del agente | `src/server/ai/prompts.ts` · **C1**: el system prompt NO lleva la fecha (prefijo estable para la caché del proveedor); el «ahora», los huecos, el combo y el recordatorio JSON van DESPUÉS del historial con `buildTurnTail` · **A3**: los envíos de automatizaciones se guardan con `origin = 'automation'` y `esRespuestaDePersona` (`src/lib/agent/persona.ts`, misma regla en SQL en `turn-guard.ts`) evita que cuenten como «una persona contestó» (`turn-guard.ts`, `orden-turno.ts`); el agente continúa tras el saludo automático sin repetirlo · **A1**: `chatJson` devuelve `transient`/`status` (`src/lib/ai/failure.ts`, lista permitida); un fallo pasajero en el coalesce se REINTENTA (20 s, 90 s, 5 min; `src/lib/agent/falla-modelo.ts`, `fallos` en `CoalesceEntry`) y, agotado, traspasa por `error` con UN aviso agregado (`src/server/ai/outage.ts`, campanita → Ajustes → IA); `not_configured` y el Laboratorio no cambian; la medición del reintento lleva `:r<n>` y el cobro conserva su clave · tests `agent-fallo-proveedor`, `agent-persona-live`, `agent-outage-live`, `persona` |
 | Las acciones que puede tomar el agente | `src/server/ai/actions.ts` + ejecución en `src/server/ai/pipeline.ts` |
 | Las personas o el juez del Laboratorio | `src/server/lab/personas.ts` · `src/server/lab/judge.ts` |
 | El canal WhatsApp (Graph API) | `src/lib/meta/` (cliente único) + `src/server/whatsapp/` |

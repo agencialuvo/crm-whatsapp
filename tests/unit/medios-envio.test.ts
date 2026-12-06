@@ -107,6 +107,7 @@ const h = vi.hoisted(() => ({
   asset: null as Record<string, unknown> | null,
   graph: [] as Record<string, unknown>[],
   resolve: vi.fn(),
+  origenes: [] as string[],
 }));
 
 vi.mock("@/lib/db", () => {
@@ -151,7 +152,8 @@ vi.mock("@/server/whatsapp/media-cache", () => ({
   MediaArchivoAusente: class extends Error {},
 }));
 vi.mock("@/server/inbox/outbox", () => ({
-  enviarYRegistrar: async (i: { enviar: () => Promise<string>; fila: { media: unknown; type: string } }) => {
+  enviarYRegistrar: async (i: { enviar: () => Promise<string>; fila: { media: unknown; type: string; origin: string } }) => {
+    h.origenes.push(i.fila.origin);
     const waId = await i.enviar();
     return { messageId: "msg_1", waMessageId: waId, media: i.fila.media, type: i.fila.type };
   },
@@ -171,6 +173,7 @@ describe("sendLibraryMedia con el Paso 3a", () => {
     h.filas.length = 0;
     h.asset = null;
     h.graph.length = 0;
+    h.origenes.length = 0;
     h.resolve.mockReset();
     h.resolve.mockResolvedValue({ waMediaId: "wa_media_1", reused: false });
   });
@@ -185,6 +188,15 @@ describe("sendLibraryMedia con el Paso 3a", () => {
     await enviar();
     expect(h.asset).toMatchObject({ kind: "video", mimeType: "video/mp4", fileSize: 9 * MB, fileName: "promo.mp4", libraryItemId: "med_1" });
     expect(h.graph[0]).toMatchObject({ type: "video", video: { id: "wa_media_1", caption: "hola" } });
+  });
+
+  it("A3 — origen: operator a mano, automation cuando lo envía una automatización", async () => {
+    const { sendLibraryMedia } = await import("@/server/inbox/send");
+    for (const automatico of [undefined, true]) {
+      h.filas.push([item({ ...lista })], conv());
+      await sendLibraryMedia({ conversationId: "cv_1", organizationId: "org_1", mediaId: "med_1", automatico });
+    }
+    expect(h.origenes).toEqual(["operator", "automation"]);
   });
 
   it("sin variante y con el original enviable: el original, como siempre", async () => {

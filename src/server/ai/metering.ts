@@ -66,6 +66,12 @@ export async function beginAiTurnMeter(input: {
   lastInboundId: string;
   /** Conversación del Laboratorio: se mide, no se cobra ni se corta. */
   isTest: boolean;
+  /**
+   * A1 — Número del reintento diferido (1, 2, 3); ausente en el primer intento. Solo cambia la clave de MEDICIÓN
+   * (`credit_usage`): así el `#1` de un reintento no choca con el `#1` ya anotado del intento anterior. La clave
+   * de COBRO no cambia: el turno se cobra una sola vez.
+   */
+  reintento?: number;
 }): Promise<AiTurnMeter> {
   if (!creditsEnabled()) return NOOP;
   const { organizationId, conversationId, lastInboundId } = input;
@@ -92,7 +98,7 @@ export async function beginAiTurnMeter(input: {
     const key = idemKey.aiTurn(conversationId, lastInboundId);
     return {
       blocked: false,
-      usage: { service: "ai", ...base, key, chargeUnits: price, wouldCut: gate?.wouldCut ?? false },
+      usage: { service: "ai", ...base, key: input.reintento ? `${key}:r${input.reintento}` : key, chargeUnits: price, wouldCut: gate?.wouldCut ?? false },
       settle: async (result) => {
         if (!result.ok || result.meta?.source !== "env" || price <= 0) return;
         try {

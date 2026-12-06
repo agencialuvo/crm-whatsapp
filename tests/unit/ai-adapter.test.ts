@@ -115,6 +115,68 @@ describe("chatJson (reintentos y errores tipados)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3); // agotó los 3 intentos
   });
 
+  describe("A1 — el fallo dice si es pasajero", () => {
+    const falla = async (fetchMock: ReturnType<typeof vi.fn>) => {
+      vi.stubGlobal("fetch", fetchMock);
+      return chatJson(schema, [{ role: "user", content: "hola" }]);
+    };
+
+    it.each([
+      [500, true],
+      [503, true],
+      [429, true],
+      [408, true],
+      [400, false],
+      [403, false],
+      [404, false],
+      [422, false],
+    ])("HTTP %s persistente → transient %s con su status", async (status, transient) => {
+      const r = await falla(vi.fn().mockImplementation(() => Promise.resolve(new Response("x", { status }))));
+      expect(r).toMatchObject({ ok: false, error: "provider_error", transient, status });
+    });
+
+    it("un error de red (TypeError) es pasajero y no trae status", async () => {
+      const r = await falla(vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+      expect(r).toMatchObject({ ok: false, error: "provider_error", transient: true });
+      expect((r as { status?: number }).status).toBeUndefined();
+    });
+
+    it("200 sin contenido es pasajero", async () => {
+      const r = await falla(
+        vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ choices: [] }), { status: 200 })))
+      );
+      expect(r).toMatchObject({ ok: false, error: "provider_error", transient: true });
+    });
+
+    it("401 con la llave del entorno: no es pasajero", async () => {
+      const r = await falla(vi.fn().mockImplementation(() => Promise.resolve(new Response("no", { status: 401 }))));
+      expect(r).toMatchObject({ ok: false, error: "provider_error", transient: false, status: 401 });
+    });
+
+    it("salida inválida: invalid_output y sin `transient`", async () => {
+      const r = await falla(
+        vi.fn().mockImplementation(() => Promise.resolve(providerResponse('{"action":"otra_cosa"}')))
+      );
+      expect(r).toMatchObject({ ok: false, error: "invalid_output" });
+      expect((r as { transient?: boolean }).transient).toBeUndefined();
+    });
+
+    it("un 500 cuyo cuerpo menciona «JSON» sigue siendo del proveedor", async () => {
+      const r = await falla(
+        vi.fn().mockImplementation(() => Promise.resolve(new Response("invalid JSON upstream", { status: 502 })))
+      );
+      expect(r).toMatchObject({ ok: false, error: "provider_error", transient: true, status: 502 });
+    });
+
+    it("not_configured queda igual: sin transient", async () => {
+      vi.stubEnv("OPENROUTER_API_TOKEN", "");
+      vi.stubGlobal("fetch", vi.fn());
+      const r = await chatJson(schema, [{ role: "user", content: "hola" }]);
+      expect(r).toMatchObject({ ok: false, error: "not_configured" });
+      expect((r as { transient?: boolean }).transient).toBeUndefined();
+    });
+  });
+
   it("salida que nunca cumple el esquema → invalid_output", async () => {
     const fetchMock = vi
       .fn()

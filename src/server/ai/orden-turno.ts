@@ -6,6 +6,8 @@
  * los trae el despacho; aquí, la entrada de coalesce de `pipeline.ts`.
  */
 
+import { esRespuestaDePersona } from "@/lib/agent/persona";
+
 type Mensaje = { id: string; direction: "in" | "out"; createdAt: Date };
 
 /**
@@ -56,12 +58,12 @@ export function ordenarParaElTurno<T extends Mensaje>(
  * Se decide por la posición en el historial, que viene ordenado por Postgres;
  * la hora solo desempata un debido tan viejo que ya no cabe en él.
  */
-export function debidosVigentes<T extends Mensaje & { aiGenerated: boolean }>(
+export function debidosVigentes<T extends Mensaje & { aiGenerated: boolean; origin?: string | null }>(
   historial: readonly T[],
   debidos: readonly T[]
 ): T[] {
   const ultimaHumana = historial.reduce(
-    (idx, m, i) => (m.direction === "out" && !m.aiGenerated ? i : idx),
+    (idx, m, i) => (esRespuestaDePersona(m) ? i : idx),
     -1
   );
   const humana = historial[ultimaHumana];
@@ -85,10 +87,10 @@ export function debidosVigentes<T extends Mensaje & { aiGenerated: boolean }>(
  * y el despacho se descarta.
  */
 export function atendidoPorPersona(
-  historial: readonly { direction: "in" | "out"; aiGenerated: boolean }[]
+  historial: readonly { direction: "in" | "out"; aiGenerated: boolean; origin?: string | null }[]
 ): boolean {
   const ultimaHumana = historial.reduce(
-    (idx, m, i) => (m.direction === "out" && !m.aiGenerated ? i : idx),
+    (idx, m, i) => (esRespuestaDePersona(m) ? i : idx),
     -1
   );
   if (ultimaHumana === -1) return false;

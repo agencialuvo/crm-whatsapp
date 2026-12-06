@@ -30,7 +30,7 @@ describe.skipIf(!live)("monedas en el flujo (base real)", () => {
 
   const tag = Date.now().toString(36);
   const org = (n: string) => `org_f${n}${tag}`;
-  const ids = ["q1", "q2", "q3", "q4", "q5", "ai1", "ai2", "ai3", "ai4", "wa1", "wa2", "wa3"].map(org);
+  const ids = ["q1", "q2", "q3", "q4", "q5", "ai1", "ai1r", "ai2", "ai3", "ai4", "wa1", "wa2", "wa3"].map(org);
   const planSlug = (n: string) => `tf-${n}-${tag}`;
   const plans = new Map<string, string>();
 
@@ -215,6 +215,15 @@ describe.skipIf(!live)("monedas en el flujo (base real)", () => {
       const s = (await spends(o))[0]!;
       expect(s.idempotencyKey).toBe(`ai:cv_${o}:m1`);
       expect(s.meta).toMatchObject({ tokensIn: 100, tokensOut: 20, attempts: 1 });
+    });
+
+    it("A1 — un reintento diferido mide con `:r<n>` pero cobra con la MISMA clave del turno", async () => {
+      const o = org("ai1r");
+      await fund(o, 1_000);
+      const m = await aiMeter.beginAiTurnMeter({ organizationId: o, conversationId: `cv_${o}`, lastInboundId: "m1", isTest: false, reintento: 1 });
+      expect(m.usage?.key).toBe(`ai:cv_${o}:m1:r1`);
+      await m.settle(okResult("env"));
+      expect((await spends(o)).map((r) => r.idempotencyKey)).toEqual([`ai:cv_${o}:m1`]);
     });
 
     it("sin saldo en modo sombra (cut_enabled=false): no corta, pero lo anota y cobra (queda en negativo)", async () => {

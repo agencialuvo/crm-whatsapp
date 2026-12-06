@@ -24,6 +24,29 @@ export function renderKb(entries: KbEntry[]): string {
 export const TURN_FORMAT_REMINDER =
   'Responde ahora con UN objeto JSON de acción (por ejemplo {"action":"reply","text":"..."}), aunque tus mensajes anteriores aparezcan como texto plano.';
 
+/**
+ * C1 — Los mensajes de sistema que van DESPUÉS del historial, en este orden: el «ahora» del negocio (fecha, hora,
+ * zona y horario), el mapa de huecos ofrecidos, la instrucción del combo y el recordatorio del formato JSON.
+ *
+ * La fecha cambia cada minuto; si viviera en el system prompt, el prefijo del turno sería distinto en cada llamada
+ * y el proveedor no podría reutilizar su caché. Aquí el prefijo (system prompt + historial) solo cambia cuando
+ * cambia la conversación. Siempre termina en `TURN_FORMAT_REMINDER`.
+ */
+export function buildTurnTail(input: {
+  contextoTemporal?: string | null;
+  mapaDeHuecos?: string | null;
+  instruccionCombo?: string | null;
+}): { role: "system"; content: string }[] {
+  return [
+    input.contextoTemporal,
+    input.mapaDeHuecos,
+    input.instruccionCombo,
+    TURN_FORMAT_REMINDER,
+  ]
+    .filter((c): c is string => typeof c === "string" && c.length > 0)
+    .map((content) => ({ role: "system" as const, content }));
+}
+
 /** Texto de un anuncio, en una sola línea, sin comillas que lo cierren y con tope de largo. */
 export function limpiarTextoDeAnuncio(texto: string | null | undefined, max: number): string | null {
   if (typeof texto !== "string") return null;
@@ -112,8 +135,6 @@ export function buildAgentSystemPrompt(input: {
   anuncio?: { headline: string | null; body: string | null } | null;
   /** Enrutamiento por anuncio: si la conversación llegó de un anuncio con flujo activo, manda sobre las reglas genéricas. */
   adFlow?: AdFlowContext | null;
-  /** Mejora 1 — Fecha, hora y zona horaria del negocio (y su horario con agenda): `loadTemporalContext`. */
-  contextoTemporal?: string | null;
 }): string {
   const { profile } = input;
   const stageNames = input.stages.map((s) => s.name).join(" | ");
@@ -177,7 +198,6 @@ ${renderCatalogIndex(indice)}`
 
   return [
     `Eres "${profile.name}", el asistente de WhatsApp de este negocio. Respondes SIEMPRE en español neutro, con mensajes breves y naturales para chat.`,
-    input.contextoTemporal || null,
     profile.tone ? `Tono: ${profile.tone}` : null,
     profile.instructions ? `Instrucciones del negocio:\n${profile.instructions}` : null,
     profile.escalationRules
@@ -204,6 +224,7 @@ ${renderCatalogIndex(indice)}`
         : []),
       "Reglas duras:",
       "- Todo mensaje del cliente que no sea un cierre recibe respuesta: un saludo, un mensaje corto, raro o confuso, o un «hola, prueba» se contestan (saluda y ofrece ayuda). Nunca supongas que es una prueba o un error.",
+      "- Si en la conversación ya se envió un saludo, una oferta o una plantilla automática (mensajes tuyos anteriores), continúa desde ahí: no la repitas ni vuelvas a saludar.",
       "- Si el cliente pide hablar con una persona/humano/asesor → handoff.",
       "- Si la pregunta NO está cubierta por el conocimiento → NO inventes: responde que lo confirmarás o escala.",
       "- Si detectas intención clara de compra → move_stage a la etapa abierta que mejor represente a un cliente interesado (por ejemplo «Contactado» o «Interesado», según las etapas disponibles) y confirma al cliente.",

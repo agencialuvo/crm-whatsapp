@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { abiertoAhora, contextoTemporal, describirHorario, relojLocal } from "@/lib/agent/temporal";
 import { AI_NOTE_MAX_CHARS, AI_NOTES_MAX, appendAiNote } from "@/lib/agent/notes";
-import { buildAgentSystemPrompt } from "@/server/ai/prompts";
+import { buildAgentSystemPrompt, buildTurnTail, TURN_FORMAT_REMINDER } from "@/server/ai/prompts";
 
 // Jueves 26 de noviembre de 2026, 15:30 UTC = 10:30 en Lima (UTC-5).
 const NOW = new Date(Date.UTC(2026, 10, 26, 15, 30));
@@ -40,14 +40,26 @@ describe("Mejora 1 — contexto temporal del agente", () => {
     expect(contextoTemporal({ now: NOW, timeZone: "America/Lima", horario: {} })).not.toContain("HORARIO");
   });
 
-  it("llega al system prompt", () => {
-    const prompt = buildAgentSystemPrompt({
+  it("C1: va en la cola del turno, no en el system prompt (prefijo estable)", () => {
+    const base = {
       profile: { name: "Ana", tone: null, instructions: null, escalationRules: null, greeting: null } as never,
       kb: [],
       stages: [],
-      contextoTemporal: contextoTemporal({ now: NOW, timeZone: "America/Lima" }),
-    });
-    expect(prompt).toContain("FECHA Y HORA ACTUAL DEL NEGOCIO");
+    };
+    const ahora = contextoTemporal({ now: NOW, timeZone: "America/Lima" });
+    const otro = contextoTemporal({ now: new Date(NOW.getTime() + 3_600_000), timeZone: "America/Lima" });
+    expect(ahora).not.toBe(otro);
+    // El prompt no depende de la hora: es byte a byte el mismo en cualquier momento.
+    expect(buildAgentSystemPrompt(base)).not.toContain("FECHA Y HORA ACTUAL DEL NEGOCIO");
+    expect(buildAgentSystemPrompt(base)).toBe(buildAgentSystemPrompt({ ...base }));
+    const cola = buildTurnTail({ contextoTemporal: ahora, mapaDeHuecos: "HUECOS", instruccionCombo: "COMBO" });
+    expect(cola.map((m) => m.content)).toEqual([ahora, "HUECOS", "COMBO", TURN_FORMAT_REMINDER]);
+    expect(cola.every((m) => m.role === "system")).toBe(true);
+    expect(cola[0]!.content).toContain("FECHA Y HORA ACTUAL DEL NEGOCIO");
+  });
+
+  it("C1: la cola sin nada opcional es solo el recordatorio del formato", () => {
+    expect(buildTurnTail({ contextoTemporal: null }).map((m) => m.content)).toEqual([TURN_FORMAT_REMINDER]);
   });
 });
 

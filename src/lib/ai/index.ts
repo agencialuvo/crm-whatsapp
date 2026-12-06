@@ -1,3 +1,4 @@
+import { clasificarFalloDelProveedor, ProviderEmptyResponseError, type ProviderFailure } from "./failure";
 import type { z } from "zod";
 import { chatCompletionsUrl } from "@/lib/ai/presets";
 import { isMockEnabled } from "@/lib/env";
@@ -62,6 +63,13 @@ export type ChatJsonResult<T> =
       error: "not_configured" | "provider_error" | "invalid_output";
       detail: string;
       meta?: AiUsageMeta;
+      /**
+       * A1 — Solo en `provider_error`: ¿se arregla esperando (429, 5xx, tiempo agotado, red)? Ausente = no se sabe
+       * o no aplica; quien llama lo trata como NO transitorio (el comportamiento de siempre).
+       */
+      transient?: boolean;
+      /** A1 — Código HTTP del último intento fallido, si lo hubo. */
+      status?: number;
     };
 
 type ProviderUsage = { tokensIn: number; tokensOut: number };
@@ -116,6 +124,8 @@ export async function chatJson<T>(
   }
 
   let lastDetail = "";
+  // A1 — Cómo falló el ÚLTIMO intento si fue el proveedor (se borra si un intento posterior sí contestó).
+  let lastFailure: ProviderFailure | undefined;
   const total: AiUsageMeta = { source: provider.source, model, tokensIn: 0, tokensOut: 0, estimated: false, attempts: 0 };
   const meta = (): AiUsageMeta | undefined => (total.attempts > 0 ? { ...total } : undefined);
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
@@ -147,6 +157,7 @@ export async function chatJson<T>(
       total.tokensIn += tokens.tokensIn;
       total.tokensOut += tokens.tokensOut;
       if (!call.usage) total.estimated = true;
+      lastFailure = undefined;
       const extracted = extractJson(raw);
       if (extracted === null) {
         await medirIntento(opts, provider, model, attempt, tokens, !call.usage, false);
@@ -165,6 +176,7 @@ export async function chatJson<T>(
       return { ok: true, data: parsed.data, raw, meta: meta() };
     } catch (err) {
       lastDetail = err instanceof Error ? err.message : String(err);
+      lastFailure = clasificarFalloDelProveedor(err);
       /**
        * El estado de la credencial lo dicta QUIEN COBRA, no la UI.
        *
@@ -195,11 +207,15 @@ export async function chatJson<T>(
 
   return {
     ok: false,
-    error: lastDetail.includes("esquema") || lastDetail.includes("JSON")
+    // Si el último intento falló en el proveedor, es del proveedor aunque su cuerpo de error diga «JSON».
+    error: !lastFailure && (lastDetail.includes("esquema") || lastDetail.includes("JSON"))
       ? "invalid_output"
       : "provider_error",
     detail: lastDetail,
     meta: meta(),
+    ...(lastFailure
+      ? { transient: lastFailure.transient, ...(lastFailure.status !== undefined ? { status: lastFailure.status } : {}) }
+      : {}),
   };
 }
 
@@ -292,7 +308,7 @@ async function callProvider(
     };
     const content = json.choices?.[0]?.message?.content;
     if (typeof content !== "string" || content.length === 0) {
-      throw new Error("respuesta del proveedor sin contenido");
+      throw new ProviderEmptyResponseError();
     }
     // OpenRouter y compatibles informan `usage`; si falta o no es numérico, quien llama estima.
     const pin = Number(json.usage?.prompt_tokens);

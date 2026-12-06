@@ -1620,7 +1620,7 @@ export const message = pgTable(
      * queda el default y la UI lo ignora.
      */
     origin: text("origin", {
-      enum: ["ai", "operator", "manual", "template"],
+      enum: ["ai", "operator", "manual", "template", "automation"],
     })
       .notNull()
       .default("operator"),

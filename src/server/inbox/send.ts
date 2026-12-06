@@ -373,7 +373,7 @@ export async function sendText(input: {
     fila: {
       type: "text",
       text,
-      origin: input.aiGenerated ? "ai" : "operator",
+      origin: input.aiGenerated ? "ai" : input.automatico ? "automation" : "operator",
       aiGenerated: input.aiGenerated,
     },
     // Un canal sin acuses de entrega confirma al aceptar; uno con acuses
@@ -465,7 +465,7 @@ export async function sendMediaMessage(input: {
     fila: {
       type: kind,
       text: null,
-      origin: "operator",
+      origin: input.automatico ? "automation" : "operator",
       mediaAssetId: assetId,
       media: asset,
     },
@@ -586,7 +586,7 @@ export async function sendLibraryMedia(input: {
     fila: {
       type: kind,
       text: null,
-      origin: input.origen ?? "operator",
+      origin: input.origen ?? (input.automatico ? "automation" : "operator"),
       aiGenerated: input.origen === "ai",
       mediaAssetId: asset.id,
       media: asset,

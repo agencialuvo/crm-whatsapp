@@ -24,7 +24,7 @@ import {
 import { HANDOFF_BACKUP_ACK, matchesHandoffIntent } from "@/server/ai/handoff";
 import {
   buildAgentSystemPrompt,
-  TURN_FORMAT_REMINDER,
+  buildTurnTail,
 } from "@/server/ai/prompts";
 import {
   atendidoPorPersona,
@@ -60,6 +60,8 @@ import { textoParaModelo } from "@/lib/agent/history";
 import { partirParaCanal } from "@/lib/agent/split";
 import { renderKbForPrompt } from "@/lib/kb-budget";
 import { revalidarTurno } from "@/server/ai/turn-guard";
+import { decidirFalloDelModelo } from "@/lib/agent/falla-modelo";
+import { avisarAgenteSinRespuesta } from "@/server/ai/outage";
 import { reforzarExclusivo } from "@/server/ai/exclusive-guard";
 
 /**
@@ -89,6 +91,8 @@ type CoalesceEntry = {
   pending: boolean;
   /** Entrantes anotados para el siguiente turno. */
   debidos: Set<string>;
+  /** A1 — Reintentos diferidos ya hechos por una caída pasajera del proveedor (tope: `ESPERAS_REINTENTO_MS`). */
+  fallos: number;
 };
 
 const globalForAgent = globalThis as unknown as {
@@ -118,6 +122,7 @@ export function scheduleAgentTurn(
     running: false,
     pending: false,
     debidos: new Set<string>(),
+    fallos: 0,
   };
   map.set(conversationId, entry);
   entry.debidos.add(messageId);
@@ -145,30 +150,49 @@ async function executeTurn(conversationId: string): Promise<void> {
   entry.debidos = new Set();
   let leido: TurnoLeido | undefined;
   try {
-    leido = await runAgentTurn(conversationId, { debidos: deEsteTurno });
+    leido = await runAgentTurn(conversationId, { debidos: deEsteTurno, fallosPrevios: entry.fallos });
   } catch (err) {
     console.error("[agente] turno falló:", err);
   } finally {
     entry.running = false;
-    // Si el turno no llegó a leer (falló, o se calló antes de abrir el
-    // historial), lo que traía se sigue debiendo.
-    if (!leido) for (const id of deEsteTurno) entry.debidos.add(id);
-    // Y si leyó, lo que entró mientras tanto y alcanzó a ver ya está
-    // atendido: repetir el turno sería contestarle dos veces.
-    const quedan = quedanDebidos(entry.debidos, leido?.vistos);
-    entry.debidos = new Set(quedan);
-    const repetir = entry.pending && quedan.length > 0;
-    entry.pending = false;
-    if (repetir) {
-      void executeTurn(conversationId);
+    // A1 — El proveedor falló de forma pasajera: el MISMO turno se reintenta más tarde. La entrada se queda en el
+    // mapa (con su conteo de fallos y todo lo debido); si el cliente escribe mientras tanto, `scheduleAgentTurn`
+    // adelanta el reintento con la espera de agrupado.
+    if (leido?.reintento) {
+      for (const id of deEsteTurno) entry.debidos.add(id);
+      entry.fallos += 1;
+      const espera = entry.pending ? getEnv().AGENT_COALESCE_MS : leido.reintento.enMs;
+      entry.pending = false;
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.timer = setTimeout(() => {
+        entry.timer = null;
+        void executeTurn(conversationId);
+      }, espera);
     } else {
-      map.delete(conversationId);
+      // Si el turno no llegó a leer (falló, o se calló antes de abrir el
+      // historial), lo que traía se sigue debiendo.
+      if (!leido) for (const id of deEsteTurno) entry.debidos.add(id);
+      // Y si leyó, lo que entró mientras tanto y alcanzó a ver ya está
+      // atendido: repetir el turno sería contestarle dos veces.
+      const quedan = quedanDebidos(entry.debidos, leido?.vistos);
+      entry.debidos = new Set(quedan);
+      const repetir = entry.pending && quedan.length > 0;
+      entry.pending = false;
+      if (repetir) {
+        void executeTurn(conversationId);
+      } else {
+        map.delete(conversationId);
+      }
     }
   }
 }
 
 /** Lo que el turno alcanzó a leer. Ausente si no llegó a abrir el historial. */
-export type TurnoLeido = { vistos: string[] };
+export type TurnoLeido = {
+  vistos: string[];
+  /** A1 — El proveedor falló de forma pasajera y no se traspasó: el coalesce reintenta este turno en `enMs`. */
+  reintento?: { enMs: number };
+};
 
 /**
  * Bloque 2 — El anuncio por el que «llegó» una conversación del Laboratorio. Solo vale con `is_test`: el
@@ -187,7 +211,12 @@ export type AnuncioSimulado = { sourceId: string; headline: string | null; body:
  */
 export async function runAgentTurn(
   conversationId: string,
-  opciones: { debidos?: readonly string[]; anuncioSimulado?: AnuncioSimulado | null } = {}
+  opciones: {
+    debidos?: readonly string[];
+    anuncioSimulado?: AnuncioSimulado | null;
+    /** A1 — Reintentos diferidos que ya se hicieron para este turno (solo los pasa el coalesce). */
+    fallosPrevios?: number;
+  } = {}
 ): Promise<TurnoLeido | undefined> {
   const db = getDb();
   const convRows = await db
@@ -422,7 +451,6 @@ export async function runAgentTurn(
         mediaActions,
         anuncio: attribution ? { headline: attribution.headline, body: attribution.body } : null,
         adFlow,
-        contextoTemporal: temporal,
       }),
     },
     // Mejora 10 — Ningún mensaje se descarta por no tener texto: una nota de voz o una foto llegan como un
@@ -442,12 +470,8 @@ export async function runAgentTurn(
      * Va AL FINAL, después del historial: es el estado de AHORA, y ponerlo
      * antes lo dejaría enterrado bajo la conversación en cuanto esta crezca.
      */
-    ...(mapaDeHuecos
-      ? [{ role: "system" as const, content: mapaDeHuecos }]
-      : []),
-    ...(instruccionCombo ? [{ role: "system" as const, content: instruccionCombo }] : []),
-    // 029 — Lo último que lee el modelo: contestar con el JSON de la acción.
-    { role: "system", content: TURN_FORMAT_REMINDER },
+    // C1 — «Ahora» (fecha y hora), huecos, combo y, lo último que lee el modelo (029), el recordatorio del JSON.
+    ...buildTurnTail({ contextoTemporal: temporal, mapaDeHuecos, instruccionCombo }),
   ];
 
   // Monedas: ¿alcanza el saldo? Con el corte activo y sin saldo el agente se calla (sin traspaso ni acuse: el turno
@@ -457,6 +481,7 @@ export async function runAgentTurn(
     conversationId,
     lastInboundId: lastInbound.id,
     isTest: conversation.isTest,
+    reintento: opciones.fallosPrevios,
   });
   if (meter.blocked) return leido;
 
@@ -468,10 +493,20 @@ export async function runAgentTurn(
   if (!result.ok) {
     // Sin respuesta válida no hay cobro (`settle` solo cobra un `ok`); se asienta igual para la medición.
     await meter.settle(result);
-    if (result.error === "not_configured") return leido;
-    // Fallo persistente del proveedor o salida imposible → escalar (FR-022).
+    const decision = decidirFalloDelModelo({
+      error: result.error,
+      transient: result.transient,
+      coalesce: !!opciones.debidos,
+      fallosPrevios: opciones.fallosPrevios ?? 0,
+    });
+    if (decision.accion === "silencio") return leido;
     console.error(`[agente] fallo del proveedor (raw): ${result.detail}`);
-    await applyHandoff(conversationId, organizationId, "error");
+    // A1 — Caída pasajera: no se traspasa, se reintenta (el coalesce programa la espera).
+    if (decision.accion === "reintentar") return { ...leido, reintento: { enMs: decision.enMs } };
+    // Fallo persistente del proveedor o salida imposible → escalar (FR-022). Si vienen de reintentos agotados,
+    // sin aviso por conversación: un solo aviso agregado al equipo.
+    await applyHandoff(conversationId, organizationId, "error", { notificar: !decision.agregado });
+    if (decision.agregado) await avisarAgenteSinRespuesta(organizationId);
     return leido;
   }
 
@@ -818,7 +853,8 @@ async function persistTestOutbound(
 export async function applyHandoff(
   conversationId: string,
   organizationId: string,
-  reason: "cliente" | "modelo" | "error" | "ventana"
+  reason: "cliente" | "modelo" | "error" | "ventana",
+  opciones: { notificar?: boolean } = {}
 ): Promise<void> {
   const db = getDb();
   const updated = await db
@@ -839,7 +875,7 @@ export async function applyHandoff(
       conversation: { id: conversationId, handoffReason: reason },
     },
   });
-  await notifyHandoff(organizationId, conversationId, reason);
+  if (opciones.notificar !== false) await notifyHandoff(organizationId, conversationId, reason);
 }
 
 async function moveLeadToStage(

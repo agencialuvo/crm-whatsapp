@@ -140,6 +140,19 @@ describe("Mejora 10 — adjuntos en el historial", () => {
   });
 });
 
+describe("C1 — la fecha va en la cola del turno", () => {
+  it("no está en el system prompt y sí después del historial, antes del recordatorio JSON", async () => {
+    turno([{ id: "m1", direction: "in", text: "¿abren hoy?" }], []);
+    await runAgentTurn("cv_1");
+    const msgs = mensajesAlModelo();
+    expect(msgs[0]).not.toContain("FECHA Y HORA ACTUAL DEL NEGOCIO");
+    const iFecha = msgs.findIndex((c) => c.includes("FECHA Y HORA ACTUAL DEL NEGOCIO"));
+    const iUser = msgs.indexOf("¿abren hoy?");
+    expect(iFecha).toBeGreaterThan(iUser);
+    expect(msgs.at(-1)).toMatch(/UN objeto JSON de acción/);
+  });
+});
+
 describe("Mejora 11 — revalidación antes de enviar", () => {
   it("si una persona contestó mientras el modelo pensaba: no envía, no cobra, no traspasa", async () => {
     revalidarTurno.mockResolvedValue({ ok: false, motivo: "persona_respondio" });

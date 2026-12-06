@@ -682,7 +682,7 @@ export async function sendTemplate(input: {
     fila: {
       type: "template",
       text: renderBody(template.body, values),
-      origin: "template",
+      origin: input.automatico ? "automation" : "template",
     },
     estadoAlAceptar: "pending",
     enviar: () =>

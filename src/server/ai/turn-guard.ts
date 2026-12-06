@@ -1,4 +1,5 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, ne } from "drizzle-orm";
+import { ORIGEN_AUTOMATICO } from "@/lib/agent/persona";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { decidirVigencia, type MotivoCancelacion } from "@/lib/agent/vigencia";
@@ -43,6 +44,8 @@ export async function revalidarTurno(input: {
             eq(schema.message.conversationId, conversationId),
             eq(schema.message.direction, "out"),
             eq(schema.message.aiGenerated, false),
+            // A3 — Una automatización no es una persona contestando.
+            ne(schema.message.origin, ORIGEN_AUTOMATICO),
             gt(schema.message.createdAt, desde)
           )
         )
