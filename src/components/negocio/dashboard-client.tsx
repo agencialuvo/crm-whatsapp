@@ -227,6 +227,8 @@ export function DashboardClient({
             loading={loading}
             showCommissions={report?.teamInUse ?? true}
             commissionRulesConfigured={data?.commissionRulesConfigured ?? true}
+            expenseSplit={data ? data.breakEven.operatingExpenses.range : null}
+            partialRange={!!data && !data.breakEven.coversWholeMonth}
           >
             <KpiCard
               label="Ticket promedio"
@@ -252,7 +254,7 @@ export function DashboardClient({
               hint={
                 data
                   ? data.retention.clients > 0
-                    ? `${data.retention.returning} de ${data.retention.clients} clientes atendidos con 2 o más visitas`
+                    ? `${data.retention.returning} de ${data.retention.clients} clientes atendidos en el periodo ya suman 2 o más visitas (contando las anteriores). Cambio en puntos porcentuales (pts).`
                     : "sin clientes identificados en el periodo"
                   : undefined
               }
@@ -332,7 +334,7 @@ export function DashboardClient({
                       detail:
                         view === "net"
                           ? `${money(p.revenueCents, currency)} ingresos`
-                          : `${p.count} atención${p.count === 1 ? "" : "es"}`,
+                          : `${p.count} ${p.count === 1 ? "atención" : "atenciones"}`,
                     }))}
                     emptyText={view === "net" ? "Sin ganancia en el periodo." : undefined}
                   />

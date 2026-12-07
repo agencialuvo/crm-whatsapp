@@ -33,7 +33,16 @@ export type Trend = {
   versus: string;
   /** El valor de la referencia, ya escrito («S/ 1,200.00»). */
   previous: string;
+  /** Por qué no hay porcentaje («el periodo de referencia fue cero»); solo con `change === null`. */
+  reason?: string;
+  /** La diferencia absoluta frente a la referencia, ya escrita («+S/ 120.00»). */
+  diff?: string;
 };
+
+/** Por qué una referencia no sirve de base para un porcentaje (cero o negativa). */
+export function noBaseReason(previous: number): string {
+  return previous < 0 ? "el periodo de referencia cerró en negativo" : "el periodo de referencia fue cero";
+}
 
 /** Tarjeta de indicador con su tendencia: flecha, signo y contra qué se compara. */
 export function KpiCard({
@@ -81,12 +90,14 @@ export function KpiCard({
             <span className="font-semibold">
               {change > 0 ? "+" : ""}
               {change}
-              {trend.unit === "%" ? "%" : " pp"}
+              {trend.unit === "%" ? "%" : " pts"}
             </span>
           )}
           <span className="text-text-3">
             {trend.versus} ({trend.previous})
           </span>
+          {change === null && trend.reason && <span className="basis-full text-[11px] text-text-3">Sin porcentaje: {trend.reason}.</span>}
+          {trend.diff && <span className="basis-full text-[11px] text-text-3">{trend.diff}</span>}
         </p>
       )}
       {hint && <p className="mt-1 text-[11px] text-text-3">{hint}</p>}

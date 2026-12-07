@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { computeBreakEven, expensesSplit } from "@/lib/salon/break-even";
+import { readBreakEven } from "@/lib/salon/break-even-view";
+import { lossComparison } from "@/components/negocio/dashboard-funnel";
 import { comparisonVersus, isPartialMonthRange } from "@/lib/salon/comparison-label";
 import { dashboardPresets } from "@/lib/salon/period-presets";
 
@@ -108,9 +110,42 @@ describe("Panel: «Este mes» hasta hoy y «Mes completo»", () => {
 
 describe("etiqueta de comparación", () => {
   it("tramo parcial dice con qué tramo se compara; el mes entero, «mes anterior»", () => {
-    expect(comparisonVersus({ kind: "month", from: "2026-11-01", to: "2026-11-03" })).toBe("vs. 1–3 del mes anterior");
+    expect(comparisonVersus({ kind: "month", from: "2026-11-01", to: "2026-11-07" })).toBe("vs. 1–7 nov");
     expect(comparisonVersus({ kind: "month", from: "2026-11-01", to: "2026-11-30" })).toBe("vs. mes anterior");
-    expect(comparisonVersus({ kind: "previous", from: "2026-11-24", to: "2026-11-30" })).toBe("vs. periodo anterior");
+    expect(comparisonVersus({ kind: "previous", from: "2026-11-24", to: "2026-11-30" })).toBe("vs. 24–30 nov");
+    expect(comparisonVersus({ kind: "previous", from: "2026-11-30", to: "2026-12-06" })).toBe("vs. 30 nov–6 dic");
+    expect(comparisonVersus({ kind: "previous", from: "2026-12-02", to: "2026-12-02" })).toBe("vs. 2 dic");
+  });
+
+  it("lectura del equilibrio en un tramo: «Buen ritmo al 07/12» y avance del mes", () => {
+    const d = computeBreakEven({
+      from: "2026-12-01",
+      to: "2026-12-07",
+      today: "2026-12-07",
+      weekdays: [0, 1, 2, 3, 4, 5, 6],
+      weekdaysSource: "schedule",
+      fixedExpensesMonthCents: 310_000,
+      usingPreviousMonthFixedExpenses: false,
+      commissionRate: 0,
+      commissionRateSource: "none",
+      avgTicketCents: 10_000,
+      revenueCents: 80_000,
+    });
+    const r = readBreakEven(d, { from: "2026-12-01", to: "2026-12-07" });
+    expect(r?.label).toBe("Buen ritmo al 07/12");
+    expect(r?.paceOnly).toBe(true);
+    expect(r?.monthPercent).toBe(26);
+    expect(r?.monthRemainingCents).toBe(230_000);
+    // El mes entero conserva su etiqueta de siempre.
+    const full = computeBreakEven({ ...{ from: "2026-12-01", to: "2026-12-31", today: "2026-12-07" }, weekdays: [0, 1, 2, 3, 4, 5, 6], weekdaysSource: "schedule", fixedExpensesMonthCents: 310_000, usingPreviousMonthFixedExpenses: false, commissionRate: 0, commissionRateSource: "none", avgTicketCents: null, revenueCents: 400_000 });
+    expect(readBreakEven(full, { from: "2026-12-01", to: "2026-12-31" })?.label).toBe("Alcanzado");
+  });
+
+  it("pérdida frente a la referencia", () => {
+    expect(lossComparison(-170_100, -300_000, "PEN")).toMatch(/menor/);
+    expect(lossComparison(-300_000, -170_100, "PEN")).toMatch(/mayor/);
+    expect(lossComparison(-100, 5_000, "PEN")).toMatch(/no había pérdida/);
+    expect(lossComparison(100, -5_000, "PEN")).toBeNull();
   });
 
   it("detecta el mes en curso parcial", () => {

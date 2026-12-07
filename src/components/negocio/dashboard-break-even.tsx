@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Section } from "@/components/results/section";
 import { MONTH_NAMES, money } from "@/lib/salon/format";
 import { fixedExpensesHref, type BreakEvenDto, type BreakEvenProgress } from "@/lib/salon/break-even";
+import { readBreakEven } from "@/lib/salon/break-even-view";
 import { cn } from "@/lib/utils";
 
 /**
@@ -188,7 +189,8 @@ export function BreakEvenCard({
   range?: { from: string; to: string };
 }) {
   const d = data;
-  const p = d?.progress ? PROGRESS[d.progress] : null;
+  const reading = d && range ? readBreakEven(d, range) : null;
+  const p = reading ? PROGRESS[reading.progress] : d?.progress ? PROGRESS[d.progress] : null;
 
   return (
     <Section
@@ -231,11 +233,29 @@ export function BreakEvenCard({
               {p && d.coveredPercent !== null && (
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className={cn("rounded-full border px-2.5 py-0.5 text-xs font-bold", p.badge)}>{p.label}</span>
+                    <span className={cn("rounded-full border px-2.5 py-0.5 text-xs font-bold", p.badge)} data-testid="break-even-badge">
+                      {reading?.label ?? p.label}
+                    </span>
                     <p className="text-sm text-text-2">
-                      Llevas el <span className="font-semibold tabular-nums text-foreground">{d.coveredPercent} %</span> de la meta del periodo
+                      Llevas el <span className="font-semibold tabular-nums text-foreground">{d.coveredPercent} %</span> de la meta{" "}
+                      {d.coversWholeMonth ? "del periodo" : "prorrateada de este tramo"}
                     </p>
                   </div>
+                  {reading && reading.monthPercent !== null && reading.monthRemainingCents !== null && !d.coversWholeMonth && (
+                    <p className="text-sm text-text-2" data-testid="break-even-month-progress">
+                      Del mes completo llevas el{" "}
+                      <span className="font-semibold tabular-nums text-foreground">{reading.monthPercent} %</span> del punto de equilibrio
+                      {reading.monthRemainingCents > 0 ? (
+                        <>
+                          : faltan{" "}
+                          <span className="font-semibold tabular-nums text-foreground">{money(reading.monthRemainingCents, currency)}</span>{" "}
+                          de {money(d.monthlyBreakEvenCents, currency)}.
+                        </>
+                      ) : (
+                        ": ya está cubierto."
+                      )}
+                    </p>
+                  )}
                   <div
                     className="h-2 overflow-hidden rounded-full bg-border"
                     role="progressbar"

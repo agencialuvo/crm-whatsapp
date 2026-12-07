@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { ArrowDownRight, ArrowRight, ArrowUpRight } from "lucide-react";
-import { KpiCard, percentChange, type Trend } from "@/components/negocio/dashboard-widgets";
+import { KpiCard, noBaseReason, percentChange, type Trend } from "@/components/negocio/dashboard-widgets";
 import type { FunnelTotalsDto } from "@/lib/salon/funnel";
 import { money } from "@/lib/salon/format";
 import { cn } from "@/lib/utils";
@@ -25,12 +25,35 @@ import { cn } from "@/lib/utils";
 
 /** La variación contra el periodo de comparación; sin base (cero o negativa) no hay porcentaje. */
 function trendOf(current: number, previous: number, versus: string, currency: string): Trend {
+  const base = previous > 0;
+  const delta = current - previous;
   return {
-    change: previous > 0 ? percentChange(current, previous) : null,
+    change: base ? percentChange(current, previous) : null,
     unit: "%",
     versus,
     previous: money(previous, currency),
+    // Sin base: el motivo y la diferencia en dinero, para que el dueño no se quede sin lectura.
+    ...(base || delta === 0
+      ? {}
+      : {
+          reason: noBaseReason(previous),
+          diff: `Diferencia: ${delta > 0 ? "+" : "−"}${money(Math.abs(delta), currency)} frente a la referencia.`,
+        }),
   };
+}
+
+/**
+ * La lectura de una pérdida frente a la del periodo de referencia (ambas en negativo o la referencia en cero/positivo):
+ * «menor» o «mayor» y en cuánto. `null` si no es pérdida o no hay nada que decir.
+ */
+export function lossComparison(net: number, previousNet: number, currency: string): string | null {
+  if (net >= 0) return null;
+  if (previousNet >= 0) return `Antes (${money(previousNet, currency)}) no había pérdida.`;
+  const diff = Math.abs(net) - Math.abs(previousNet);
+  if (diff === 0) return "La pérdida es igual a la de la referencia.";
+  return diff < 0
+    ? `La pérdida es ${money(-diff, currency)} menor que en la referencia.`
+    : `La pérdida es ${money(diff, currency)} mayor que en la referencia.`;
 }
 
 export const COMMISSION_RULE_HINT = "según la regla de cada servicio o profesional";
@@ -63,6 +86,8 @@ export function FunnelCards({
   loading,
   showCommissions = true,
   commissionRulesConfigured = true,
+  expenseSplit = null,
+  partialRange = false,
   children,
 }: {
   funnel: FunnelTotalsDto | null;
@@ -75,6 +100,10 @@ export function FunnelCards({
   showCommissions?: boolean;
   /** ¿Hay algún porcentaje de comisión configurado? Decide el subtítulo «Sin regla de comisión configurada». */
   commissionRulesConfigured?: boolean;
+  /** Gastos registrados del rango partidos en fijos y variables (misma fecha de gasto que la tarjeta); `null` si no se conoce. */
+  expenseSplit?: { fixedCents: number; variableCents: number } | null;
+  /** El rango es un tramo del mes (no el mes entero): se explica por qué la ganancia puede salir negativa. */
+  partialRange?: boolean;
   /** Las demás tarjetas de la fila 2 (Ticket, Atenciones, Retención), detrás de Gastos. */
   children?: ReactNode;
 }) {
@@ -145,6 +174,8 @@ export function FunnelCards({
           currency={currency}
           loading={busy}
           expensesApply={expensesApply}
+          expenseSplit={expenseSplit}
+          partialRange={partialRange}
         />
       </div>
       <div className={showCommissions ? ROW_4 : ROW_3} data-testid="funnel-row-2">
@@ -162,6 +193,8 @@ function NetProfitCard({
   currency,
   loading,
   expensesApply,
+  expenseSplit,
+  partialRange,
 }: {
   funnel: FunnelTotalsDto | null;
   previous: FunnelTotalsDto | null;
@@ -169,11 +202,15 @@ function NetProfitCard({
   currency: string;
   loading: boolean;
   expensesApply: boolean;
+  expenseSplit: { fixedCents: number; variableCents: number } | null;
+  partialRange: boolean;
 }) {
   const loss = funnel !== null && funnel.netCents < 0;
   const t = funnel && previous ? trendOf(funnel.netCents, previous.netCents, versus, currency) : null;
   const change = t?.change ?? null;
   const Icon = change === null || change === 0 ? ArrowRight : change > 0 ? ArrowUpRight : ArrowDownRight;
+  // Con pérdida y sin porcentaje, la lectura útil es «menor/mayor pérdida» y en cuánto.
+  const lossNote = loss && funnel && previous && change === null ? lossComparison(funnel.netCents, previous.netCents, currency) : null;
 
   return (
     <div
@@ -209,6 +246,19 @@ function NetProfitCard({
           <span>
             {t.versus} ({t.previous})
           </span>
+          {change === null && t.reason && <span className="basis-full text-[11px]">Sin porcentaje: {t.reason}.</span>}
+          {lossNote && <span className="basis-full text-[11px]">{lossNote}</span>}
+          {!lossNote && t.diff && <span className="basis-full text-[11px]">{t.diff}</span>}
+        </p>
+      )}
+      {loss && expensesApply && funnel && (
+        <p className="mt-1.5 text-[11px] text-danger-text" data-testid="net-loss-explain">
+          Saldo tras comisiones {money(funnel.afterCommissionsCents, currency)} − gastos{" "}
+          {money(funnel.expensesCents ?? 0, currency)}
+          {expenseSplit
+            ? ` (fijos ${money(expenseSplit.fixedCents, currency)} + variables ${money(expenseSplit.variableCents, currency)})`
+            : ""}
+          .{partialRange ? " Los gastos fijos pagados en estos días entran enteros; el mes completo puede cerrar distinto." : ""}
         </p>
       )}
       <p className="mt-1 text-[11px] text-text-3">
