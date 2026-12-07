@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Section } from "@/components/results/section";
 import { MONTH_NAMES, money } from "@/lib/salon/format";
-import { fixedExpensesHref, type BreakEvenDto, type BreakEvenProgress } from "@/lib/salon/break-even";
+import { COPY_FIXED_HREF, fixedExpensesHref, type BreakEvenDto, type BreakEvenProgress } from "@/lib/salon/break-even";
 import { readBreakEven } from "@/lib/salon/break-even-view";
 import { cn } from "@/lib/utils";
 
@@ -53,13 +53,29 @@ function FixedExpensesOrigin({ data, currency }: { data: BreakEvenDto; currency:
         </p>
       )}
       {o.reference && (
-        <p className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-warning-text">
-          Aún no hay gastos fijos vigentes este mes: se usan como referencia los que cargaste a mano en {monthLabel(o.month)} ({plural(o.count, "gasto", "gastos")}, {money(data.fixedExpensesMonthCents, currency)}).
-          Los recurrentes ya terminados no se arrastran. Cárgalos en{" "}
-          <Link href="/gastos" className="font-semibold underline-offset-2 hover:underline">
-            Gastos
-          </Link>{" "}
-          y la cuenta pasa a usar los de este mes.
+        <p className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-warning-text" data-testid="break-even-reference-note">
+          {data.monthKind === "current" ? "Aún no hay gastos fijos este mes" : `No hay gastos fijos en ${monthLabel(data.month)}`}: la base es una{" "}
+          <span className="font-semibold">referencia</span> con los que cargaste a mano en {monthLabel(o.month)} (
+          {plural(o.count, "gasto", "gastos")}, {money(data.fixedExpensesMonthCents, currency)}). Los recurrentes terminados no se arrastran.{" "}
+          {data.monthKind === "current" ? (
+            <Link href={COPY_FIXED_HREF} className="font-semibold underline-offset-2 hover:underline" data-testid="break-even-copy-link">
+              Copiar fijos del mes anterior
+            </Link>
+          ) : (
+            <Link href={fixedExpensesHref(o)} className="font-semibold underline-offset-2 hover:underline">
+              Ver en Gastos
+            </Link>
+          )}
+        </p>
+      )}
+      {data.sparseFixedHint && (
+        <p className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-warning-text" data-testid="break-even-sparse-note">
+          Este mes llevas {money(data.fixedExpensesMonthCents, currency)} en fijos; en {monthLabel(data.sparseFixedHint.month)} cargaste{" "}
+          {money(data.sparseFixedHint.previousCents, currency)} a mano ({plural(data.sparseFixedHint.previousCount, "gasto", "gastos")}). Si
+          faltan por cargar, la meta está baja.{" "}
+          <Link href={COPY_FIXED_HREF} className="font-semibold underline-offset-2 hover:underline">
+            Copiar fijos del mes anterior
+          </Link>
         </p>
       )}
       <details className="group rounded-md border bg-subtle px-3 py-2">
@@ -134,6 +150,15 @@ function ExpensesRelation({ data, currency }: { data: BreakEvenDto; currency: st
           </dt>
           <dd className="shrink-0 tabular-nums font-medium text-foreground">{money(month.totalCents, currency)}</dd>
         </div>
+        {withVariablesMonthlyCents !== null && (
+          <div className="flex items-baseline justify-between gap-3">
+            <dt>
+              Referencia con {plural(month.variableCount, "gasto variable", "gastos variables")}: (fijos + variables) ÷ margen{" "}
+              {Math.round(data.contributionMargin * 100)} %
+            </dt>
+            <dd className="shrink-0 tabular-nums font-medium text-foreground">{money(withVariablesMonthlyCents, currency)}</dd>
+          </div>
+        )}
         {!data.coversWholeMonth && (
           <div className="flex items-baseline justify-between gap-3">
             <dt>
@@ -146,19 +171,10 @@ function ExpensesRelation({ data, currency }: { data: BreakEvenDto; currency: st
       </dl>
       <p className="text-text-3">
         {data.coversWholeMonth
-          ? "«Gastos operativos» suma fijos y variables del periodo; el punto de equilibrio usa solo los fijos del mes completo."
-          : `El punto de equilibrio usa los fijos de todo ${name}, también los fechados fuera del rango; «Gastos operativos» suma fijos y variables solo de las fechas del rango.`}{" "}
-        Los variables no cambian la meta: el margen ya descuenta las comisiones y nada se resta dos veces.
+          ? "«Gastos operativos» suma fijos y variables del periodo; la meta usa solo los fijos del mes."
+          : `La meta usa los fijos de todo ${name}; «Gastos operativos» suma solo las fechas del rango.`}{" "}
+        Los variables no cambian la meta ni se descuentan dos veces.
       </p>
-      {withVariablesMonthlyCents !== null && (
-        <p>
-          Para cubrir también los {plural(month.variableCount, "gasto variable", "gastos variables")} ya registrados en {name} (
-          {money(month.variableCents, currency)}) tendrías que vender{" "}
-          <span className="font-semibold tabular-nums text-foreground">{money(withVariablesMonthlyCents, currency)}</span> en el mes
-          (fijos + variables ÷ margen {Math.round(data.contributionMargin * 100)} %). Es una referencia: la meta diaria sigue usando
-          solo los fijos.
-        </p>
-      )}
     </div>
   );
 }
@@ -207,6 +223,13 @@ export function BreakEvenCard({
             </p>
           )}
 
+          {d.crossesMonths && (
+            <p className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-xs text-warning-text" data-testid="break-even-cross-month">
+              El rango cruza de mes: la meta es la de {monthLabel(d.month)} (el mes de la fecha final) y los ingresos y días operativos
+              pueden sumar dos meses. Para una lectura exacta, elige un solo mes.
+            </p>
+          )}
+
           {d.state === "no_fixed_costs" && (
             <p className="text-sm text-text-2">
               {d.fixedExpenses.endedRecurrences > 0
@@ -217,6 +240,16 @@ export function BreakEvenCard({
                 Gastos
               </Link>{" "}
               marcándolos como fijos; si se repiten cada mes, elige «Repetición» y se crean solos.
+              {d.monthKind === "current" && (
+                <>
+                  {" "}
+                  O{" "}
+                  <Link href={COPY_FIXED_HREF} className="font-semibold text-primary underline-offset-2 hover:underline">
+                    copia los fijos del mes anterior
+                  </Link>
+                  .
+                </>
+              )}
             </p>
           )}
 
@@ -271,12 +304,10 @@ export function BreakEvenCard({
 
               {!d.coversWholeMonth && range && d.rangeBreakEvenCents !== null && (
                 <p className="text-xs text-text-2" data-testid="break-even-partial-note">
-                  Estás viendo del {shortDay(range.from)} al {shortDay(range.to)}
-                  {d.rangeIncludesToday && range.to === d.today.date ? " (hasta hoy)" : ""}, no el mes entero. La meta de{" "}
-                  {monthLabel(d.month)} es la mensual; el avance se mide contra lo que tocaba vender en este tramo (
-                  {plural(d.operationalDaysInRange, "día operativo", "días operativos")} × meta diaria ={" "}
-                  <span className="font-semibold tabular-nums text-foreground">{money(d.rangeBreakEvenCents, currency)}</span>
-                  ). Para ver el mes completo, elige «Mes completo».
+                  Del {shortDay(range.from)} al {shortDay(range.to)}
+                  {d.rangeIncludesToday && range.to === d.today.date ? " (hasta hoy)" : ""}: meta del tramo{" "}
+                  <span className="font-semibold tabular-nums text-foreground">{money(d.rangeBreakEvenCents, currency)}</span> (
+                  {plural(d.operationalDaysInRange, "día operativo", "días operativos")} × meta diaria). Para el mes, «Mes completo».
                 </p>
               )}
 
@@ -285,7 +316,7 @@ export function BreakEvenCard({
                   strong
                   label={`Punto de equilibrio de ${monthLabel(d.month)}`}
                   value={money(d.monthlyBreakEvenCents, currency)}
-                  hint={`solo gastos fijos del mes completo ${money(d.fixedExpensesMonthCents, currency)} ÷ margen de contribución ${Math.round(d.contributionMargin * 100)} %`}
+                  hint={`${d.usingPreviousMonthFixedExpenses ? `Referencia: fijos de ${monthLabel(d.fixedExpenses.month)}` : "Fijos del mes"} ${money(d.fixedExpensesMonthCents, currency)} ÷ margen ${Math.round(d.contributionMargin * 100)} %`}
                 />
                 <Stat
                   label="Meta diaria mínima"
@@ -308,6 +339,16 @@ export function BreakEvenCard({
                   }
                 />
               </div>
+
+              {d.operatingExpenses.withVariablesMonthlyCents !== null && (
+                <p className="text-sm text-text-2" data-testid="break-even-with-variables">
+                  Con variables del mes ({money(d.operatingExpenses.month.variableCents, currency)}):{" "}
+                  <span className="font-semibold tabular-nums text-foreground">
+                    {money(d.operatingExpenses.withVariablesMonthlyCents, currency)}
+                  </span>{" "}
+                  <span className="text-text-3">· solo referencia, la meta no cambia</span>
+                </p>
+              )}
             </>
           )}
 

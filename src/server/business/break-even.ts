@@ -182,9 +182,11 @@ export async function getBreakEven(organizationId: string, period: ResolvedPerio
 
   const currentMonth = today.slice(0, 7);
   const wholeMonth = resolvePeriod({ from: monthFrom, to: monthBounds(to).to, timezone: period.timezone });
-  const [currentFixed, periodTotals, recentTotals, configured, days, rules, ended, monthExpenses, rangeExpenses] = await Promise.all([
+  // La tasa de comisión sale del MES entero (no del rango), así la meta no se mueve al cambiar de filtro.
+  const [currentFixed, periodTotals, monthTotals, recentTotals, configured, days, rules, ended, monthExpenses, rangeExpenses] = await Promise.all([
     fixedExpensesOfMonth(organizationId, monthFrom, period.timezone),
     salesTotals(organizationId, period.start, period.end),
+    salesTotals(organizationId, wholeMonth.start, wholeMonth.end),
     salesTotals(organizationId, recentWindow.start, recentWindow.end),
     configuredCommissionPercentages(organizationId),
     operationalWeekdays(organizationId, period.timezone, today),
@@ -226,7 +228,14 @@ export async function getBreakEven(organizationId: string, period: ResolvedPerio
     }
   }
 
-  const rate = pickCommissionRate({ period: periodTotals, recent: recentTotals, configuredPercentages: configured });
+  // Mes en curso con fijos cargados: ¿son muy pocos frente a los manuales del mes pasado? Solo informa; la base no cambia.
+  let previousManualFixed: { cents: number; count: number } | null = null;
+  if (source === "month" && monthFrom.slice(0, 7) === currentMonth && currentFixed.rows > 0) {
+    const previous = await fixedExpensesOfMonth(organizationId, previousMonthStart(monthFrom), period.timezone, { manualOnly: true });
+    previousManualFixed = { cents: previous.cents, count: previous.rows };
+  }
+
+  const rate = pickCommissionRate({ period: monthTotals, recent: recentTotals, configuredPercentages: configured });
   return computeBreakEven({
     from,
     to,
@@ -235,6 +244,7 @@ export async function getBreakEven(organizationId: string, period: ResolvedPerio
     weekdaysSource: days.source,
     fixedExpensesMonthCents: fixed.cents,
     usingPreviousMonthFixedExpenses: source === "reference",
+    previousManualFixed,
     fixedSource: source,
     endedRecurrences: ended,
     fixedExpenseLines: {

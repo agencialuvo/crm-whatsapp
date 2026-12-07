@@ -27,6 +27,7 @@ import type { SaleOptionsDto, SalonDashboardDto } from "@/lib/salon/types";
 import { cn } from "@/lib/utils";
 import { PAGE_CONTAINER } from "@/lib/page-container";
 import { SearchSelect } from "@/components/ui/search-select";
+import { Switch } from "@/components/ui/switch";
 
 
 const FILTERS_OPEN_KEY = "panel-filtros-abiertos";
@@ -148,25 +149,13 @@ export function DashboardClient({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RangePicker value={range} onChange={setRange} today={today} presets={dashboardPresets(today, { yesterday: true, monthToDate: true })} />
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={compare}
-            aria-label="Comparar con el periodo anterior"
-            onClick={() => setCompare((v) => !v)}
+          <label
+            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border border-border-strong bg-card px-3 text-sm font-medium text-text-2"
             data-testid="panel-compare-toggle"
-            className="inline-flex h-9 items-center gap-2 rounded-md border border-border-strong bg-card px-3 text-sm font-medium text-text-2 hover:bg-muted"
           >
-            <span
-              aria-hidden
-              className={`relative inline-block h-4 w-7 rounded-full transition-colors ${compare ? "bg-primary" : "bg-border-strong"}`}
-            >
-              <span
-                className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${compare ? "left-3.5" : "left-0.5"}`}
-              />
-            </span>
+            <Switch checked={compare} onCheckedChange={setCompare} label="Comparar con el periodo anterior" size="sm" />
             Comparar
-          </button>
+          </label>
           <FiltersButton open={filtersOpen} onToggle={toggleFilters} active={filtersActive} controls={filtersId} />
         </div>
       </div>

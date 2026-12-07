@@ -71,6 +71,7 @@ export function ExpensesClient({
   today,
   initialRange,
   initialKind,
+  initialCopy,
 }: {
   currency: string;
   today: string;
@@ -78,6 +79,8 @@ export function ExpensesClient({
   initialRange?: Range;
   /** Llega desde el Panel (Punto de equilibrio): «fixed» abre la lista solo con los fijos. */
   initialKind?: "fixed" | "variable";
+  /** Abre «Copiar fijos del mes anterior» al entrar (el aviso del Panel lo pide con `?copiar=1`). */
+  initialCopy?: boolean;
 }) {
   const [range, setRange] = useState<Range>(
     // Abre en «Este mes» (completo): un gasto recién registrado con fecha de fin de mes no debe «desaparecer» de la lista.
@@ -90,7 +93,7 @@ export function ExpensesClient({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [copying, setCopying] = useState(false);
+  const [copying, setCopying] = useState(initialCopy ?? false);
   const [editing, setEditing] = useState<ExpenseItemDto | "new" | null>(null);
   const [deleting, setDeleting] = useState<ExpenseItemDto | null>(null);
   const [recurring, setRecurring] = useState<ExpenseItemDto | null>(null);

@@ -10,6 +10,9 @@ import { weekdayIndex } from "@/lib/time/calendar";
  *   margen de contribución      = 1 − (comisiones ÷ ingresos)
  *   meta diaria                 = equilibrio mensual ÷ días operativos del mes
  *
+ * La tasa de comisión (y con ella el margen) sale de las ventas del MES entero del último día del rango, no del rango
+ * elegido: cambiar de «Hoy» a «Esta semana» no mueve la meta mensual ni la diaria.
+ *
  * La BASE son solo los gastos FIJOS del mes (lo que hay que pagar se venda o no). El margen solo descuenta las
  * comisiones (el único costo que crece con cada venta), así que no se descuenta nada dos veces. Los gastos
  * VARIABLES registrados en el mes (bebidas, insumos…) no mueven la meta: se muestran aparte, con lo que habría
@@ -27,14 +30,28 @@ export type BreakEvenState = "ok" | "no_fixed_costs" | "invalid_margin";
 /** Cómo va el periodo frente a la meta. */
 export type BreakEvenProgress = "reached" | "on_track" | "below";
 
-/** Con menos ventas que esto, la tasa de comisión del periodo no es de fiar y se usa la de los últimos 30 días. */
+/** Con menos ventas que esto, la tasa de comisión del mes no es de fiar y se usa la de los últimos 30 días. */
 export const MIN_SALES_FOR_RATE = 5;
-/** Ventana de la tasa y del ticket «recientes». */
+/** Ventana de la tasa y del ticket «recientes» (termina en el último día del rango). */
 export const RECENT_DAYS = 30;
 /** Ventana para deducir qué días de la semana abre el negocio cuando no hay horario. */
 export const SALES_WEEKDAYS_DAYS = 60;
 /** Lunes a sábado: lo que se supone de una cuenta nueva sin horario ni ventas. */
 export const DEFAULT_OPERATIONAL_WEEKDAYS: readonly number[] = [0, 1, 2, 3, 4, 5];
+/**
+ * Un mes con fijos cargados pero por debajo de esta fracción de los fijos manuales del mes anterior se avisa como
+ * «quizá faltan por cargar»: es contexto, la base NO cambia.
+ */
+export const SPARSE_FIXED_RATIO = 0.5;
+
+/** ¿Lo cargado este mes es muy poco frente al mes anterior? Solo informa. */
+export function isSparseFixed(currentCents: number, previousCents: number): boolean {
+  return currentCents > 0 && previousCents > 0 && currentCents < previousCents * SPARSE_FIXED_RATIO;
+}
+
+/** Cuándo cae el mes de la cuenta respecto de hoy. */
+export type MonthKind = "past" | "current" | "future";
+
 /** Un gasto fijo que entró en la cuenta del punto de equilibrio. */
 export type FixedExpenseLine = {
   id: string;
@@ -84,6 +101,9 @@ export function fixedExpensesHref(origin: Pick<FixedExpensesOrigin, "from" | "to
   return `/gastos?${new URLSearchParams({ from: origin.from, to: origin.to, kind: "fixed" })}`;
 }
 
+/** Abre Gastos con «Copiar fijos del mes anterior» ya abierto (monto del mes anterior precargado y editable). */
+export const COPY_FIXED_HREF = "/gastos?copiar=1";
+
 /** Gastos REGISTRADOS (filas de Gastos, por su fecha) partidos en fijos y variables. */
 export type ExpensesSplit = { fixedCents: number; variableCents: number; variableCount: number; totalCents: number };
 
@@ -124,6 +144,15 @@ export type BreakEvenDto = {
   fixedExpensesMonthCents: number;
   /** `true` cuando el mes no tenía gastos fijos cargados y se usaron los del mes pasado. */
   usingPreviousMonthFixedExpenses: boolean;
+  /** El mes de la cuenta frente a hoy: decide si los textos dicen «este mes» o nombran el mes. */
+  monthKind: MonthKind;
+  /** El rango empieza en un mes y termina en otro: la cuenta se mide contra el mes del último día. */
+  crossesMonths: boolean;
+  /**
+   * Hay fijos cargados en el mes en curso, pero muy por debajo de los fijos manuales del mes anterior (que no se usan):
+   * aviso para que el dueño revise si faltan. `null` si no aplica.
+   */
+  sparseFixedHint: { month: string; previousCents: number; previousCount: number } | null;
   /** El desglose de esos gastos fijos y el mes del que salen. */
   fixedExpenses: FixedExpensesOrigin;
   /** Comisiones ÷ ingresos (0-1). */
@@ -241,6 +270,8 @@ export function computeBreakEven(input: {
   weekdaysSource: OperationalDaysSource;
   fixedExpensesMonthCents: number;
   usingPreviousMonthFixedExpenses: boolean;
+  /** Fijos MANUALES del mes anterior (solo informativo; ver `sparseFixedHint`). */
+  previousManualFixed?: { cents: number; count: number } | null;
   /** Los gastos fijos listados y cuántos hay en total; sin ellos, el desglose sale vacío. */
   fixedExpenseLines?: { lines: FixedExpenseLine[]; count: number; recurringCount?: number; manualCount?: number };
   /** `projection` = mes futuro calculado con las plantillas vigentes (sin filas). Por defecto sale de `usingPrevious…`. */
@@ -276,6 +307,13 @@ export function computeBreakEven(input: {
   const operationalDaysInMonth = countOperationalDays(month.from, month.to, weekdays);
   const operationalDaysInRange = countOperationalDays(input.from, input.to, weekdays);
   const contributionMargin = 1 - input.commissionRate;
+  const thisMonth = month.from.slice(0, 7);
+  const monthKind: MonthKind = thisMonth < input.today.slice(0, 7) ? "past" : thisMonth > input.today.slice(0, 7) ? "future" : "current";
+  const prev = input.previousManualFixed;
+  const sparseFixedHint =
+    source === "month" && monthKind === "current" && prev && isSparseFixed(input.fixedExpensesMonthCents, prev.cents)
+      ? { month: previousMonthStart(month.from).slice(0, 7), previousCents: prev.cents, previousCount: prev.count }
+      : null;
 
   const state: BreakEvenState =
     contributionMargin <= 0 ? "invalid_margin" : input.fixedExpensesMonthCents <= 0 ? "no_fixed_costs" : "ok";
@@ -319,6 +357,9 @@ export function computeBreakEven(input: {
     coversWholeMonth: input.from <= month.from && input.to >= month.to,
     fixedExpensesMonthCents: input.fixedExpensesMonthCents,
     usingPreviousMonthFixedExpenses: input.usingPreviousMonthFixedExpenses,
+    monthKind,
+    crossesMonths: input.from.slice(0, 7) !== input.to.slice(0, 7),
+    sparseFixedHint,
     fixedExpenses,
     commissionRate: input.commissionRate,
     commissionRateSource: input.commissionRateSource,
