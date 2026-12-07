@@ -690,10 +690,10 @@ export function StepDialog({
                 error={errors.days}
                 hint={
                   ruleType === "visited_within_days"
-                    ? "Cuenta citas marcadas como realizadas. Con la rama «No»: no vino en ese tiempo, o nunca vino."
+                    ? "Cuenta su última visita: una venta cobrada en Caja o una cita realizada. Con la rama «No»: no vino en ese tiempo, o nunca vino."
                     : ruleType === "upcoming_booking_days_lte"
                       ? "Días de calendario de tu negocio: 0 es hoy, 1 es mañana. Mira su próxima cita agendada; sin ninguna, no se cumple."
-                      : "Cuenta desde su última cita realizada. Quien nunca vino NO se cumple: para «nunca vino» usa «Vino a una cita…» con la rama «No»."
+                      : "Cuenta desde su última visita (venta cobrada o cita realizada). Quien nunca vino NO se cumple: para «nunca vino» usa «Visitó o compró…» con la rama «No»."
                 }
               >
                 <Input
@@ -1080,7 +1080,7 @@ export function StepDialog({
               label="Mensaje"
               htmlFor="step-content"
               error={errors.content}
-              hint="Escribe {{name}} para poner el nombre del cliente. En un flujo de premio de fidelidad también {{premio}}, {{descuento}} (el número, sin %) y {{sellos}}. En el rescate de cumpleaños, {{beneficio}}, {{cierre_mes}}, {{plazo}} y {{cumple}}."
+              hint="Escribe {{name}} para poner el nombre del cliente. En un flujo de premio de fidelidad también {{premio}}, {{descuento}} (el número, sin %) y {{sellos}}. En el rescate de cumpleaños, {{beneficio}}, {{cierre_mes}}, {{plazo}} y {{cumple}}. En el recordatorio de recompra, {{dias_sin_venir}}, {{ciclo}} y {{ultima_visita}}."
             >
               <Textarea
                 id="step-content"

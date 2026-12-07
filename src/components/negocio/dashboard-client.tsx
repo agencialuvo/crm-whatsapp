@@ -362,7 +362,7 @@ export function DashboardClient({
             <TeamBars report={report} currency={currency} loading={loading} />
           </div>
 
-          <RepurchaseCard cycle={data?.repurchase ?? null} loading={loading} />
+          <RepurchaseCard cycle={data?.repurchase ?? null} loading={loading} onChanged={() => void load(range, staffId, item)} />
 
           <BirthdaysSection
             birthdays={data?.birthdays}

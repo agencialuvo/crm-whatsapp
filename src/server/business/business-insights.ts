@@ -1,12 +1,7 @@
-import { eq, isNotNull, lt, sql } from "drizzle-orm";
-import { getDb, schema } from "@/lib/db";
-import { scoped } from "@/lib/db/tenant";
-import {
-  computeRepurchase,
-  type RepurchaseDto,
-} from "@/lib/salon/insights";
+import { computeRepurchase, type RepurchaseDto } from "@/lib/salon/insights";
 import type { ResolvedPeriod } from "@/server/analytics/period";
-import { localDay, tzLiteral } from "@/server/business/financial-funnel";
+import { annotateReminders } from "@/server/business/repurchase-reminders";
+import { loadCycleClients } from "@/server/business/visits";
 
 /**
  * Módulo SALON — métricas de negocio del Panel, sacadas de `service_sale` y sus ítems (sin tablas
@@ -14,8 +9,9 @@ import { localDay, tzLiteral } from "@/server/business/financial-funnel";
  */
 
 /**
- * El ciclo de recompra con TODO el historial de cada cliente identificado hasta el fin del periodo
- * (el ciclo se mide con visitas, no con las del periodo suelto). Cada día con ventas cuenta una visita.
+ * El ciclo de recompra con TODO el historial de cada cliente identificado hasta el fin del periodo (el ciclo se mide con
+ * visitas, no con las del periodo suelto). Una visita es un día con venta cobrada o cita realizada, sin el Laboratorio; los
+ * días con descuento de cumpleaños y las visitas pegadas se dejan fuera de la frecuencia (ver `src/lib/salon/visits.ts`).
  * `asOf` es «hoy» (o el último día del periodo si ya pasó): de él salen los días sin venir.
  */
 export async function getRepurchaseCycle(
@@ -23,28 +19,8 @@ export async function getRepurchaseCycle(
   period: ResolvedPeriod,
   asOf: string
 ): Promise<RepurchaseDto> {
-  const db = getDb();
-  const sale = schema.serviceSale;
-  const contact = schema.contact;
-  const visits = db
-    .select({ contactId: sale.contactId, day: localDay(sale.createdAt, tzLiteral(period.timezone)).as("day") })
-    .from(sale)
-    .where(scoped(sale.organizationId, organizationId, lt(sale.createdAt, period.end), isNotNull(sale.contactId)))
-    .groupBy(sale.contactId, sql`2`)
-    .as("v");
-
-  const rows = await db
-    .select({
-      id: contact.id,
-      name: contact.name,
-      phone: contact.phone,
-      days: sql<string[]>`array_agg(${visits.day} order by ${visits.day})`,
-    })
-    .from(visits)
-    .innerJoin(contact, eq(contact.id, visits.contactId))
-    .where(scoped(contact.organizationId, organizationId))
-    .groupBy(contact.id, contact.name, contact.phone)
-    .having(sql`count(*) >= 2`);
-
-  return computeRepurchase(rows, asOf);
+  const clients = await loadCycleClients(organizationId, { timezone: period.timezone, before: period.end });
+  // La lista completa: los ya recordados pasan al final ANTES de recortar a 5 (ver `annotateReminders`).
+  const dto = computeRepurchase(clients, asOf, undefined, Number.POSITIVE_INFINITY);
+  return annotateReminders(organizationId, dto, { timezone: period.timezone, asOf });
 }

@@ -394,8 +394,8 @@ describe("conditionConfigSchema — reglas del paso 2", () => {
   });
   it("tienen etiqueta en español y frase para la tarjeta", () => {
     expect(describeRule({ type: "has_upcoming_booking" })).toBe("El contacto tiene una cita próxima");
-    expect(describeRule({ type: "visited_within_days", days: 1 })).toBe("Vino a una cita en los últimos 1 día");
-    expect(describeRule({ type: "visited_within_days", days: 30 })).toBe("Vino a una cita en los últimos 30 días");
+    expect(describeRule({ type: "visited_within_days", days: 1 })).toBe("Visitó o compró en los últimos 1 día");
+    expect(describeRule({ type: "visited_within_days", days: 30 })).toBe("Visitó o compró en los últimos 30 días");
     expect(describeRule({ type: "stamps_gte", stamps: 1 })).toBe("Su tarjeta tiene al menos 1 sello");
     expect(describeRule({ type: "stamps_gte", stamps: 8 })).toBe("Su tarjeta tiene al menos 8 sellos");
     expect(describeRule({ type: "birthday_today" })).toBe("Hoy es su cumpleaños");

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { RepurchaseRunContext } from "@/lib/salon/repurchase-reminder";
 import { addDaysISO, dayIsoInTz, zonedWallClockToUtc } from "@/lib/time/slots";
 
 /**
@@ -393,9 +394,9 @@ export const conditionRuleSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("has_confirmed_upcoming_booking") }),
   /** Su próxima cita agendada es dentro de `days` días o menos (0 = hoy; días de calendario del negocio). Sin próxima cita, no se cumple. */
   z.object({ type: z.literal("upcoming_booking_days_lte"), days: z.number().int().min(0).max(CONDITION_MAX_DAYS) }),
-  /** Su última cita REALIZADA fue hace `days` días o más. Quien nunca vino NO cumple (con `visited_within_days` + «No» se cubre). */
+  /** Su última visita (venta cobrada o cita realizada) fue hace `days` días o más. Quien nunca vino NO cumple (con `visited_within_days` + «No» se cubre). */
   z.object({ type: z.literal("inactive_for_days_gte"), days: z.number().int().min(1).max(CONDITION_MAX_DAYS) }),
-  /** Tiene al menos `visits` citas realizadas acumuladas. */
+  /** Tiene al menos `visits` días de visita acumulados (venta cobrada o cita realizada). */
   z.object({ type: z.literal("visits_gte"), visits: z.number().int().min(1).max(CONDITION_MAX_VISITS) }),
   /** Su tarjeta de fidelidad tiene al menos `stamps` sellos hoy. */
   z.object({ type: z.literal("stamps_gte"), stamps: z.number().int().min(1).max(CONDITION_MAX_STAMPS) }),
@@ -771,6 +772,8 @@ export function renderVars(
     sale?: SaleRunContext | null;
     /** `context.birthday` del rescate de cumpleaños (ver `readBirthdayContext`); sin él, esas variables salen vacías. */
     birthday?: BirthdayRunContext | null;
+    /** `context.repurchase` del recordatorio de recompra (ver `readRepurchaseContext`); sin él, esas variables salen vacías. */
+    repurchase?: RepurchaseRunContext | null;
   }
 ): string {
   return text
@@ -793,6 +796,10 @@ export function renderVars(
         const d = vars.birthday.daysLeft;
         return d <= 0 ? "hoy es el último día" : d === 1 ? "queda 1 día" : `quedan ${d} días`;
       }
+      // Recordatorio de recompra: los días sin venir, su ciclo y su última visita (vacías fuera de ese recordatorio).
+      if (key === "dias_sin_venir") return vars.repurchase ? String(vars.repurchase.daysSince) : "";
+      if (key === "ciclo") return vars.repurchase ? String(Math.round(vars.repurchase.cycleDays)) : "";
+      if (key === "ultima_visita") return vars.repurchase?.lastVisitLabel?.trim() || "";
       if (key === "premio") return vars.loyalty?.title?.trim() || "";
       // El % del premio de fidelidad; en un rescate de cumpleaños, el % de cumpleaños configurado en Caja (nunca un número fijo).
       if (key === "descuento") {
@@ -849,6 +856,27 @@ export function readBirthdayContext(ctx: Record<string, unknown> | null | undefi
     birthday: typeof o.birthday === "string" ? o.birthday : null,
     birthdayPassed: typeof o.birthdayPassed === "boolean" ? o.birthdayPassed : null,
     percent: typeof o.percent === "number" && Number.isFinite(o.percent) && o.percent > 0 ? o.percent : null,
+  };
+}
+
+/* ─── Recordatorio de recompra en el contexto de la ejecución ─── */
+
+/** `context.repurchase` de una ejecución, o `null` si no nació de un recordatorio de recompra. Ignora lo que no tenga la forma esperada. */
+export function readRepurchaseContext(ctx: Record<string, unknown> | null | undefined): RepurchaseRunContext | null {
+  const raw = ctx?.repurchase;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (o.status !== "soon" && o.status !== "due") return null;
+  if (typeof o.daysSince !== "number" || !Number.isFinite(o.daysSince)) return null;
+  if (typeof o.cycleDays !== "number" || !Number.isFinite(o.cycleDays)) return null;
+  const source = o.cycleSource === "own" || o.cycleSource === "group" || o.cycleSource === "global" ? o.cycleSource : "global";
+  return {
+    status: o.status,
+    daysSince: o.daysSince,
+    cycleDays: o.cycleDays,
+    cycleSource: source,
+    lastVisit: typeof o.lastVisit === "string" ? o.lastVisit : "",
+    lastVisitLabel: typeof o.lastVisitLabel === "string" ? o.lastVisitLabel : "",
   };
 }
 

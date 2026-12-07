@@ -10,6 +10,7 @@ import {
   numeric,
   pgTable,
   primaryKey,
+  real,
   smallint,
   text,
   timestamp,
@@ -1191,6 +1192,70 @@ export const birthdayRescueSettings = pgTable(
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("birthday_rescue_settings_org_uq").on(t.organizationId)]
+);
+
+/**
+ * Ciclo de recompra — registro de recordatorios (trazabilidad y freno anti-repetición). Una fila por cliente y por
+ * AUSENCIA: `last_visit` (su última visita cuando se le recordó) identifica el episodio y el índice único impide un
+ * segundo recordatorio por la misma ausencia aunque se pulse dos veces o coincidan el automático y el botón. Se
+ * RECLAMA antes de encolar y se suelta si el encolado falla. El envío real y su resultado final viven en el historial del
+ * motor (`automation_run` con la llave `repurchase:AAAA-MM-DD`); aquí solo se guarda qué se pidió y por qué canal.
+ */
+export const repurchaseReminder = pgTable(
+  "repurchase_reminder",
+  {
+    id: text("id").primaryKey(), // prefix: 'rpr'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    contactId: text("contact_id")
+      .notNull()
+      .references(() => contact.id, { onDelete: "cascade" }),
+    /** Su última visita (AAAA-MM-DD, día del negocio) cuando se le recordó: la «ausencia» a la que corresponde. */
+    lastVisit: text("last_visit").notNull(),
+    /** Cómo estaba frente a su ciclo: por vencer o ya le toca. */
+    status: text("status", { enum: ["soon", "due"] }).notNull(),
+    cycleDays: real("cycle_days").notNull(),
+    cycleSource: text("cycle_source", { enum: ["own", "group", "global"] }).notNull(),
+    daysSince: integer("days_since").notNull(),
+    /** `engine` = por un flujo del motor (respeta baja, tope y ventana de 24 h) · `wa_link` = respaldo: se abrió WhatsApp con el mensaje. */
+    channel: text("channel", { enum: ["engine", "wa_link"] }).notNull(),
+    origin: text("origin", { enum: ["manual", "auto"] }).notNull(),
+    outcome: text("outcome", { enum: ["queued", "opened"] }).notNull(),
+    flowId: text("flow_id").references(() => automationFlow.id, { onDelete: "set null" }),
+    /** Quién lo pidió (`null` = el automático). */
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("repurchase_reminder_org_contact_visit_uq").on(t.organizationId, t.contactId, t.lastVisit),
+    index("repurchase_reminder_org_contact_idx").on(t.organizationId, t.contactId, t.createdAt),
+  ]
+);
+
+/**
+ * Ciclo de recompra — ajustes de los recordatorios (uno por organización). Sin fila valen los de fábrica
+ * (`REPURCHASE_SETTINGS_DEFAULTS` en `lib/salon/repurchase-reminder.ts`): solo a mano, 14 días de enfriamiento.
+ */
+export const repurchaseSettings = pgTable(
+  "repurchase_settings",
+  {
+    id: text("id").primaryKey(), // prefix: 'rps'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    autoEnabled: boolean("auto_enabled").notNull().default(false),
+    /** El flujo MANUAL con que salen los recordatorios (si se borra, el automático no sale y «Recordar» vuelve al respaldo con enlace). */
+    flowId: text("flow_id").references(() => automationFlow.id, { onDelete: "set null" }),
+    cooldownDays: integer("cooldown_days").notNull().default(14),
+    includeSoon: boolean("include_soon").notNull().default(false),
+    sendHour: integer("send_hour").notNull().default(10),
+    /** Último día (del negocio, AAAA-MM-DD) en que corrió el automático: una pasada por día. */
+    lastAutoRunOn: text("last_auto_run_on"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("repurchase_settings_org_uq").on(t.organizationId)]
 );
 
 /**

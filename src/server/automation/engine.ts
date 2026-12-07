@@ -22,6 +22,7 @@ import {
   endFlowConfigSchema,
   humanHandoffConfigSchema,
   readBirthdayContext,
+  readRepurchaseContext,
   readLoyaltyContext,
   readSaleContext,
   renderVars,
@@ -482,7 +483,7 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
       else if (target.isTest) result = "sandbox"; // el Laboratorio nunca se toca
       else {
         const ctx = row.runId && deps.runContext ? await deps.runContext(row.organizationId, row.runId) : {};
-        const note = cfg.data.note ? renderVars(cfg.data.note, { name: target.contactName, vars: readVars(ctx), loyalty: readLoyaltyContext(ctx), sale: readSaleContext(ctx), birthday: readBirthdayContext(ctx) }) : "";
+        const note = cfg.data.note ? renderVars(cfg.data.note, { name: target.contactName, vars: readVars(ctx), loyalty: readLoyaltyContext(ctx), sale: readSaleContext(ctx), birthday: readBirthdayContext(ctx), repurchase: readRepurchaseContext(ctx) }) : "";
         result = (await deps.handoff({ organizationId: row.organizationId, conversationId: target.conversationId, ...(note ? { note } : {}) })).status;
       }
       await deps.writeLog({
@@ -599,6 +600,7 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
         loyalty: readLoyaltyContext(ctx),
         sale: readSaleContext(ctx),
         birthday: readBirthdayContext(ctx),
+        repurchase: readRepurchaseContext(ctx),
       });
       const merged = mergeVars(current, { [cfg.data.key]: value });
       if (!merged.ok) return await fail(merged.code, { detail: merged.message, key: cfg.data.key });
@@ -796,6 +798,8 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
       sale: readSaleContext(ctx),
       // Rescate de cumpleaños: `{{beneficio}}`, `{{cierre_mes}}`, `{{plazo}}`, `{{cumple}}`, `{{dias_restantes}}`.
       birthday: readBirthdayContext(ctx),
+      // Recordatorio de recompra: `{{dias_sin_venir}}`, `{{ciclo}}`, `{{ultima_visita}}`.
+      repurchase: readRepurchaseContext(ctx),
       name: target.contactName,
       fecha: bookingIso && tz ? dayLabelInTz(bookingIso, tz, now) : null,
       hora: bookingIso && tz ? timeInTz(bookingIso, tz) : null,

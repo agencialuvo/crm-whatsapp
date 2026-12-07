@@ -93,6 +93,9 @@ const prefixes = {
   // Cumpleaños: ajustes del rescate y control de avisos de la campanita
   birthdayRescueSettings: "brt",
   birthdayAlert: "bra",
+  // Ciclo de recompra: registro de recordatorios y ajustes por organización
+  repurchaseReminder: "rpr",
+  repurchaseSettings: "rps",
   // Cuadre de caja y preferencias de vista
   cashRegisterShift: "shf",
   userUiPreferences: "pref",

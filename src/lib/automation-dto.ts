@@ -361,7 +361,7 @@ export const CONDITION_RULE_LABELS: Record<ConditionRuleType, string> = {
   booking_confirmed: "La cita está confirmada",
   stage_is: "El lead está en la etapa",
   has_upcoming_booking: "El contacto tiene una cita próxima",
-  visited_within_days: "Vino a una cita en los últimos días",
+  visited_within_days: "Visitó o compró en los últimos días",
   has_confirmed_upcoming_booking: "Tiene una cita próxima confirmada",
   upcoming_booking_days_lte: "Su próxima cita es dentro de N días o menos",
   inactive_for_days_gte: "Lleva N días o más sin venir",
@@ -473,7 +473,7 @@ export function describeRule(rule: ConditionRule | Record<string, unknown> | nul
     case "has_upcoming_booking":
       return "El contacto tiene una cita próxima";
     case "visited_within_days":
-      return typeof r.days === "number" ? `Vino a una cita en los últimos ${r.days} ${r.days === 1 ? "día" : "días"}` : "Vino a una cita (sin configurar los días)";
+      return typeof r.days === "number" ? `Visitó o compró en los últimos ${r.days} ${r.days === 1 ? "día" : "días"}` : "Visitó o compró (sin configurar los días)";
     case "has_confirmed_upcoming_booking":
       return "El contacto tiene una cita próxima confirmada";
     case "upcoming_booking_days_lte":

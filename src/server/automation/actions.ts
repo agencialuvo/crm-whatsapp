@@ -1,10 +1,11 @@
-import { asc, count, desc, eq, gt, isNotNull, lte } from "drizzle-orm";
-import { birthdaysDueOn, calendarDaysBetween, wholeDaysSince, type ConditionFacts } from "@/lib/automation";
+import { asc, eq, gt, isNotNull } from "drizzle-orm";
+import { birthdaysDueOn, calendarDaysBetween, type ConditionFacts } from "@/lib/automation";
 import { stampsToNextMilestone as stampsToNext } from "@/lib/loyalty";
 import { todayInTz } from "@/lib/time/slots";
 import { businessTimezone } from "@/server/analytics/period";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
+import { loadContactVisitDays } from "@/server/business/visits";
 import { moveLeadToStage } from "@/server/leads/stage-history";
 import { assignTag, TagError, tagIdsOfContact, unassignTag } from "@/server/tags/store";
 
@@ -74,7 +75,7 @@ export async function moveContactToStage(
 /**
  * Los datos que una condición necesita del contacto, de AHORA (no de cuando arrancó el flujo): sus etiquetas y su
  * etapa y, para las jugadas de cumpleaños, asistencia y fidelización, si tiene una cita próxima, hace cuántos días vino
- * por última vez, cuántos sellos tiene y si hoy cumple años (en la zona horaria del negocio).
+ * por última vez (días de calendario del negocio; visita = venta cobrada o cita realizada), cuántos sellos tiene y si hoy cumple años (en la zona horaria del negocio).
  */
 export async function contactFacts(
   organizationId: string,
@@ -104,21 +105,13 @@ export async function contactFacts(
   const real = (...extra: Parameters<typeof scoped>[2][]) =>
     scoped(b.organizationId, organizationId, eq(b.contactId, contactId), eq(b.kind, "session"), eq(b.isTest, false), ...extra);
 
-  const [lead, tagIds, upcoming, confirmedUpcoming, visits, lastVisit, stampsRow, person, timezone, program] = await Promise.all([
+  const [lead, tagIds, upcoming, confirmedUpcoming, stampsRow, person, timezone, program] = await Promise.all([
     db.select({ stageId: l.stageId }).from(l).where(scoped(l.organizationId, organizationId, eq(l.contactId, contactId))).limit(1),
     tagIdsOfContact(organizationId, contactId),
     // La próxima cita agendada (la más cercana): de ella salen «tiene cita próxima» y «en cuántos días».
     db.select({ at: b.scheduledAt }).from(b).where(real(eq(b.status, "agendada"), gt(b.scheduledAt, now))).orderBy(asc(b.scheduledAt)).limit(1),
     // Alguna cita futura ya confirmada (no tiene por qué ser la más cercana).
     db.select({ id: b.id }).from(b).where(real(eq(b.status, "agendada"), gt(b.scheduledAt, now), isNotNull(b.confirmedAt))).limit(1),
-    // Visitas acumuladas: las mismas citas que cuenta `visited_within_days` (realizadas, ya pasadas).
-    db.select({ n: count() }).from(b).where(real(eq(b.status, "realizada"), lte(b.scheduledAt, now))),
-    db
-      .select({ at: b.scheduledAt })
-      .from(b)
-      .where(real(eq(b.status, "realizada"), lte(b.scheduledAt, now)))
-      .orderBy(desc(b.scheduledAt))
-      .limit(1),
     db
       .select({ stamps: card.currentStamps })
       .from(card)
@@ -140,6 +133,9 @@ export async function contactFacts(
 
   const born = person[0];
   const today = todayInTz(now, timezone);
+  // Visitas: la definición única del negocio (venta cobrada o cita realizada, día local, sin Laboratorio), la misma del Panel.
+  const visitDays = await loadContactVisitDays(organizationId, contactId, timezone, now);
+  const lastVisitDay = visitDays.length ? visitDays[visitDays.length - 1]!.day : null;
   return {
     tagIds,
     stageId: lead[0]?.stageId ?? null,
@@ -147,8 +143,8 @@ export async function contactFacts(
     hasConfirmedUpcomingBooking: confirmedUpcoming.length > 0,
     // Días de calendario del NEGOCIO (hoy = 0): una cita de mañana a las 00:30 es «1» aunque falten menos de 24 h.
     daysToNextBooking: upcoming[0] ? Math.max(0, calendarDaysBetween(today, todayInTz(upcoming[0].at, timezone))) : null,
-    visitCount: Number(visits[0]?.n ?? 0),
-    daysSinceLastVisit: lastVisit[0] ? wholeDaysSince(lastVisit[0].at, now) : null,
+    visitCount: visitDays.length,
+    daysSinceLastVisit: lastVisitDay ? Math.max(0, calendarDaysBetween(lastVisitDay, today)) : null,
     stamps: stampsRow[0]?.stamps ?? 0,
     stampsToNextMilestone: stampsToNext(program[0]?.milestones ?? [], stampsRow[0]?.stamps ?? 0),
     birthdayToday: !!born?.day && !!born?.month && birthdaysDueOn(today).some((d) => d.day === born.day && d.month === born.month),

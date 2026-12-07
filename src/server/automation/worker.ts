@@ -7,6 +7,7 @@ import { applyTag, contactFacts, moveContactToStage } from "@/server/automation/
 import { runFailureAlerts } from "@/server/automation/failure-alerts";
 import { runBirthdayTrigger } from "@/server/automation/triggers";
 import { runBirthdayMonitor } from "@/server/business/birthday-monitor";
+import { runRepurchaseAuto } from "@/server/business/repurchase-reminders";
 import { sweepExpenseRecurrences } from "@/server/business/expense-recurrence";
 import { salonEnabled } from "@/server/business/flag";
 import { loadMediaFile } from "@/server/automation/media";
@@ -154,6 +155,9 @@ export async function tickTriggers(now: Date = new Date()): Promise<void> {
       if (watch.autoLaunched > 0 || watch.alerts > 0) {
         console.log(`[cumpleaños] rescate automático: ${watch.autoLaunched} en cola · ${watch.alerts} aviso(s)`);
       }
+      // Ciclo de recompra: recordatorio automático (apagado por defecto), una pasada por día y negocio.
+      const repurchase = await runRepurchaseAuto(now);
+      if (repurchase.enqueued > 0) console.log(`[recompra] recordatorio automático: ${repurchase.enqueued} en cola`);
       // Gastos fijos recurrentes: crea los del mes en curso (idempotente), aunque nadie abra Gastos.
       const recurring = await sweepExpenseRecurrences(now);
       if (recurring.created > 0) {
