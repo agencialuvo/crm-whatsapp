@@ -21,7 +21,8 @@ import { Section } from "@/components/results/section";
 import { TimeBars } from "@/components/results/time-bars";
 import { itemFilterOptions } from "@/lib/salon/funnel";
 import { money } from "@/lib/salon/format";
-import { dashboardPresets, endOfMonth } from "@/lib/salon/period-presets";
+import { comparisonVersus, isPartialMonthRange } from "@/lib/salon/comparison-label";
+import { dashboardPresets } from "@/lib/salon/period-presets";
 import type { SaleOptionsDto, SalonDashboardDto } from "@/lib/salon/types";
 import { cn } from "@/lib/utils";
 import { PAGE_CONTAINER } from "@/lib/page-container";
@@ -45,7 +46,8 @@ export function DashboardClient({
   currency: string;
   today: string;
 }) {
-  const [range, setRange] = useState<Range>({ from: `${today.slice(0, 8)}01`, to: endOfMonth(today) });
+  // «Este mes» arranca del día 1 HASTA HOY: sin días que aún no pasan. «Mes completo» da el mes entero.
+  const [range, setRange] = useState<Range>({ from: `${today.slice(0, 8)}01`, to: today });
   // Auditoría rápida: acota las tarjetas, el equipo y el ranking a un profesional.
   const [staffId, setStaffId] = useState("");
   const [staffOptions, setStaffOptions] = useState<SaleOptionsDto["staff"]>([]);
@@ -142,7 +144,7 @@ export function DashboardClient({
   return (
     <div className={`${PAGE_CONTAINER} space-y-5`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <RangePicker value={range} onChange={setRange} today={today} presets={dashboardPresets(today, { yesterday: true })} />
+        <RangePicker value={range} onChange={setRange} today={today} presets={dashboardPresets(today, { yesterday: true, monthToDate: true })} />
         <FiltersButton open={filtersOpen} onToggle={toggleFilters} active={filtersActive} controls={filtersId} />
       </div>
 
@@ -190,6 +192,14 @@ export function DashboardClient({
         )}
       </FiltersPanel>
 
+      {isPartialMonthRange(range) && (
+        <p className="-mt-2 text-xs text-text-3" data-testid="panel-partial-note">
+          Viendo del {ddmm(range.from)} al {ddmm(range.to)}
+          {range.to === today ? " (hasta hoy)" : ""}: los gastos fechados después de este tramo no entran en la ganancia neta.
+          Para el mes entero, elige «Mes completo».
+        </p>
+      )}
+
       {item && (
         <p className="-mt-2 text-xs text-text-3">
           El filtro de servicio acota las tarjetas y la gráfica; métodos de pago, ranking y equipo muestran todo el
@@ -212,7 +222,7 @@ export function DashboardClient({
           <FunnelCards
             funnel={data?.funnel ?? null}
             previous={data?.comparison.funnel ?? null}
-            versus={data?.comparison.kind === "month" ? "vs. mes anterior" : "vs. periodo anterior"}
+            versus={data ? comparisonVersus(data.comparison) : "vs. periodo anterior"}
             currency={currency}
             loading={loading}
             showCommissions={report?.teamInUse ?? true}
@@ -260,6 +270,7 @@ export function DashboardClient({
             currency={currency}
             loading={loading}
             filtersActive={filtersActive}
+            range={range}
           />
 
           <div className="grid gap-5 lg:grid-cols-3">
@@ -351,6 +362,9 @@ export function DashboardClient({
   );
 }
 
+/** dd/mm a partir de AAAA-MM-DD (sin pasar por Date). */
+const ddmm = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+
 /** La tendencia de una tarjeta contra el periodo de comparación (mes anterior o tramo anterior). */
 function trend(
   data: SalonDashboardDto | null,
@@ -360,7 +374,7 @@ function trend(
   if (!data) return undefined;
   const c = data.comparison;
   const t = data.funnel;
-  const versus = c.kind === "month" ? "vs. mes anterior" : "vs. periodo anterior";
+  const versus = comparisonVersus(c);
   if (kind === "count") {
     return { change: percentChange(t.count, c.count), unit: "%", versus, previous: String(c.count) };
   }

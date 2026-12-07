@@ -177,12 +177,15 @@ export function BreakEvenCard({
   currency,
   loading,
   filtersActive,
+  range,
 }: {
   data: BreakEvenDto | null;
   currency: string;
   loading: boolean;
   /** Hay un filtro de profesional o de servicio: este bloque lo ignora y conviene decirlo. */
   filtersActive: boolean;
+  /** El rango consultado (AAAA-MM-DD), para explicar cuando es un tramo y no el mes entero. */
+  range?: { from: string; to: string };
 }) {
   const d = data;
   const p = d?.progress ? PROGRESS[d.progress] : null;
@@ -244,6 +247,17 @@ export function BreakEvenCard({
                     <div className={cn("h-full rounded-full", p.bar)} style={{ width: `${Math.min(FULL_BAR, Math.max(0, d.coveredPercent))}%` }} />
                   </div>
                 </div>
+              )}
+
+              {!d.coversWholeMonth && range && d.rangeBreakEvenCents !== null && (
+                <p className="text-xs text-text-2" data-testid="break-even-partial-note">
+                  Estás viendo del {shortDay(range.from)} al {shortDay(range.to)}
+                  {d.rangeIncludesToday && range.to === d.today.date ? " (hasta hoy)" : ""}, no el mes entero. La meta de{" "}
+                  {monthLabel(d.month)} es la mensual; el avance se mide contra lo que tocaba vender en este tramo (
+                  {plural(d.operationalDaysInRange, "día operativo", "días operativos")} × meta diaria ={" "}
+                  <span className="font-semibold tabular-nums text-foreground">{money(d.rangeBreakEvenCents, currency)}</span>
+                  ). Para ver el mes completo, elige «Mes completo».
+                </p>
               )}
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">

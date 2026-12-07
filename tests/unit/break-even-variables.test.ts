@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { computeBreakEven, expensesSplit } from "@/lib/salon/break-even";
+import { comparisonVersus, isPartialMonthRange } from "@/lib/salon/comparison-label";
 import { dashboardPresets } from "@/lib/salon/period-presets";
 
 /**
@@ -81,5 +82,60 @@ describe("atajo «Ayer» del Panel", () => {
 
   it("sin la opción (Clientes) no aparece", () => {
     expect(dashboardPresets("2026-12-03").some((x) => x.label === "Ayer")).toBe(false);
+  });
+});
+
+describe("Panel: «Este mes» hasta hoy y «Mes completo»", () => {
+  it("con monthToDate «Este mes» va del 1 a hoy y «Mes completo» al último día", () => {
+    const p = dashboardPresets("2026-12-03", { yesterday: true, monthToDate: true });
+    expect(p.map((x) => x.label)).toEqual(["Hoy", "Ayer", "Esta semana", "Este mes", "Mes completo", "Mes pasado"]);
+    expect(p.find((x) => x.label === "Este mes")?.range).toEqual({ from: "2026-12-01", to: "2026-12-03" });
+    expect(p.find((x) => x.label === "Mes completo")?.range).toEqual({ from: "2026-12-01", to: "2026-12-31" });
+    expect(p.find((x) => x.label === "Mes pasado")?.range).toEqual({ from: "2026-11-01", to: "2026-11-30" });
+  });
+
+  it("febrero bisiesto y fin de mes", () => {
+    const p = dashboardPresets("2028-02-10", { monthToDate: true });
+    expect(p.find((x) => x.label === "Mes completo")?.range).toEqual({ from: "2028-02-01", to: "2028-02-29" });
+  });
+
+  it("sin monthToDate (Clientes) «Este mes» sigue siendo el mes entero y no hay «Mes completo»", () => {
+    const p = dashboardPresets("2026-12-03");
+    expect(p.find((x) => x.label === "Este mes")?.range).toEqual({ from: "2026-12-01", to: "2026-12-31" });
+    expect(p.some((x) => x.label === "Mes completo")).toBe(false);
+  });
+});
+
+describe("etiqueta de comparación", () => {
+  it("tramo parcial dice con qué tramo se compara; el mes entero, «mes anterior»", () => {
+    expect(comparisonVersus({ kind: "month", from: "2026-11-01", to: "2026-11-03" })).toBe("vs. 1–3 del mes anterior");
+    expect(comparisonVersus({ kind: "month", from: "2026-11-01", to: "2026-11-30" })).toBe("vs. mes anterior");
+    expect(comparisonVersus({ kind: "previous", from: "2026-11-24", to: "2026-11-30" })).toBe("vs. periodo anterior");
+  });
+
+  it("detecta el mes en curso parcial", () => {
+    expect(isPartialMonthRange({ from: "2026-12-01", to: "2026-12-03" })).toBe(true);
+    expect(isPartialMonthRange({ from: "2026-12-01", to: "2026-12-31" })).toBe(false);
+    expect(isPartialMonthRange({ from: "2026-12-02", to: "2026-12-03" })).toBe(false);
+  });
+
+  it("el punto de equilibrio de un tramo mide contra los días transcurridos, no contra el mes", () => {
+    const d = computeBreakEven({
+      from: "2026-12-01",
+      to: "2026-12-10",
+      today: "2026-12-10",
+      weekdays: [0, 1, 2, 3, 4, 5, 6],
+      weekdaysSource: "schedule",
+      fixedExpensesMonthCents: 310_000,
+      usingPreviousMonthFixedExpenses: false,
+      commissionRate: 0,
+      commissionRateSource: "none",
+      avgTicketCents: 10_000,
+      revenueCents: 100_000,
+    });
+    expect(d.dailyBreakEvenCents).toBe(10_000);
+    expect(d.rangeBreakEvenCents).toBe(100_000);
+    expect(d.coveredPercent).toBe(100);
+    expect(d.coversWholeMonth).toBe(false);
   });
 });
