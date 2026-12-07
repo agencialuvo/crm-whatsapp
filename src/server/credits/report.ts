@@ -134,6 +134,8 @@ export async function calibrationReport(input: { from: Date; to: Date; limit?: n
   };
   for (const a of accounts) row(a.organizationId).account = viewOf(a, quotas.get(a.organizationId) ?? 0);
   for (const r of usageRows) {
+    // 049 — El análisis de conversaciones se mide aparte: no entra en la calibración del agente ni del Laboratorio.
+    if (r.service === "ai_analysis") continue;
     const target = row(r.organizationId);
     const slot = r.service === "ai" ? target.ai : r.service === "ai_lab" ? target.aiLab : target.whatsapp;
     slot.events = Number(r.events);

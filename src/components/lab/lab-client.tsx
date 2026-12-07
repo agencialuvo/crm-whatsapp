@@ -9,6 +9,7 @@ import {
   ChevronUp,
   FlaskConical,
   Megaphone,
+  MessagesSquare,
   Play,
   Sparkles,
   TrendingDown,
@@ -17,7 +18,7 @@ import {
 } from "lucide-react";
 import { useEvents } from "@/components/use-events";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -73,7 +74,8 @@ const TIPO_LABELS: Record<Hallazgo["tipo"], string> = {
   tono: "Tono",
 };
 
-export function LabClient() {
+/** `analisisActivo` (049): la instancia tiene el análisis de conversaciones reales; sin él no hay enlace. */
+export function LabClient({ analisisActivo = false }: { analisisActivo?: boolean } = {}) {
   const [runs, setRuns] = useState<Run[]>([]);
   const [aiConfigured, setAiConfigured] = useState(true);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
@@ -164,7 +166,7 @@ export function LabClient() {
   if (!aiConfigured) {
     return (
       <div className="flex h-full flex-col">
-        <Header running={false} launching={false} onLaunch={() => {}} disabled />
+        <Header running={false} launching={false} onLaunch={() => {}} disabled analisisActivo={analisisActivo} />
         <div className="m-6 rounded-lg border border-brand-soft bg-brand-tint p-8 text-center">
           <Sparkles className="mx-auto mb-2 h-8 w-8 text-primary" />
           <p className="font-medium">
@@ -194,6 +196,7 @@ export function LabClient() {
         launching={launching}
         onLaunch={() => void launch()}
         disabled={false}
+        analisisActivo={analisisActivo}
       />
       {adFlows.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 px-4 pt-3 sm:px-6">
@@ -270,11 +273,13 @@ function Header({
   launching,
   onLaunch,
   disabled,
+  analisisActivo,
 }: {
   running: boolean;
   launching: boolean;
   onLaunch: () => void;
   disabled: boolean;
+  analisisActivo: boolean;
 }) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-6 sm:py-4">
@@ -286,10 +291,17 @@ function Header({
           Sandbox interno — no envía mensajes reales
         </p>
       </div>
-      <Button onClick={onLaunch} disabled={disabled || running || launching}>
-        <Play className="h-4 w-4" />
-        {running ? "Corrida en curso…" : "Correr evaluación"}
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        {analisisActivo && (
+          <Link href="/laboratorio/analisis" className={buttonVariants({ variant: "outline" })}>
+            <MessagesSquare className="h-4 w-4" /> Analizar conversaciones
+          </Link>
+        )}
+        <Button onClick={onLaunch} disabled={disabled || running || launching}>
+          <Play className="h-4 w-4" />
+          {running ? "Corrida en curso…" : "Correr evaluación"}
+        </Button>
+      </div>
     </header>
   );
 }

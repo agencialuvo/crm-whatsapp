@@ -23,7 +23,8 @@ export const LEDGER_SERVICES = ["ai", "whatsapp"] as const;
 export type LedgerService = (typeof LEDGER_SERVICES)[number];
 
 /** Lo que se mide: además, la IA del Laboratorio (se mide, no se cobra). */
-export const USAGE_SERVICES = ["ai", "ai_lab", "whatsapp"] as const;
+// `ai_analysis` (049): el análisis de conversaciones reales; se mide, nunca se cobra ni se corta.
+export const USAGE_SERVICES = ["ai", "ai_lab", "ai_analysis", "whatsapp"] as const;
 export type UsageService = (typeof USAGE_SERVICES)[number];
 
 export const ALERT_THRESHOLDS = ["warn80", "exhausted", "zero"] as const;

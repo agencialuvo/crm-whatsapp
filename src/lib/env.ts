@@ -33,6 +33,10 @@ export const envSchema = z.object({
   // 015: motor de agenda. Apagado por defecto — sin el, toda la superficie de
   // agenda responde 404 y la UI no la menciona. Ej.: AGENDA=on
   AGENDA: z.string().optional(),
+  // 049: análisis de conversaciones reales (Laboratorio → Analizar conversaciones). Apagado por defecto: manda texto
+  // anonimizado de chats al proveedor de IA, así que no existe para nadie (pantalla y rutas en 404) hasta encenderlo.
+  // Ej.: ANALISIS_CONVERSACIONES=on
+  ANALISIS_CONVERSACIONES: z.string().optional(),
   // Monedas (IA y WhatsApp): la bolsa, el libro de movimientos y la medición de consumo. Apagado por defecto
   // (ADR-001): sin esta variable no se mide, no se descuenta ni se corta nada, y todo funciona como siempre.
   // Encendido, el corte se activa por organización (`credit_account.cut_enabled`): empieza en modo sombra.

@@ -3676,7 +3676,7 @@ export const creditUsage = pgTable(
     organizationId: text("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
-    service: text("service", { enum: ["ai", "ai_lab", "whatsapp"] }).notNull(),
+    service: text("service", { enum: ["ai", "ai_lab", "ai_analysis", "whatsapp"] }).notNull(),
     /** IA: de quién es la llave — `org` (la del cliente) o `env` (la de la plataforma). */
     source: text("source", { enum: ["org", "env"] }),
     model: text("model"),
@@ -3811,4 +3811,80 @@ export const creditAlert = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("credit_alert_org_period_threshold_uq").on(t.organizationId, t.periodStart, t.threshold)]
+);
+
+/**
+ * 049 — Una corrida del análisis de conversaciones reales (Laboratorio → Analizar conversaciones). Guarda SOLO
+ * agregados y el informe redactado por el modelo — jamás copias de los chats. Una corrida activa por organización
+ * (índice parcial) y caduca a los 90 días (`expires_at`).
+ */
+export const conversationAnalysisRun = pgTable(
+  "conversation_analysis_run",
+  {
+    id: text("id").primaryKey(), // prefix: 'can'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    status: text("status", { enum: ["running", "done", "failed"] })
+      .notNull()
+      .default("running"),
+    /** Quién la lanzó y confirmó el aviso (id de usuario; sin FK: la corrida sobrevive a la baja de la persona). */
+    startedBy: text("started_by"),
+    /** Ventana, tope y semilla de la muestra: lo que hace reproducible la selección. */
+    params: jsonb("params").$type<Record<string, unknown>>().notNull(),
+    /** Candidatas elegibles, elegidas, analizadas y omitidas, y la cuenta por estrato. */
+    candidates: integer("candidates").notNull().default(0),
+    selected: integer("selected").notNull().default(0),
+    analyzed: integer("analyzed").notNull().default(0),
+    skipped: integer("skipped").notNull().default(0),
+    strata: jsonb("strata").$type<Record<string, unknown>>(),
+    tokensIn: integer("tokens_in").notNull().default(0),
+    tokensOut: integer("tokens_out").notNull().default(0),
+    /** El informe (estilo, cierre, fricciones, conteos): agregados, sin texto de chats. */
+    report: jsonb("report").$type<Record<string, unknown>>(),
+    /** Código corto del fallo (`pocas_conversaciones`, `ia_no_configurada`, `interrumpida`, …). */
+    error: text("error"),
+    startedAt: timestamp("started_at").notNull().defaultNow(),
+    finishedAt: timestamp("finished_at"),
+    expiresAt: timestamp("expires_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("conversation_analysis_run_org_running_uq")
+      .on(t.organizationId)
+      .where(sql`${t.status} = 'running'`),
+    index("conversation_analysis_run_org_idx").on(t.organizationId, t.startedAt),
+  ]
+);
+
+/**
+ * 049 — Una propuesta de mejora del análisis. SIEMPRE un borrador: `proposed` hasta que una persona (dueño o
+ * administrador) la aplica, la marca revisada o la descarta. `decided_by`/`decided_at` son el registro de quién decidió.
+ */
+export const conversationAnalysisProposal = pgTable(
+  "conversation_analysis_proposal",
+  {
+    id: text("id").primaryKey(), // prefix: 'cap'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    runId: text("run_id")
+      .notNull()
+      .references(() => conversationAnalysisRun.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["kb_qa", "tono", "saludo", "regla_escalado", "regla_agenda"] }).notNull(),
+    title: text("title").notNull(),
+    reason: text("reason").notNull().default(""),
+    /** En cuántas de las conversaciones analizadas se apoya. */
+    evidenceCount: integer("evidence_count").notNull().default(0),
+    /** `{ pregunta, respuesta }` para `kb_qa`; `{ texto }` para el resto. */
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    status: text("status", { enum: ["proposed", "applied", "reviewed", "dismissed"] })
+      .notNull()
+      .default("proposed"),
+    /** La entrada de la base de conocimiento que creó, si fue `kb_qa` aplicada. */
+    appliedKbEntryId: text("applied_kb_entry_id"),
+    decidedBy: text("decided_by"),
+    decidedAt: timestamp("decided_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("conversation_analysis_proposal_run_idx").on(t.organizationId, t.runId)]
 );

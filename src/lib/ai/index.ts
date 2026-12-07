@@ -43,8 +43,8 @@ export type AiUsageMeta = {
 
 /** Cómo se mide una llamada. Sin esto `chatJson` no registra nada (no hay a quién atribuirlo). */
 export type ChatUsageOpts = {
-  /** `ai_lab` = Laboratorio y juez: se mide, nunca se cobra. */
-  service: "ai" | "ai_lab";
+  /** `ai_lab` = Laboratorio y juez; `ai_analysis` = análisis de conversaciones (049): se miden, nunca se cobran. */
+  service: "ai" | "ai_lab" | "ai_analysis";
   conversationId?: string | null;
   refType?: string | null;
   refId?: string | null;

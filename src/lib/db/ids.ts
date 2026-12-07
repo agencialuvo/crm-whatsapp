@@ -20,6 +20,9 @@ const prefixes = {
   template: "tpl",
   testRun: "run",
   testCase: "case",
+  // 049 — análisis de conversaciones reales
+  conversationAnalysisRun: "can",
+  conversationAnalysisProposal: "cap",
   // Agente — números que el agente de IA ignora
   ignoredNumber: "ign",
   mediaAsset: "ma",
