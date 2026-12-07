@@ -186,6 +186,14 @@ describe("la bandera CREDITS (ADR-001)", () => {
     expect(leer(path.join(ROOT, ".env.example"))).toContain("# CREDITS=on");
   });
 
+  it("NEXT_PUBLIC_CULQI llega al build: el Dockerfile la declara como ARG y ENV (la política de seguridad se hornea al construir)", () => {
+    const docker = leer(path.join(ROOT, "Dockerfile"));
+    expect(docker).toMatch(/^ARG NEXT_PUBLIC_CULQI=/m);
+    expect(docker).toMatch(/^ENV NEXT_PUBLIC_CULQI=\$NEXT_PUBLIC_CULQI/m);
+    // Antes del `pnpm build`, o no serviría de nada.
+    expect(docker.indexOf("ARG NEXT_PUBLIC_CULQI")).toBeLessThan(docker.indexOf("RUN pnpm build"));
+  });
+
   it("toda operación de la puerta comprueba la bandera antes de tocar la base", () => {
     const ledger = sinComentarios(leer(path.join(SRC, "server/credits/ledger.ts")));
     expect((ledger.match(/if \(!creditsEnabled\(\)\) return DISABLED;/g) ?? []).length).toBe(8);

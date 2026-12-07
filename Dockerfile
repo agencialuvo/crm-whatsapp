@@ -29,6 +29,10 @@ ENV NEXT_PUBLIC_RECAPTCHA_SITE_KEY=$NEXT_PUBLIC_RECAPTCHA_SITE_KEY
 # Menú completo (Bandeja, Pipeline, Agente, Laboratorio, Resultados): también se incrusta al construir.
 ARG NEXT_PUBLIC_NAV_V2=""
 ENV NEXT_PUBLIC_NAV_V2=$NEXT_PUBLIC_NAV_V2
+# Recargas de monedas con Culqi: con "on" la politica de seguridad (next.config.ts) deja cargar el
+# checkout de Culqi. Se incrusta al construir: sin este ARG el modal de pago no abre aunque CULQI=on.
+ARG NEXT_PUBLIC_CULQI=""
+ENV NEXT_PUBLIC_CULQI=$NEXT_PUBLIC_CULQI
 RUN pnpm build
 # migrate.mjs autocontenido (drizzle-orm + postgres bundleados)
 RUN pnpm exec esbuild scripts/migrate.mjs --bundle --platform=node \
