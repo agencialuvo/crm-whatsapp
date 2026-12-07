@@ -2394,6 +2394,11 @@ export const booking = pgTable(
      */
     googleConflictStart: timestamp("google_conflict_start"),
     googleConflictEnd: timestamp("google_conflict_end"),
+    /**
+     * 0111 — Cuántas veces el AGENTE de IA movió esta cita (tope `MAX_REPROGRAMACIONES_AGENTE` en
+     * `src/lib/agent/agenda-guard.ts`: a la tercera, handoff). Mover desde el panel o el bot no suma.
+     */
+    agentReschedules: integer("agent_reschedules").notNull().default(0),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },

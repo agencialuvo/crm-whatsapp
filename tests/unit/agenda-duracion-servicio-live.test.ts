@@ -91,8 +91,13 @@ describe.skipIf(!live)("duración real del servicio al ofrecer y reservar", () =
     return slots.zonedWallClockToUtc(day, hhmm, TZ)!.toISOString();
   }
 
-  function book(startUtc: string, over: Partial<Parameters<typeof agenda.createSessionBooking>[0]> = {}) {
-    return agenda.createSessionBooking({ organizationId: org, contactId, startUtc, source: "ai", requireOffer: false, ...over });
+  // D6: el agente no agenda dos citas vigentes al mismo contacto; cada reserva de apoyo es de un contacto nuevo.
+  async function book(startUtc: string, over: Partial<Parameters<typeof agenda.createSessionBooking>[0]> = {}) {
+    const nuevo = over.contactId ?? `ct_dur_${Math.random().toString(36).slice(2)}`;
+    if (!over.contactId) {
+      await db.insert(schema.contact).values({ id: nuevo, organizationId: org, name: "Cliente", waIdentity: nuevo });
+    }
+    return agenda.createSessionBooking({ organizationId: org, contactId: nuevo, startUtc, source: "ai", requireOffer: false, ...over });
   }
 
   const freeOn = async (days: number, target: { serviceId?: string }) => {

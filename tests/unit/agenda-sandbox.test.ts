@@ -67,6 +67,8 @@ vi.mock("@/server/agenda/connectors", () => ({
 vi.mock("@/server/leads/stage-history", () => ({
   moveLeadToStage: async () => ({ ok: true }),
 }));
+// D6 — la consulta de citas vigentes del contacto no es lo que se prueba aquí (y la cola de selects es posicional).
+vi.mock("@/server/agenda/citas-contacto", () => ({ citasDelContacto: async () => [] }));
 vi.mock("@/server/events/bus", () => ({ publish: () => {} }));
 
 const selectRows: unknown[][] = [];

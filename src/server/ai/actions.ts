@@ -46,12 +46,29 @@ const agendaActions = [
      * ella los horarios se calculan con su duración REAL; una referencia que no existe se ignora.
      */
     itemId: z.string().min(1).optional(),
+    /**
+     * Agenda del agente — `true` = ofrecer horarios para MOVER la cita vigente del cliente (servicio u oferta y
+     * duración salen de esa cita, no de `itemId`). Con dos o más citas vigentes, o una ya movida el máximo de veces,
+     * el motor traspasa a una persona.
+     */
+    reschedule: z.boolean().optional(),
   }),
   z.object({
     action: z.literal("book_slot"),
     startUtc: z.string().min(1),
     reply: z.string().optional(),
     staffId: z.string().min(1).optional(),
+    /**
+     * D7 — Qué servicio u oferta se agenda (la misma referencia corta de `offer_slots`). Si los horarios se
+     * ofrecieron para otro, el motor NO reserva el objetivo viejo: re-ofrece con este.
+     */
+    itemId: z.string().min(1).optional(),
+  }),
+  z.object({
+    action: z.literal("reschedule_booking"),
+    /** Uno de los horarios ofrecidos con `offer_slots` + `reschedule: true`, copiado tal cual. */
+    startUtc: z.string().min(1),
+    reply: z.string().optional(),
   }),
 ] as const;
 
@@ -105,6 +122,7 @@ export function degradeAction(action: AgentActionType): AgentActionType {
     action.action === "move_stage" ||
     action.action === "offer_slots" ||
     action.action === "book_slot" ||
+    action.action === "reschedule_booking" ||
     action.action === "send_media"
   ) {
     return action.reply

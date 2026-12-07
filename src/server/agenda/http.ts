@@ -47,6 +47,9 @@ export function bookingErrorStatus(code: BookingError["code"]): number {
     case "slot_taken":
     case "slot_not_offered":
     case "external_block":
+    case "already_booked":
+    case "ambiguous_booking":
+    case "reschedule_limit":
       return 409;
   }
 }
@@ -56,7 +59,12 @@ export function bookingErrorResponse(err: unknown): Response {
   if (!(err instanceof BookingError)) throw err;
   const code = err.code === "invalid" ? "invalid_body" : err.code;
   return Response.json(
-    { error: { code, message: err.message }, slots: err.slots },
+    {
+      error: { code, message: err.message },
+      slots: err.slots,
+      // `already_booked`: la cita vigente que ya tiene (aditivo; solo viaja cuando existe).
+      ...(err.existing ? { existing: err.existing } : {}),
+    },
     { status: bookingErrorStatus(err.code) }
   );
 }

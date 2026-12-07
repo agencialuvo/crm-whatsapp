@@ -188,14 +188,22 @@ esto ignora `date`) no debe afirmar nada de ese día.
 | Creada | **`201`** | `{ "bookingId", "meetingLink": …\|null, "linkPending": bool, "label" }` | Confirmar con ESA etiqueta. Comparte el link solo si no es `null`; con `linkPending: true` di que el enlace llega por este medio — no prometas lo que no tienes |
 | No se ofreció | `409` | `{ "error": {"code":"slot_not_offered", …}, "slots": [lo que sí se ofreció] }` | No inventes horarios: re-ofrece los de la lista |
 | Se ocupó | `409` | `{ "error": {"code":"slot_taken", …}, "slots": [alternativas frescas YA registradas como nueva oferta] }` | Discúlpate y ofrece esas; **no** hubo cita |
+| Ya tiene una cita | `409` | `{ "error": {"code":"already_booked", …}, "slots": [], "existing": {"bookingId","startUtc","label"} }` | **No** agendes otra encima: dile cuál tiene (`existing.label`) y, si quiere cambiarla, usa `PATCH`. (Añadido en 0111; aditivo) |
 | Sin conversación | `404` | `{ "error": {"code":"not_found"} }` | — |
 | Payload inválido | `422` | `{ "error": {"code":"invalid_body"} }` | — |
 
 **Garantías**: (1) un `409` NUNCA deja cita creada — si recibes 409 no
 confirmes nada; (2) las alternativas del `slot_taken` ya son la oferta vigente:
-puedes reservar una de inmediato; (3) reservar dos veces el mismo instante para
-la misma conversación no duplica — la segunda recibe `409` porque el hueco lo
-ocupa la primera; (4) la atomicidad es de base de datos: dos confirmaciones
+puedes reservar una de inmediato; (3) **un contacto nunca tiene dos citas vigentes por esta
+superficie**: pedir OTRO instante teniendo una cita vigente a futuro responde
+`409 already_booked` (cuentan solo las `agendada` desde ahora, del mismo mundo
+real/prueba; las canceladas, realizadas, no-show y ya empezadas no), y pedir el
+MISMO instante en que ya tiene cita es un reintento idempotente: `201` con la cita
+que ya existe, sin crear otra ni avisar de nuevo (sirve aunque la oferta ya se
+haya consumido). Las citas que agenda una persona del equipo no pasan por esta regla;
+(3b) una oferta **caduca**: a las 24 h, con el horario ya pasado o dentro del aviso
+mínimo, o si el servicio u oferta para el que se calculó se desactivó o se archivó
+— después de eso se responde `409 slot_not_offered` y hay que volver a ofrecer; (4) la atomicidad es de base de datos: dos confirmaciones
 concurrentes jamás producen dos citas activas en el mismo instante.
 
 ### `PATCH /api/bot/bookings`
@@ -213,6 +221,12 @@ humano (incidente real del fork).
   conserva (misma reunión, movida).
 - `404 not_found` (sin cita activa) · `409 slot_not_offered`/`slot_taken` (con
   `slots`) · `422 invalid_body`.
+
+> El **agente incluido** no usa esta ruta: mueve la cita con la acción
+> `reschedule_booking` (`rescheduleForAgent`, más estricta: exactamente una cita
+> vigente —con dos o más, traspaso—, oferta calculada para ESA cita, y como
+> máximo 2 movimientos del agente por cita, `booking.agent_reschedules`). El
+> `PATCH` del bot externo conserva su comportamiento.
 
 **Cancelar por esta superficie NO existe en v1**: esa decisión es del dueño —
 el camino es handoff.

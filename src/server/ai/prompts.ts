@@ -164,7 +164,9 @@ export function buildAgentSystemPrompt(input: {
   const agendaLines = input.agenda
     ? [
         '- {"action":"offer_slots","reply":"...","itemId":"<opcional>"} — ofrecer horarios para agendar (reply es solo la frase de entrada; los horarios los pone el sistema).',
-        '- {"action":"book_slot","startUtc":"<uno de los horarios que el sistema ofreció, en ISO UTC>","reply":"..."} — agendar el horario que el cliente eligió.',
+        '- {"action":"book_slot","startUtc":"<uno de los horarios que el sistema ofreció, en ISO UTC>","reply":"...","itemId":"<opcional>"} — agendar el horario que el cliente eligió.',
+        '- {"action":"offer_slots","reschedule":true,"reply":"..."} — ofrecer horarios para MOVER la cita que el cliente ya tiene (el sistema usa su servicio y duración).',
+        '- {"action":"reschedule_booking","startUtc":"<uno de los horarios ofrecidos para mover la cita, en ISO UTC>","reply":"..."} — mover la cita al horario que el cliente eligió.',
       ]
     : [];
   // Los nombres los escribe el dueño; se aplanan a una línea, igual que el texto del anuncio.
@@ -195,7 +197,13 @@ ${renderCatalogIndex(indice)}`
               '- Si el cliente pide atenderse con alguien en concreto, añade su "staffId" a offer_slots y a book_slot. Si no pide a nadie, NO lo pongas: el sistema asigna a quien esté libre.',
             ]
           : []),
-        "- Si el cliente quiere CANCELAR una cita → handoff: esa decisión no es tuya.",
+        '- Si el cliente quiere CAMBIAR o MOVER su cita (la FICHA dice que tiene una vigente): offer_slots con "reschedule":true y, cuando elija, reschedule_booking con ese horario. NUNCA uses book_slot para mover una cita ni agendes una segunda encima: el sistema lo rechaza. Si el sistema dice que lo toma una persona, no insistas.',
+        ...(indice
+          ? [
+              '- En book_slot pon también el "itemId" del servicio que el cliente quiere si lo mencionó en este turno: si los horarios se ofrecieron para otro, el sistema vuelve a ofrecer en vez de agendar el equivocado.',
+            ]
+          : []),
+        "- Si el cliente quiere CANCELAR una cita → handoff: esa decisión no es tuya (si lo pide por un problema de horario, antes puedes ofrecerle moverla).",
       ]
     : [];
 

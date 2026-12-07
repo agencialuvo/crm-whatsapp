@@ -39,6 +39,13 @@ import { notify } from "@/server/notifications/service";
 import { requestCalendarSync } from "@/server/agenda/calendar-sync/sync";
 import { shortClientName } from "@/server/agenda/calendar-sync/event";
 import { getGoogleConnectionInfo } from "@/server/agenda/connectors/google-credentials";
+import { citasDelContacto } from "@/server/agenda/citas-contacto";
+import {
+  decidirDuplicado,
+  decidirReprogramar,
+  ofertaSirveParaCita,
+  type VeredictoDuplicado,
+} from "@/lib/agent/agenda-guard";
 
 /**
  * 015 — Ciclo de vida de la cita y las dos reglas INNEGOCIABLES:
@@ -62,7 +69,16 @@ export type BookingErrorCode =
   | "not_found"
   | "invalid"
   /** Paso 4: un bloqueo traído de Google Calendar; se cambia allí, no en Vocero. */
-  | "external_block";
+  | "external_block"
+  /** D6 — El contacto ya tiene una cita vigente: el agente (y el bot) no agendan una segunda. `existing` la describe. */
+  | "already_booked"
+  /** D6 — Al reprogramar, el contacto tiene dos o más citas vigentes: lo decide una persona (handoff). */
+  | "ambiguous_booking"
+  /** D3 — El agente ya movió esta cita el máximo de veces: lo decide una persona (handoff). */
+  | "reschedule_limit";
+
+/** La cita que ya tiene el contacto (en `already_booked`). */
+export type ExistingBooking = { bookingId: string; startUtc: string; label: string };
 
 export class BookingError extends Error {
   code: BookingErrorCode;
@@ -72,16 +88,20 @@ export class BookingError extends Error {
    * es lo que sí se había ofrecido.
    */
   slots: OfferedSlot[];
+  /** Solo en `already_booked`: la cita vigente que ya tiene. */
+  existing?: ExistingBooking;
 
   constructor(
     code: BookingErrorCode,
     message: string,
-    slots: OfferedSlot[] = []
+    slots: OfferedSlot[] = [],
+    existing?: ExistingBooking
   ) {
     super(message);
     this.name = "BookingError";
     this.code = code;
     this.slots = slots;
+    this.existing = existing;
   }
 }
 
@@ -159,6 +179,19 @@ export async function createSessionBooking(input: {
     throw new BookingError("invalid", "La cita necesita un contacto");
   }
   contactName = await getContactName(input.organizationId, contactId);
+  const ahora = input.now ?? new Date();
+
+  // D6 — Quien agenda solo (agente y bot, `source: "ai"`) no duplica: si el contacto ya tiene una cita vigente, la
+  // segunda no se crea. Pedir el MISMO instante es un reintento (idempotente: devuelve la existente, sin avisos);
+  // otro horario es `already_booked`. Va ANTES de mirar la oferta: tras reservar la oferta se borra, y un reintento
+  // no debe terminar en «ese horario no se ofreció». Las reservas del operador (`manual`) no pasan por aquí.
+  if (input.source === "ai") {
+    const previas = await citasDelContacto(db, input.organizationId, contactId, ahora, isTest);
+    const veredicto = decidirDuplicado(previas, input.startUtc, ahora, isTest);
+    if (veredicto.tipo !== "libre") {
+      return await resolverDuplicado(veredicto, previas, settings, input.organizationId, input.conversationId);
+    }
+  }
 
   // REGLA 1: solo se reserva lo que se ofreció.
   if (input.requireOffer) {
@@ -168,7 +201,7 @@ export async function createSessionBooking(input: {
         "Se necesita la conversación para validar la oferta"
       );
     }
-    const offers = await getOffers(input.organizationId, input.conversationId);
+    const offers = await getOffers(input.organizationId, input.conversationId, ahora);
     const offered = findOffered(offers, input.startUtc);
     if (!offered) {
       throw new BookingError(
@@ -228,6 +261,13 @@ export async function createSessionBooking(input: {
   // (23505: alguien que no pasa por aquí ocupó ese instante), se prueba con el siguiente libre.
   const outcome = await db.transaction(async (tx) => {
     await lockAgenda(tx, input.organizationId);
+    // D6 — Otra vez, ya con el candado: dos «book_slot» simultáneos del mismo contacto pasan uno tras otro y el
+    // segundo ve la cita del primero.
+    if (input.source === "ai") {
+      const previas = await citasDelContacto(tx, input.organizationId, contactId, ahora, isTest);
+      const veredicto = decidirDuplicado(previas, input.startUtc, ahora, isTest);
+      if (veredicto.tipo !== "libre") return { slot: null, booking: null, duplicado: { veredicto, previas } };
+    }
     const slot = await findSlot(input.organizationId, input.startUtc, {
       ...target,
       now: input.now,
@@ -271,6 +311,10 @@ export async function createSessionBooking(input: {
     return { slot, booking: null };
   });
 
+  if (outcome.duplicado) {
+    const { veredicto, previas } = outcome.duplicado;
+    return await resolverDuplicado(veredicto, previas, settings, input.organizationId, input.conversationId);
+  }
   if (!outcome.slot) {
     throw new BookingError(
       "slot_taken",
@@ -348,6 +392,30 @@ export async function createSessionBooking(input: {
   };
 }
 
+/**
+ * D6 — El contacto ya tiene cita. Mismo instante → es un reintento: se devuelve la cita que ya existe como si se
+ * acabara de crear (sin avisos ni efectos nuevos) y se limpia la oferta. Otro horario → `already_booked`.
+ */
+async function resolverDuplicado(
+  veredicto: Exclude<VeredictoDuplicado, { tipo: "libre" }>,
+  previas: BookingRow[],
+  settings: CalendarSettings,
+  organizationId: string,
+  conversationId?: string | null
+): Promise<BookingResult> {
+  const row = previas.find((b) => b.id === veredicto.cita.id)!;
+  const label = labelInTz(row.scheduledAt.toISOString(), settings.timezone);
+  if (veredicto.tipo === "otra_cita") {
+    throw new BookingError("already_booked", "Este contacto ya tiene una cita vigente", [], {
+      bookingId: row.id,
+      startUtc: row.scheduledAt.toISOString(),
+      label,
+    });
+  }
+  if (conversationId) await clearOffers(organizationId, conversationId).catch(() => {});
+  return { booking: row, meetingLink: row.meetingLink, linkPending: row.linkPending, label };
+}
+
 /** A dónde lleva el aviso de una cita: la agenda de ese día, con la cita abierta. */
 function bookingLink(startUtc: string | Date, timezone: string, bookingId: string): string {
   const day = dayIsoInTz(new Date(startUtc), timezone);
@@ -398,6 +466,8 @@ export async function rescheduleBooking(input: {
   /** Con quién, si se pide a alguien concreto; sin él se conserva el profesional si sigue libre. */
   staffId?: string | null;
   now?: Date;
+  /** D3 — La mueve el agente de IA: suma una reprogramación (`booking.agent_reschedules`) en el mismo UPDATE. */
+  byAgent?: boolean;
 }): Promise<BookingResult> {
   const db = getDb();
   const booking = await getOwnBooking(input.organizationId, input.bookingId);
@@ -458,6 +528,7 @@ export async function rescheduleBooking(input: {
               // Mejora 1: la hora nueva ya se validó libre (también de lo ocupado en Google).
               googleConflictStart: null,
               googleConflictEnd: null,
+              ...(input.byAgent && { agentReschedules: sql`${schema.booking.agentReschedules} + 1` }),
               updatedAt: new Date(),
             })
             .where(eq(schema.booking.id, booking.id))
@@ -585,6 +656,98 @@ export async function rescheduleForConversation(input: {
     now: input.now,
   });
   await clearOffers(input.organizationId, input.conversationId).catch(() => {});
+  return result;
+}
+
+/**
+ * Reprogramar PARA EL AGENTE DE IA (`reschedule_booking`). Más estricta que `rescheduleForConversation` (la del bot
+ * externo, que no cambia):
+ *  - el contacto tiene que tener EXACTAMENTE una cita vigente: sin ninguna → `not_found`; dos o más →
+ *    `ambiguous_booking` (D6: lo decide una persona);
+ *  - pedir el instante en que la cita ya está es un reintento: se devuelve tal cual, sin contarla (idempotente);
+ *  - el agente mueve la misma cita como máximo `MAX_REPROGRAMACIONES_AGENTE` veces (D3): después, `reschedule_limit`;
+ *  - el instante tiene que ser uno de los ofrecidos a ESTA conversación y la oferta tiene que haberse calculado para
+ *    esta cita (mismo servicio u oferta y duración): si no, `slot_not_offered` y se re-ofrece;
+ *  - el hueco se vuelve a validar al mover (`rescheduleBooking`: duración real, profesional, índice único).
+ */
+export async function rescheduleForAgent(input: {
+  organizationId: string;
+  conversationId: string;
+  startUtc: string;
+  now?: Date;
+}): Promise<BookingResult> {
+  const db = getDb();
+  const now = input.now ?? new Date();
+  if (Number.isNaN(Date.parse(input.startUtc))) throw new BookingError("invalid", "Instante inválido");
+
+  const convRows = await db
+    .select({ contactId: schema.conversation.contactId, isTest: schema.conversation.isTest })
+    .from(schema.conversation)
+    .where(
+      scoped(
+        schema.conversation.organizationId,
+        input.organizationId,
+        eq(schema.conversation.id, input.conversationId)
+      )
+    )
+    .limit(1);
+  const conv = convRows[0];
+  if (!conv) throw new BookingError("not_found", "Conversación no encontrada");
+
+  const rows = await citasDelContacto(db, input.organizationId, conv.contactId, now, conv.isTest);
+  const veredicto = decidirReprogramar(rows, now, conv.isTest);
+  if (veredicto.tipo === "sin_cita") throw new BookingError("not_found", "No hay una cita vigente que mover");
+  if (veredicto.tipo === "ambigua") {
+    throw new BookingError("ambiguous_booking", "Hay más de una cita vigente: lo decide una persona");
+  }
+  const actual = rows.find((b) => b.id === veredicto.cita.id)!;
+  const settings = await getSettings(input.organizationId);
+
+  // Reintento: ya está en ese instante.
+  if (actual.scheduledAt.getTime() === Date.parse(input.startUtc)) {
+    await clearOffers(input.organizationId, input.conversationId).catch(() => {});
+    return {
+      booking: actual,
+      meetingLink: actual.meetingLink,
+      linkPending: actual.linkPending,
+      label: labelInTz(actual.scheduledAt.toISOString(), settings.timezone),
+    };
+  }
+  if (veredicto.tipo === "limite") {
+    throw new BookingError("reschedule_limit", "El agente ya movió esta cita el máximo de veces");
+  }
+
+  const offers = await getOffers(input.organizationId, input.conversationId, now);
+  const offered = findOffered(offers, input.startUtc);
+  if (!offered) {
+    throw new BookingError("slot_not_offered", "Ese horario no se ofreció en esta conversación", offers);
+  }
+  const ofrecida = offerTargetOf(offered);
+  if (!ofertaSirveParaCita(ofrecida, actual)) {
+    throw new BookingError("slot_not_offered", "Ese horario se ofreció para otra cita", offers);
+  }
+
+  const result = await rescheduleBooking({
+    organizationId: input.organizationId,
+    bookingId: actual.id,
+    startUtc: input.startUtc,
+    // Con quién se ofreció, si se pidió; si no, se conserva quien la tenía (o cualquiera libre).
+    staffId: ofrecida?.staffId ?? null,
+    now: input.now,
+    byAgent: true,
+  });
+  await clearOffers(input.organizationId, input.conversationId).catch(() => {});
+
+  // Como al agendar: el equipo se entera de lo que mueve el agente (las pruebas no cuentan).
+  if (!conv.isTest) {
+    const nombre = await getContactName(input.organizationId, conv.contactId);
+    await notify(input.organizationId, {
+      title: "Cita reprogramada por el agente",
+      message: `${nombre} · de ${labelInTz(actual.scheduledAt.toISOString(), settings.timezone)} a ${result.label}`,
+      category: "cita",
+      link: bookingLink(result.booking.scheduledAt, settings.timezone, result.booking.id),
+    });
+  }
   return result;
 }
 

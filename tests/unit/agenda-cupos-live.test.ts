@@ -95,11 +95,18 @@ describe.skipIf(!live)("cupos de la agenda contra Postgres", () => {
     return slots.zonedWallClockToUtc(day, hhmm, TZ)!.toISOString();
   }
 
-  /** Reserva como la IA o el bot: sin elegir profesional, salvo que se pida. */
-  function book(startUtc: string, over: Partial<Parameters<typeof agenda.createSessionBooking>[0]> = {}) {
+  /**
+   * Reserva como la IA o el bot: sin elegir profesional, salvo que se pida. Cada reserva es de un contacto NUEVO
+   * (D6: el agente no agenda dos citas vigentes al mismo contacto; aquí se prueban los cupos, no eso).
+   */
+  async function book(startUtc: string, over: Partial<Parameters<typeof agenda.createSessionBooking>[0]> = {}) {
+    const nuevo = over.contactId ?? `ct_cupos_${Math.random().toString(36).slice(2)}`;
+    if (!over.contactId) {
+      await db.insert(schema.contact).values({ id: nuevo, organizationId: org, name: "Cliente", waIdentity: nuevo });
+    }
     return agenda.createSessionBooking({
       organizationId: org,
-      contactId,
+      contactId: nuevo,
       startUtc,
       source: "ai",
       requireOffer: false,
@@ -254,17 +261,22 @@ describe.skipIf(!live)("cupos de la agenda contra Postgres", () => {
   });
 
   it("la IA: ofrecer y reservar «con Beto» por la conversación", async () => {
-    const turn = await agent.offerSlots({ organizationId: org, conversationId: convId, staffId: BETO });
+    // Un cliente nuevo: el agente no agenda a quien ya tiene una cita vigente (D6).
+    const ctBeto = `ct_beto_${tag}`;
+    const convBeto = `cv_beto_${tag}`;
+    await db.insert(schema.contact).values({ id: ctBeto, organizationId: org, name: "Cliente Beto", waIdentity: ctBeto });
+    await db.insert(schema.conversation).values({ id: convBeto, organizationId: org, contactId: ctBeto });
+    const turn = await agent.offerSlots({ organizationId: org, conversationId: convBeto, staffId: BETO });
     expect(turn.ok).toBe(true);
     const offers = await db
       .select({ startUtc: schema.offeredSlot.startUtc })
       .from(schema.offeredSlot)
-      .where(and(eq(schema.offeredSlot.organizationId, org), eq(schema.offeredSlot.conversationId, convId)));
+      .where(and(eq(schema.offeredSlot.organizationId, org), eq(schema.offeredSlot.conversationId, convBeto)));
     expect(offers.length).toBeGreaterThan(0);
     const pick = offers[0]!.startUtc;
     const booked = await agent.bookSlot({
       organizationId: org,
-      conversationId: convId,
+      conversationId: convBeto,
       startUtc: pick instanceof Date ? pick.toISOString() : String(pick),
       staffId: BETO,
     });
@@ -272,7 +284,7 @@ describe.skipIf(!live)("cupos de la agenda contra Postgres", () => {
     const [row] = await db
       .select({ staffId: schema.booking.staffId })
       .from(schema.booking)
-      .where(and(eq(schema.booking.organizationId, org), eq(schema.booking.conversationId, convId)));
+      .where(and(eq(schema.booking.organizationId, org), eq(schema.booking.conversationId, convBeto)));
     expect(row!.staffId).toBe(BETO);
   });
 });

@@ -33,7 +33,7 @@ import {
   quedanDebidos,
 } from "@/server/ai/orden-turno";
 import { agendaEnabled } from "@/server/agenda/flag";
-import { bookSlot, offerSlots } from "@/server/agenda/agent";
+import { bookSlot, offerSlots, rescheduleSlot } from "@/server/agenda/agent";
 import { bookableStaff } from "@/server/agenda/availability";
 import { getOffers, mapaDeHuecosParaModelo } from "@/server/agenda/offers";
 import { salonEnabled } from "@/server/business/flag";
@@ -698,7 +698,7 @@ async function ejecutarAccion(
 
   // 015 — Agenda. Un fallo del motor degrada el turno (el agente responde sin
   // agendar), nunca lo tumba: quedarse callado es peor que no agendar.
-  if (action.action === "offer_slots" || action.action === "book_slot") {
+  if (action.action === "offer_slots" || action.action === "book_slot" || action.action === "reschedule_booking") {
     if (!agenda) {
       action = degradeAction(action);
     } else {
@@ -706,31 +706,55 @@ async function ejecutarAccion(
         // «Con Ana»: solo un id que el sistema le dio; uno inventado se ignora (atiende quien esté libre).
         const pedido = "staffId" in action ? action.staffId : undefined;
         const staffId = pedido && equipoAgenda.some((m) => m.id === pedido) ? pedido : undefined;
+        // D7 — El servicio u oferta que el modelo nombró al RESERVAR (solo referencias del índice de este turno).
+        const itemPedido =
+          action.action === "book_slot" && action.itemId ? findCatalogItem(indice.items, action.itemId) : undefined;
         const turn =
-          action.action === "offer_slots"
-            ? await offerSlots({
-                organizationId,
-                conversationId,
-                intro: action.reply,
-                // Etapa 2.2 — Se ofrece lo que cabe ENTERO para lo que se agenda (su duración real y quién lo da):
-                // el que nombró el modelo, o el del anuncio. La oferta lo recuerda y la reserva usa exactamente eso.
-                ...chooseBookingTarget({
-                  adFlow,
-                  itemRef: "itemId" in action ? action.itemId : undefined,
-                  items: indice.items,
-                }),
-                staffId,
-              })
-            : await bookSlot({
+          action.action === "reschedule_booking"
+            ? await rescheduleSlot({
                 organizationId,
                 conversationId,
                 startUtc: action.startUtc,
                 confirmation: action.reply,
-                // Respaldo para una oferta sin objetivo guardado (anterior a la 0105): el del anuncio. Si la
-                // oferta lo guardó, `createSessionBooking` reserva con el suyo (servicio, duración y profesional).
-                ...bookingTargetOf(adFlow),
-                staffId,
-              });
+              })
+            : action.action === "offer_slots"
+              ? await offerSlots({
+                  organizationId,
+                  conversationId,
+                  intro: action.reply,
+                  // Etapa 2.2 — Se ofrece lo que cabe ENTERO para lo que se agenda (su duración real y quién lo da):
+                  // el que nombró el modelo, o el del anuncio. La oferta lo recuerda y la reserva usa exactamente eso.
+                  ...chooseBookingTarget({
+                    adFlow,
+                    itemRef: action.itemId,
+                    items: indice.items,
+                  }),
+                  staffId,
+                  // Mover la cita vigente: el objetivo sale de esa cita, no del modelo ni del anuncio.
+                  reschedule: action.reschedule === true,
+                })
+              : await bookSlot({
+                  organizationId,
+                  conversationId,
+                  startUtc: action.startUtc,
+                  confirmation: action.reply,
+                  // Respaldo para una oferta sin objetivo guardado (anterior a la 0105): el del anuncio. Si la
+                  // oferta lo guardó, `createSessionBooking` reserva con el suyo (servicio, duración y profesional).
+                  ...bookingTargetOf(adFlow),
+                  staffId,
+                  pedido: itemPedido
+                    ? {
+                        ...(itemPedido.kind === "service" ? { serviceId: itemPedido.id } : { comboId: itemPedido.id }),
+                        ...(itemPedido.durationMinutes ? { durationMinutes: itemPedido.durationMinutes } : {}),
+                      }
+                    : undefined,
+                });
+        // Más de una cita vigente, o la cita ya se movió el máximo de veces: se avisa y lo toma una persona.
+        if (turn.handoff) {
+          await entregar(turn.text, { traspasarSiFalla: false });
+          await applyHandoff(conversationId, organizationId, "modelo");
+          return;
+        }
         await entregar(turn.text);
         if (turn.ok) {
           publish(organizationId, {
