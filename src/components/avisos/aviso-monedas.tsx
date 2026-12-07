@@ -20,7 +20,7 @@ export function AvisoMonedasBanner({ aviso, puedeConfigurar }: { aviso: AvisoMon
       <span className="min-w-0 flex-1">{aviso.mensaje}</span>
       {puedeConfigurar ? (
         <Link href="/ajustes/monedas" className="shrink-0 font-medium underline underline-offset-2">
-          Ver mis monedas →
+          Cómo recargar →
         </Link>
       ) : (
         <span className="shrink-0 text-text-3">Avisa a quien administra tu cuenta.</span>

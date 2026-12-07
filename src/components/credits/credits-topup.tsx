@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatCoins, formatCoinsLabel, pricePerCoinCents } from "@/lib/credits";
+import { MANUAL_RECHARGE, type ContactLink } from "@/lib/credits-badge";
 import {
   checkoutConfig,
   CULQI_CHECKOUT_SRC,
@@ -64,7 +65,7 @@ function loadCulqi(): Promise<CulqiCheckoutCtor> {
   });
 }
 
-export function CreditsTopup({ canBuy, gatewayReady }: { canBuy: boolean; gatewayReady: boolean }) {
+export function CreditsTopup({ canBuy, gatewayReady, contact = null }: { canBuy: boolean; gatewayReady: boolean; contact?: ContactLink | null }) {
   const router = useRouter();
   const [packs, setPacks] = useState<PublicPackDto[] | null>(null);
   const [packsError, setPacksError] = useState(false);
@@ -198,18 +199,21 @@ export function CreditsTopup({ canBuy, gatewayReady }: { canBuy: boolean; gatewa
         <p className="text-sm text-text-3">Las recargas no vencen y se usan cuando se acaba la cuota de tu plan.</p>
       </div>
 
-      {!gatewayReady && <Notice tone="neutral" testId="topup-unavailable" title="Las recargas no están disponibles por ahora" text="Vuelve a intentarlo más tarde." />}
+      {!gatewayReady && <ManualRecharge contact={contact} />}
       {gatewayReady && !canBuy && <Notice tone="neutral" testId="topup-owner-only" title="Solo el dueño de la cuenta puede comprar recargas" text="Pídele que haga la compra." />}
       {error && <Notice tone="danger" testId="topup-error" title="No se pudo completar" text={error} />}
       {view && view.title && <StatusBanner view={view} units={topup?.units} newTotal={newTotal} onVerify={() => setPollKey((k) => k + 1)} />}
 
-      <div className="max-w-xs" data-testid="topup-phone-field">
-        <label className="kicker mb-1 block" htmlFor="topup-phone">Tu teléfono (con código de país)</label>
-        <Input id="topup-phone" inputMode="tel" autoComplete="tel" value={phoneText} maxLength={20} onChange={(e) => setPhoneText(e.target.value)} placeholder="51999888777" aria-invalid={phoneText !== "" && !phone} />
-        <p className="mt-1 text-xs text-text-3">Culqi lo pide para registrar el pago.</p>
-      </div>
+      {/* El teléfono es de Culqi: sin la pasarela (recarga manual) no se pide. */}
+      {gatewayReady && (
+        <div className="max-w-xs" data-testid="topup-phone-field">
+          <label className="kicker mb-1 block" htmlFor="topup-phone">Tu teléfono (con código de país)</label>
+          <Input id="topup-phone" inputMode="tel" autoComplete="tel" value={phoneText} maxLength={20} onChange={(e) => setPhoneText(e.target.value)} placeholder="51999888777" aria-invalid={phoneText !== "" && !phone} />
+          <p className="mt-1 text-xs text-text-3">Culqi lo pide para registrar el pago.</p>
+        </div>
+      )}
 
-      <PackGrid packs={packs} failed={packsError} disabled={!canBuy || !gatewayReady} busyId={busyPack} onBuy={(p) => void buy(p)} onRetry={() => void loadPacks()} />
+      <PackGrid packs={packs} failed={packsError} disabled={!canBuy || !gatewayReady} reference={!gatewayReady} busyId={busyPack} onBuy={(p) => void buy(p)} onRetry={() => void loadPacks()} />
     </section>
   );
 }
@@ -218,6 +222,7 @@ export function PackGrid({
   packs,
   failed,
   disabled,
+  reference = false,
   busyId,
   onBuy,
   onRetry,
@@ -225,6 +230,8 @@ export function PackGrid({
   packs: PublicPackDto[] | null;
   failed: boolean;
   disabled: boolean;
+  /** Recarga manual: los paquetes se muestran solo como referencia, sin botón de compra. */
+  reference?: boolean;
   busyId: string | null;
   onBuy: (p: PublicPackDto) => void;
   onRetry: () => void;
@@ -252,12 +259,35 @@ export function PackGrid({
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-lg font-semibold tabular-nums">{formatMoneyCents(p.priceCents, p.currency, "es-PE")}</span>
-            <Button size="sm" disabled={disabled || busyId !== null} onClick={() => onBuy(p)} data-testid="buy-pack">
-              {busyId === p.id ? "Abriendo…" : "Comprar"}
-            </Button>
+            {!reference && (
+              <Button size="sm" disabled={disabled || busyId !== null} onClick={() => onBuy(p)} data-testid="buy-pack">
+                {busyId === p.id ? "Abriendo…" : "Comprar"}
+              </Button>
+            )}
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Sin Culqi: cómo se recarga a mano. Con `CREDITS_CONTACT_URL` válido, un botón; si no, la indicación a secas. */
+export function ManualRecharge({ contact }: { contact: ContactLink | null }) {
+  return (
+    <div className="rounded-md border bg-subtle px-3 py-3 text-sm" data-testid="topup-manual">
+      <p className="font-medium">{MANUAL_RECHARGE.title}</p>
+      <p className="mt-0.5 text-text-2">{contact ? MANUAL_RECHARGE.text : MANUAL_RECHARGE.noContact}</p>
+      {contact && (
+        <a
+          href={contact.href}
+          target={contact.kind === "mail" ? undefined : "_blank"}
+          rel="noopener noreferrer"
+          className="mt-2 inline-flex h-8 items-center rounded-md border bg-card px-3 text-[13px] font-medium hover:bg-accent"
+          data-testid="topup-contact"
+        >
+          {contact.label}
+        </a>
+      )}
     </div>
   );
 }

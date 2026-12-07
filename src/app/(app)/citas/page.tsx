@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { BookingsClient } from "@/components/bookings/bookings-client";
 import { BoardClient } from "@/components/negocio/board-client";
-import { NotificationBell } from "@/components/notifications/notification-bell";
+import { HeaderTools } from "@/components/header-tools";
 import { CitasViewBar, type CitasTab } from "@/components/negocio/citas-tabs";
 import { PAGE_CONTAINER_PADDED } from "@/lib/page-container";
 import { canConfigure } from "@/lib/auth/roles";
@@ -96,7 +96,7 @@ export default async function BookingsPage({
           2.ª fila: el selector de vista y el buscador. Después, el contenido. */}
       <header className="flex items-center justify-between gap-3 border-b px-4 py-3 sm:px-6 sm:py-4">
         <h2 className="text-[17px] font-bold tracking-tight">Citas</h2>
-        <NotificationBell />
+        <HeaderTools />
       </header>
       {/* Sin línea debajo, como en Servicios: la barra ya es parte del contenido. */}
       <div className="px-4 pt-4 sm:px-6 sm:pt-6">

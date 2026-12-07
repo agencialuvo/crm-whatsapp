@@ -62,6 +62,6 @@ export function noCreditMessage(costs: TemplateCosts, category: string | null | 
   const cost = templateCostLabel(costs, category);
   return (
     `No tienes monedas suficientes para enviar esta plantilla${cost ? ` (cuesta ${cost})` : ""}. ` +
-    "Los mensajes de texto dentro de las 24 h siguen funcionando. Recarga o espera la renovación de tu plan."
+    "Los mensajes de texto dentro de las 24 h siguen funcionando. Pide una recarga a quien administra tu cuenta o espera la renovación de tu plan."
   );
 }

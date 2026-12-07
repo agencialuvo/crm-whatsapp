@@ -1,7 +1,7 @@
 import { canConfigure } from "@/lib/auth/roles";
 import { getSessionOrNull } from "@/lib/auth/session";
 import { getSectorSetup } from "@/server/business/sector-setup";
-import { NotificationBell } from "@/components/notifications/notification-bell";
+import { HeaderTools } from "@/components/header-tools";
 import { SettingsNav } from "@/components/settings/settings-nav";
 import { billingEnabled } from "@/lib/mercadopago/config";
 import { agendaEnabled } from "@/server/agenda/flag";
@@ -29,7 +29,7 @@ export default async function SettingsLayout({
     <div className="flex h-full flex-col">
       <header className="flex items-center justify-between gap-3 border-b px-4 py-3 sm:px-6 sm:py-4">
         <h2 className="text-[17px] font-bold tracking-tight">Configuración</h2>
-        <NotificationBell />
+        <HeaderTools />
       </header>
       {/* En móvil las pestañas van arriba (en fila), no como columna lateral. */}
       <div className="flex min-h-0 flex-1 flex-col sm:flex-row">

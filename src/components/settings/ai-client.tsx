@@ -63,7 +63,7 @@ const BADGE_DE_ESTADO: Record<AiStatus, "success" | "warning" | "destructive"> =
   paused_invalid_token: "destructive",
 };
 
-export function AiClient() {
+export function AiClient({ monedas = false }: { monedas?: boolean }) {
   const [vista, setVista] = useState<Vista | null>(null);
   const [provider, setProvider] = useState<AiProviderId>("openrouter");
   const [baseUrl, setBaseUrl] = useState("");
@@ -282,6 +282,8 @@ export function AiClient() {
             </p>
           )}
 
+          {monedas && vista && vista.origen !== null && <NotaMonedas origen={vista.origen} />}
+
           <AyudaLlave provider={provider} />
 
           <form onSubmit={guardar} className="space-y-3">
@@ -454,6 +456,23 @@ function EstadoGuardado({ cred, vista }: { cred: Credencial; vista: Vista }) {
         </p>
       )}
     </div>
+  );
+}
+
+/**
+ * Con las monedas encendidas: quién paga cada respuesta del agente. Con la llave de la plataforma (la del entorno,
+ * `OPENROUTER_API_TOKEN`), cada respuesta del agente consume monedas; con una llave propia de la organización, no:
+ * el consumo se cobra en la cuenta del proveedor de esa llave y las monedas solo lo miden.
+ */
+function NotaMonedas({ origen }: { origen: Vista["origen"] }) {
+  const propia = origen === "org";
+  return (
+    <p className="rounded-md border bg-subtle px-3 py-2 text-sm text-muted-foreground" data-testid="ai-monedas-note">
+      <b className="text-foreground">Monedas:</b>{" "}
+      {propia
+        ? "tu agente usa tu propia llave, así que sus respuestas no gastan monedas (el consumo se cobra en la cuenta de tu proveedor). Las plantillas de WhatsApp sí las usan."
+        : "tu agente usa la llave de la plataforma, así que cada respuesta suya gasta monedas. Si guardas aquí tu propia llave, sus respuestas dejan de gastarlas. Las plantillas de WhatsApp siempre las usan."}
+    </p>
   );
 }
 

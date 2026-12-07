@@ -332,7 +332,8 @@ function OperatorDialog({ organizationId, onClose, onChanged }: { organizationId
               <Button
                 size="sm"
                 variant={a?.cutEnabled ? "outline" : "destructive"}
-                disabled={saving || !detail.enabled}
+                disabled={saving || !detail.enabled || !a}
+                title={!a ? "Primero la organización necesita su cuenta (un ajuste o su primera cuota)" : undefined}
                 onClick={() => void toggleCut()}
                 data-testid="toggle-cut"
               >
@@ -342,6 +343,11 @@ function OperatorDialog({ organizationId, onClose, onChanged }: { organizationId
 
             <section className="mt-4 space-y-3 rounded-lg border p-3" data-testid="operator-adjust">
               <p className="font-semibold">Ajuste manual</p>
+              {!a && (
+                <p className="text-sm text-text-3" data-testid="adjust-creates-account">
+                  Sin cuenta todavía: tu primer ajuste la crea. Para asignar monedas a mano usa «Recargas» (no vencen).
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="kicker mb-1 block" htmlFor="adj-bucket">

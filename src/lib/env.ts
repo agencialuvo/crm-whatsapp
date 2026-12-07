@@ -100,6 +100,8 @@ export const envSchema = z.object({
   MP_WEBHOOK_SECRET: z.string().optional(),
   MP_API_BASE: z.string().optional(),
   // Monedas 5.4 — recargas con Culqi. Se leen en src/lib/culqi/config.ts. Apagado por defecto (CULQI=on para encender).
+  // Cómo pedir una recarga a mano (https, http o mailto) mientras CULQI esté apagado. Ver src/lib/credits-badge.ts.
+  CREDITS_CONTACT_URL: z.string().optional(),
   CULQI: z.string().optional(),
   CULQI_SECRET_KEY: z.string().optional(),
   CULQI_PUBLIC_KEY: z.string().optional(),

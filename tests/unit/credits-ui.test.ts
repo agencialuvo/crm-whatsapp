@@ -93,7 +93,56 @@ describe("creditSummary", () => {
   });
 });
 
+describe("creditBadge (el indicador de la cabecera)", () => {
+  it("apagadas las monedas: `enabled: false` sin consultar nada", async () => {
+    gate.enabled = false;
+    const { creditBadge } = await import("@/server/saas/credits-summary");
+    expect(await creditBadge("org_1")).toEqual({ enabled: false });
+  });
+
+  it("sin cuenta: habilitado pero `metered: false` (no crea la cuenta)", async () => {
+    gate.balance = null;
+    const { creditBadge } = await import("@/server/saas/credits-summary");
+    expect(await creditBadge("org_1")).toMatchObject({ enabled: true, metered: false, total: 0, cutEnabled: false });
+  });
+
+  it("modo sombra: saldo total y sin costo de turno (no hace falta); con corte, el costo del turno", async () => {
+    const { creditBadge } = await import("@/server/saas/credits-summary");
+    expect(await creditBadge("org_1")).toEqual({ enabled: true, metered: true, unlimited: false, total: 1000, cutEnabled: false, turnCost: 0 });
+    gate.balance = bal({ cutEnabled: true });
+    expect(await creditBadge("org_1")).toMatchObject({ cutEnabled: true, turnCost: 100, total: 1000 });
+    gate.balance = bal({ cutEnabled: true, unlimited: true });
+    expect(await creditBadge("org_1")).toMatchObject({ unlimited: true, turnCost: 0 });
+  });
+
+  it("es ligero: no arma el resumen (ni consumo, ni cuota del libro, ni chequeos de corte)", () => {
+    const code = read("src/server/saas/credits-summary.ts");
+    const fn = code.slice(code.indexOf("export async function creditBadge"), code.indexOf("export function creditsContact"));
+    expect(fn).toContain("getCreditBalance(");
+    expect(fn).not.toMatch(/getPeriodSpend|getAlertState|checkCredit|ensureCreditAccount|creditSummary|costs\(/);
+  });
+});
+
 describe("avisoMonedasDe (la franja)", () => {
+  it("atajo: en modo sombra, sin cuenta o sin tope no arma el resumen completo (corre en cada navegación)", async () => {
+    const { avisoMonedasDe } = await import("@/server/saas/credits-summary");
+    for (const b of [bal(), null, bal({ cutEnabled: true, unlimited: true })]) {
+      gate.balance = b;
+      estadoIaDe.mockClear();
+      expect(await avisoMonedasDe("o")).toBeNull();
+      expect(estadoIaDe).not.toHaveBeenCalled();
+    }
+  });
+
+  it("las copias invitan a pedir una recarga, no a un botón que quizá no exista", async () => {
+    gate.balance = bal({ cutEnabled: true, plan: 0, topup: 0, total: 0 });
+    gate.allow = false;
+    const { avisoMonedasDe } = await import("@/server/saas/credits-summary");
+    expect((await avisoMonedasDe("o"))?.mensaje).toContain("Pide una recarga");
+    estadoIaDe.mockResolvedValue({ activa: true, origen: "org", last4: "9999" });
+    expect((await avisoMonedasDe("o"))?.mensaje).toContain("pidas una recarga");
+  });
+
   const sinSaldo = () => {
     gate.balance = bal({ cutEnabled: true, plan: 0, topup: 0, total: 0 });
     gate.allow = false;
@@ -148,6 +197,7 @@ describe("franja «sin monedas»", () => {
     expect(renderToStaticMarkup(createElement(AvisoMonedasBanner, { aviso: null, puedeConfigurar: true }))).toBe("");
     const aviso = { kind: "agent" as const, mensaje: "Tu agente está en pausa" };
     const dueno = renderToStaticMarkup(createElement(AvisoMonedasBanner, { aviso, puedeConfigurar: true }));
+    expect(dueno).toContain("Cómo recargar");
     expect(dueno).toContain('role="status"');
     expect(dueno).toContain("Tu agente está en pausa");
     expect(dueno).toContain('href="/ajustes/monedas"');
@@ -218,6 +268,13 @@ describe("tarjeta «Mis monedas»", () => {
     const h = await html(base({ metered: false }));
     expect(h).toContain('data-state="unmetered"');
     expect(h).toContain("todavía no tiene monedas asignadas");
+    // Sin callejón: dice cómo pedirlas (indicación; con contacto, un enlace).
+    expect(h).toContain("credits-unmetered-help");
+    expect(h).toContain("Pide la recarga a quien administra");
+    const { CreditsCard } = await import("@/components/credits/credits-card");
+    const withContact = renderToStaticMarkup(createElement(CreditsCard, { summary: base({ metered: false }), contact: { href: "mailto:a@x.test", kind: "mail", label: "Escribir por correo" } }));
+    expect(withContact).toContain('href="mailto:a@x.test"');
+    expect(withContact).not.toContain('target="_blank"');
   });
 });
 
@@ -243,6 +300,8 @@ describe("costo de la plantilla y mensaje del 402", () => {
     expect(m).toContain("No tienes monedas suficientes");
     expect(m).toContain("cuesta 3 monedas");
     expect(m).toContain("24 h siguen funcionando");
+    expect(m).toContain("Pide una recarga");
+    expect(m).not.toMatch(/Recarga o espera/);
     expect(m).not.toContain("No se pudo enviar");
     // También por código aunque el estado no sea 402 (el contrato del servidor manda).
     expect(templateSendError(409, { code: "no_credit" }, "x", costs, "utility")).toContain("cuesta 1 moneda");
@@ -304,6 +363,39 @@ describe("Ajustes → Monedas", () => {
     const layout = read("src/app/(app)/layout.tsx");
     expect(layout).toContain("avisoMonedasDe(session.organizationId)");
     expect(layout).toContain("<AvisoMonedasBanner aviso={avisoMonedas} puedeConfigurar={canConfigure(session.role)} />");
+  });
+});
+
+/* ───────── Cabecera y Ajustes → IA ───────── */
+
+describe("cabecera: el indicador va junto a la campanita en las 4 pantallas", () => {
+  it("las pantallas montan HeaderTools (indicador + campanita) y ninguna la campanita sola", () => {
+    for (const f of ["src/app/(app)/ajustes/layout.tsx", "src/app/(app)/citas/page.tsx", "src/components/contacts/contacts-client.tsx", "src/components/negocio/negocio-page.tsx"]) {
+      const code = read(f);
+      expect(code, f).toContain("<HeaderTools />");
+      expect(code, f).not.toContain("<NotificationBell");
+    }
+    const tools = read("src/components/header-tools.tsx");
+    expect(tools.indexOf("<CreditsBadge />")).toBeGreaterThan(-1);
+    expect(tools.indexOf("<CreditsBadge />")).toBeLessThan(tools.indexOf("<NotificationBell />")); // justo ANTES de la campanita
+  });
+
+  it("el indicador solo habla con /api/credits/balance, pide el enlace al servidor y no hace cuentas", () => {
+    const code = read("src/components/credits/credits-badge.tsx");
+    expect(code).toContain('fetch("/api/credits/balance")');
+    expect(code).toContain("badgeView(");
+    expect(code).not.toMatch(/from "@\/server\/|process\.env|\/api\/super-admin/);
+    expect(read("src/lib/credits-badge.ts")).not.toMatch(/process\.env|from "@\/server|from "@\/lib\/db/);
+  });
+});
+
+describe("Ajustes → IA aclara quién paga las respuestas", () => {
+  it("solo con monedas encendidas, según la llave que use el agente", () => {
+    const code = read("src/components/settings/ai-client.tsx");
+    expect(code).toContain("{monedas && vista && vista.origen !== null && <NotaMonedas");
+    expect(code).toContain("cada respuesta suya gasta monedas");
+    expect(code).toContain("sus respuestas no gastan monedas");
+    expect(read("src/app/(app)/ajustes/ia/page.tsx")).toContain("<AiClient monedas={creditsEnabled()} />");
   });
 });
 

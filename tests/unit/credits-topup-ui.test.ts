@@ -88,6 +88,10 @@ describe("lo que se dibuja", () => {
     const { PackGrid } = await import("@/components/credits/credits-topup");
     const out = html(createElement(PackGrid, { ...props, packs, disabled: true }));
     expect((out.match(/ disabled=""/g) ?? []).length).toBe(2);
+    // Recarga manual: los paquetes son solo referencia (precio y monedas), sin botón.
+    const ref = html(createElement(PackGrid, { ...props, packs, disabled: true, reference: true }));
+    expect(ref).not.toContain("buy-pack");
+    expect(ref).toContain("Recarga 500");
     expect(html(createElement(PackGrid, { ...props, packs, busyId: "crk_1" }))).toContain("Abriendo…");
   });
 
@@ -120,14 +124,27 @@ describe("lo que se dibuja", () => {
   it("la sección entera: pasarela apagada y no-dueño muestran su aviso y no dejan comprar", async () => {
     const { CreditsTopup } = await import("@/components/credits/credits-topup");
     const off = html(createElement(CreditsTopup, { canBuy: true, gatewayReady: false }));
-    expect(off).toContain("topup-unavailable");
-    expect(off).toContain("Las recargas no están disponibles por ahora");
+    // Sin Culqi no hay callejón: se explica la recarga manual, sin teléfono de Culqi ni botones de compra.
+    expect(off).toContain("topup-manual");
+    expect(off).toContain("Recarga manual");
+    expect(off).not.toContain("topup-unavailable");
+    expect(off).not.toContain("Las recargas no están disponibles por ahora");
+    expect(off).not.toContain("topup-phone-field");
+    expect(off).not.toContain("buy-pack");
+    expect(off).not.toContain("topup-contact"); // sin CREDITS_CONTACT_URL: solo la indicación
+    expect(off).toContain("Pide la recarga a quien administra");
+    const withContact = html(createElement(CreditsTopup, { canBuy: true, gatewayReady: false, contact: { href: "https://wa.me/51999", kind: "whatsapp", label: "Escribir por WhatsApp" } }));
+    expect(withContact).toContain('data-testid="topup-contact"');
+    expect(withContact).toContain('href="https://wa.me/51999"');
+    expect(withContact).toContain('rel="noopener noreferrer"');
     const member = html(createElement(CreditsTopup, { canBuy: false, gatewayReady: true }));
     expect(member).toContain("topup-owner-only");
-    expect(member).not.toContain("topup-unavailable");
+    expect(member).not.toContain("topup-manual");
+    expect(member).toContain("topup-phone-field");
     const ok = html(createElement(CreditsTopup, { canBuy: true, gatewayReady: true }));
-    expect(ok).not.toContain("topup-unavailable");
+    expect(ok).not.toContain("topup-manual");
     expect(ok).not.toContain("topup-owner-only");
+    expect(ok).toContain("topup-phone-field");
     expect(ok).toContain("Recargar monedas");
   });
 });
@@ -168,6 +185,7 @@ describe("cableado y seguridad", () => {
     expect(page).toContain("canConfigure(session.role)");
     expect(page).toContain('canBuy={session.role === "owner"}');
     expect(page).toContain("gatewayReady={culqiEnabled()}");
+    expect(page).toContain("contact={contact}");
     // Y es la misma página con o sin la navegación nueva (Ajustes tiene su propia barra lateral).
     expect(page.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")).not.toMatch(/NAV_V2/);
   });

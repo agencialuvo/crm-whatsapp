@@ -4,7 +4,7 @@ import { CreditsTopup } from "@/components/credits/credits-topup";
 import { canConfigure } from "@/lib/auth/roles";
 import { getSessionOrNull } from "@/lib/auth/session";
 import { culqiEnabled } from "@/lib/culqi/config";
-import { creditSummary, creditsEnabled } from "@/server/saas/credits-summary";
+import { creditSummary, creditsContact, creditsEnabled } from "@/server/saas/credits-summary";
 
 export const dynamic = "force-dynamic";
 
@@ -19,11 +19,12 @@ export default async function MonedasPage() {
   if (!canConfigure(session.role)) notFound();
   const summary = await creditSummary(session.organizationId);
   if (!summary.enabled) notFound();
+  const contact = creditsContact();
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <CreditsCard summary={summary} />
+      <CreditsCard summary={summary} contact={contact} />
       {/* Comprar recargas: solo el dueño; con `CULQI` apagada la pantalla lo dice y no deja comprar. */}
-      <CreditsTopup canBuy={session.role === "owner"} gatewayReady={culqiEnabled()} />
+      <CreditsTopup canBuy={session.role === "owner"} gatewayReady={culqiEnabled()} contact={contact} />
     </div>
   );
 }

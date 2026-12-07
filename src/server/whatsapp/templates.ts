@@ -670,7 +670,7 @@ export async function sendTemplate(input: {
   const consumo = { channel: "whatsapp", template: true, templateCategory: template.category } as const;
   const permiso = await puedeEnviar(input.organizationId, consumo);
   if (!permiso.allow) {
-    throw new SendError("no_credit", "Sin monedas suficientes para enviar plantillas. Recarga tu saldo para continuar.");
+    throw new SendError("no_credit", "Sin monedas suficientes para enviar plantillas. Pide una recarga a quien administra tu cuenta o espera la renovación de tu plan.");
   }
 
   // 041: la fila existe antes de llamar a Graph; un fallo deja una burbuja `failed` con el motivo.

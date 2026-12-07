@@ -1,4 +1,5 @@
 import { estadoIaDe } from "@/lib/ai/provider";
+import { parseContactUrl, type ContactLink, type CreditBadgeDto } from "@/lib/credits-badge";
 import { RATE_KEYS, templateRateKey, TEMPLATE_CATEGORIES } from "@/lib/credits";
 import type { PublicPackDto } from "@/lib/super-admin-credits";
 import { checkCredit, creditsEnabled, getAlertState, getCreditBalance, getPeriodSpend, listPacks, priceFor, type PeriodSpend } from "@/server/credits";
@@ -92,6 +93,32 @@ export async function creditSummary(organizationId: string, now: Date = new Date
 }
 
 /**
+ * El indicador de la cabecera: LIGERO, una sola lectura de la caché `credit_account` (más la tarifa del turno, que
+ * viene de la caché de tarifas, y solo con el corte activo). No crea la cuenta (eso lo hace el barrido o el primer
+ * consumo): sin cuenta, `metered: false`. Con `CREDITS` apagada, `{ enabled: false }` sin tocar la base. Nunca lanza.
+ */
+export async function creditBadge(organizationId: string): Promise<CreditBadgeDto> {
+  if (!creditsEnabled()) return { enabled: false };
+  try {
+    const bal = await getCreditBalance(organizationId);
+    if (!bal) return { enabled: true, metered: false, unlimited: false, total: 0, cutEnabled: false, turnCost: 0 };
+    const turnCost = bal.cutEnabled && !bal.unlimited ? await priceFor(RATE_KEYS.aiTurn) : 0;
+    return { enabled: true, metered: true, unlimited: bal.unlimited, total: bal.total, cutEnabled: bal.cutEnabled, turnCost };
+  } catch (err) {
+    console.error(`[monedas] indicador de ${organizationId}:`, err instanceof Error ? err.message : err);
+    return { enabled: false };
+  }
+}
+
+/**
+ * Cómo pedir una recarga a mano (`CREDITS_CONTACT_URL`: https, http o mailto), o `null` si no hay o no es válido.
+ * Se lee del entorno en cada petición, como las demás banderas.
+ */
+export function creditsContact(): ContactLink | null {
+  return parseContactUrl(process.env.CREDITS_CONTACT_URL);
+}
+
+/**
  * Los paquetes de recarga a la venta: solo los ACTIVOS y solo lo que un cliente necesita (id, nombre, monedas,
  * precio). Con `CREDITS` apagada, `{ enabled: false, packs: [] }` sin tocar la base. Nunca lanza.
  */
@@ -117,6 +144,10 @@ export type AvisoMonedas = { mensaje: string; kind: "agent" | "templates" } | nu
 export async function avisoMonedasDe(organizationId: string): Promise<AvisoMonedas> {
   if (!creditsEnabled()) return null;
   try {
+    // Atajo: sin cuenta, en modo sombra o sin tope no hay nada que avisar. Una sola lectura, sin armar el resumen
+    // completo (esto corre en CADA navegación).
+    const bal = await getCreditBalance(organizationId);
+    if (!bal || !bal.cutEnabled || bal.unlimited) return null;
     const s = await creditSummary(organizationId);
     if (!s.enabled || !s.metered || !s.cutEnabled) return null;
     const estado = await estadoIaDe(organizationId).catch(() => null);
@@ -125,13 +156,13 @@ export async function avisoMonedasDe(organizationId: string): Promise<AvisoMoned
       return {
         kind: "agent",
         mensaje:
-          "Tu agente está en pausa porque te quedaste sin monedas. Los mensajes de tus clientes siguen llegando a la bandeja para que los atiendas tú.",
+          "Tu agente está en pausa porque te quedaste sin monedas. Los mensajes de tus clientes siguen llegando a la bandeja para que los atiendas tú. Pide una recarga o espera la renovación de tu plan.",
       };
     }
     if (s.blockedTemplates) {
       return {
         kind: "templates",
-        mensaje: "Te quedaste sin monedas: las plantillas de WhatsApp no saldrán hasta que recargues o se renueve tu plan. Los mensajes dentro de las 24 h siguen funcionando.",
+        mensaje: "Te quedaste sin monedas: las plantillas de WhatsApp no saldrán hasta que pidas una recarga o se renueve tu plan. Los mensajes dentro de las 24 h siguen funcionando.",
       };
     }
     return null;

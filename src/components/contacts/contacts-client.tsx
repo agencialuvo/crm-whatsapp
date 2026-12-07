@@ -33,7 +33,7 @@ import { NewContactDialog } from "./new-contact-dialog";
 import { StartConversation } from "./start-conversation";
 import { DialogCloseButton } from "@/components/ui/dialog-close";
 import { SearchSelect } from "@/components/ui/search-select";
-import { NotificationBell } from "@/components/notifications/notification-bell";
+import { HeaderTools } from "@/components/header-tools";
 import { PAGE_CONTAINER } from "@/lib/page-container";
 
 export function ContactsClient() {
@@ -149,7 +149,7 @@ export function ContactsClient() {
           </div>
         </div>
         <div className="order-2 ml-auto sm:order-3 sm:ml-0">
-          <NotificationBell />
+          <HeaderTools />
         </div>
       </header>
 

@@ -1,4 +1,6 @@
 import { formatCoins, formatCoinsLabel } from "@/lib/credits";
+import type { ContactLink } from "@/lib/credits-badge";
+import { MANUAL_RECHARGE } from "@/lib/credits-badge";
 import type { CreditSummary } from "@/server/saas/credits-summary";
 
 /** El 100 % de la barra de cuota (no es un campo de porcentaje editable). */
@@ -14,13 +16,24 @@ const fecha = (iso: string | null) =>
  * (agente de IA vs. WhatsApp). Es solo lectura y no calcula nada de dinero: pinta lo que dice el servidor. En modo
  * sombra (corte apagado) lo dice claro: se mide y se muestra, pero nada se detiene.
  */
-export function CreditsCard({ summary }: { summary: Summary }) {
+export function CreditsCard({ summary, contact = null }: { summary: Summary; contact?: ContactLink | null }) {
   if (!summary.metered) {
     return (
       <section className="rounded-lg border bg-card p-5" data-testid="credits-card" data-state="unmetered">
         <h3 className="font-semibold">Mis monedas</h3>
         <p className="mt-2 text-sm text-text-2">
           Tu plan todavía no tiene monedas asignadas. Cuando tu suscripción esté activa, aquí verás tu saldo y tu consumo.
+        </p>
+        <p className="mt-2 text-sm text-text-2" data-testid="credits-unmetered-help">
+          ¿Necesitas monedas ya? {contact ? "Pídelas por aquí y las asignamos a mano a tu cuenta." : MANUAL_RECHARGE.noContact}
+          {contact && (
+            <>
+              {" "}
+              <a href={contact.href} target={contact.kind === "mail" ? undefined : "_blank"} rel="noopener noreferrer" className="font-medium underline underline-offset-2">
+                {contact.label}
+              </a>
+            </>
+          )}
         </p>
       </section>
     );
@@ -55,7 +68,7 @@ export function CreditsCard({ summary }: { summary: Summary }) {
       )}
       {summary.cutEnabled && sinSaldo && (
         <p role="alert" className="rounded-md border border-danger-soft bg-danger-tint px-3 py-2 text-sm text-destructive" data-testid="credits-empty-note">
-          Sin monedas: tu agente está en pausa y las plantillas no salen. Los mensajes de tus clientes siguen llegando a la bandeja para que los atiendas tú.
+          Sin monedas: tu agente está en pausa y las plantillas no salen. Los mensajes de tus clientes siguen llegando a la bandeja para que los atiendas tú. Pide una recarga abajo o espera la renovación de tu plan.
         </p>
       )}
 

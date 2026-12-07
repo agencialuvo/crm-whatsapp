@@ -27,7 +27,7 @@ export function alertCopy(threshold: AlertThreshold, state: { planBalance: numbe
     case "warn80":
       return {
         title: "Te quedan pocas monedas",
-        message: `Ya usaste más del 80 % de las ${quota} monedas de tu plan este mes. Recarga a tiempo para que tu agente y tus plantillas no se detengan.`,
+        message: `Ya usaste más del 80 % de las ${quota} monedas de tu plan este mes. Pide una recarga a tiempo para que tu agente y tus plantillas no se detengan.`,
       };
     case "exhausted":
       return {
@@ -38,8 +38,8 @@ export function alertCopy(threshold: AlertThreshold, state: { planBalance: numbe
       return {
         title: "Te quedaste sin monedas",
         message: cut
-          ? "Tu agente de IA dejó de contestar y las plantillas de WhatsApp no saldrán hasta que recargues o se renueve tu plan."
-          : "Te quedaste sin monedas. Recarga o sube de plan para evitar que el agente y las plantillas se detengan.",
+          ? "Tu agente de IA dejó de contestar y las plantillas de WhatsApp no saldrán hasta que pidas una recarga o se renueve tu plan."
+          : "Te quedaste sin monedas. Pide una recarga o sube de plan para evitar que el agente y las plantillas se detengan.",
       };
   }
 }
