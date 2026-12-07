@@ -60,6 +60,8 @@ import { textoParaModelo } from "@/lib/agent/history";
 import { partirParaCanal } from "@/lib/agent/split";
 import { renderKbForPrompt } from "@/lib/kb-budget";
 import { revalidarTurno } from "@/server/ai/turn-guard";
+import { revalidarEntrega } from "@/server/ai/entrega-guard";
+import { loadFichaCliente } from "@/server/ai/client-context";
 import { decidirFalloDelModelo } from "@/lib/agent/falla-modelo";
 import { avisarAgenteSinRespuesta } from "@/server/ai/outage";
 import { reforzarExclusivo } from "@/server/ai/exclusive-guard";
@@ -437,6 +439,9 @@ export async function runAgentTurn(
   const temporal = await loadTemporalContext(organizationId, { agenda });
   // Mejora 10 — Los pies de foto de los adjuntos del historial (solo si hay adjuntos).
   const captions = await captionsDe(organizationId, history);
+  // B1 — La ficha del cliente (nombre, etapa, notas, cita, baja). Contexto: nunca lanza y es la ÚLTIMA lectura previa al modelo.
+  const fichaCliente = await loadFichaCliente(organizationId, conversation.contactId, { agenda });
+
 
   const messages: ChatMessage[] = [
     {
@@ -471,7 +476,7 @@ export async function runAgentTurn(
      * antes lo dejaría enterrado bajo la conversación en cuanto esta crezca.
      */
     // C1 — «Ahora» (fecha y hora), huecos, combo y, lo último que lee el modelo (029), el recordatorio del JSON.
-    ...buildTurnTail({ contextoTemporal: temporal, mapaDeHuecos, instruccionCombo }),
+    ...buildTurnTail({ contextoTemporal: temporal, fichaCliente, mapaDeHuecos, instruccionCombo }),
   ];
 
   // Monedas: ¿alcanza el saldo? Con el corte activo y sin saldo el agente se calla (sin traspaso ni acuse: el turno
@@ -549,12 +554,23 @@ export async function runAgentTurn(
       adFlow,
       stages,
       // La pausa del negocio entre los mensajes del turno (nunca antes del primero ni en el Laboratorio).
-      pacer: createPacer(ritmo.partPauseMs, { skip: conversation.isTest }),
+      // A4 — Tras una pausa (o entre medios de una galería) se revisa que el turno siga vigente.
+      pacer: createPacer(ritmo.partPauseMs, {
+        skip: conversation.isTest,
+        revisar: async () => {
+          const v = await revalidarEntrega({ organizationId, conversationId, desde: lastInbound.createdAt });
+          if (!v.ok) {
+            console.info(`[agente] ${conversationId}: entrega cortada a medias (${v.motivo}); lo que falta no se envía.`);
+          }
+          return v.ok;
+        },
+      }),
     },
     entrega
   );
   // Mejora 7 — Se cobra lo que llegó al cliente. Si el envío falló (y ya se traspasó y avisó al equipo), el
   // turno no se cobra; lo que el modelo gastó queda medido en `credit_usage` igual.
+  // A4 — Un corte a medias NO es un fallo: lo ya enviado se entregó (se cobra) y no se traspasa ni se avisa.
   if (entrega.fallo) {
     console.warn(`[agente] ${conversationId}: la respuesta no se entregó; el turno no se cobra.`);
   } else {
@@ -564,7 +580,8 @@ export async function runAgentTurn(
 }
 
 type Conversation = typeof schema.conversation.$inferSelect;
-type EstadoEntrega = { fallo: boolean };
+/** `cortado` (A4) = la entrega se interrumpió porque el turno dejó de estar vigente; no es un fallo. */
+type EstadoEntrega = { fallo: boolean; cortado?: boolean };
 
 /** Mejora 10 — Pie de foto por adjunto. Contexto: un fallo deja los marcadores sin pie, nunca tumba el turno. */
 async function captionsDe(
@@ -606,7 +623,9 @@ async function ejecutarAccion(
   const conversationId = conversation.id;
   let action = ctx.action;
   const entregar = async (text: string, opts: { traspasarSiFalla?: boolean } = {}) => {
-    if ((await deliverReply(conversation, text, { ...opts, pacer })) !== "entregado") entrega.fallo = true;
+    const r = await deliverReply(conversation, text, { ...opts, pacer });
+    if (r === "cortado") entrega.cortado = true;
+    else if (r !== "entregado") entrega.fallo = true;
   };
 
   // Fotos o videos de la galería de un ítem del índice. Una referencia que no está en el índice de ESTE turno (o un
@@ -618,7 +637,7 @@ async function ejecutarAccion(
     } else {
       if (action.reply) {
         await entregar(action.reply);
-        if (entrega.fallo) return;
+        if (entrega.fallo || entrega.cortado) return;
       }
       try {
         const r = await sendGalleryMedia({ conversation, item, count: action.count, pacer });
@@ -627,6 +646,13 @@ async function ejecutarAccion(
           await applyHandoff(conversationId, organizationId, "ventana").catch((e) =>
             console.error(`[agente] no se pudo traspasar ${conversationId} por ventana:`, e)
           );
+          return;
+        }
+        if (r.outcome === "cut") {
+          entrega.cortado = true;
+          if (r.sent > 0) {
+            publish(organizationId, { type: "conversation.updated", data: { conversation: { id: conversationId } } });
+          }
           return;
         }
         if (r.sent > 0) {
@@ -741,17 +767,17 @@ async function deliverReply(
   text: string,
   /** `pacer` = el ritmo del turno (pausa entre mensajes); sin él, sin pausa. */
   opts: { traspasarSiFalla?: boolean; pacer?: Pacer } = {}
-): Promise<"entregado" | "fallido"> {
+): Promise<"entregado" | "fallido" | "cortado"> {
   const partes = partirParaCanal(text, (t) => textFits(conversation.channel, t));
   if (conversation.isTest) {
     for (const parte of partes) {
-      await opts.pacer?.();
+      if ((await opts.pacer?.()) === false) return "cortado";
       await persistTestOutbound(conversation, parte);
     }
     return "entregado";
   }
   for (const [i, parte] of partes.entries()) {
-    await opts.pacer?.();
+    if ((await opts.pacer?.()) === false) return "cortado";
     try {
       await sendText({
         conversationId: conversation.id,

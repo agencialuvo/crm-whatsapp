@@ -58,6 +58,11 @@ describe("Mejora 1 — contexto temporal del agente", () => {
     expect(cola[0]!.content).toContain("FECHA Y HORA ACTUAL DEL NEGOCIO");
   });
 
+  it("B1: la ficha va después de la fecha y antes de los huecos", () => {
+    const cola = buildTurnTail({ contextoTemporal: "FECHA", fichaCliente: "FICHA", mapaDeHuecos: "HUECOS" });
+    expect(cola.map((m) => m.content)).toEqual(["FECHA", "FICHA", "HUECOS", TURN_FORMAT_REMINDER]);
+  });
+
   it("C1: la cola sin nada opcional es solo el recordatorio del formato", () => {
     expect(buildTurnTail({ contextoTemporal: null }).map((m) => m.content)).toEqual([TURN_FORMAT_REMINDER]);
   });

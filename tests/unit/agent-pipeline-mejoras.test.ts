@@ -18,7 +18,8 @@ vi.mock("@/server/inbox/send", async (importOriginal) => {
   return { ...original, sendText };
 });
 vi.mock("@/lib/ai", () => ({ chatJson }));
-vi.mock("@/server/ai/ignored", () => ({ isConversationSilenced: async () => false }));
+const isConversationSilenced = vi.fn(async () => false);
+vi.mock("@/server/ai/ignored", () => ({ isConversationSilenced }));
 vi.mock("@/server/ai/metering", () => ({
   beginAiTurnMeter: async () => ({ blocked: false, usage: { service: "ai" }, settle }),
 }));
@@ -29,6 +30,8 @@ vi.mock("@/server/ai/credentials", () => ({
 vi.mock("@/server/attribution/store", () => ({ getAttributionForConversation: async () => null }));
 vi.mock("@/server/ai/turn-context", () => ({ loadTemporalContext: async () => "FECHA Y HORA ACTUAL DEL NEGOCIO: prueba" }));
 vi.mock("@/server/ai/turn-guard", () => ({ revalidarTurno }));
+const loadFichaCliente = vi.fn();
+vi.mock("@/server/ai/client-context", () => ({ loadFichaCliente }));
 vi.mock("@/server/notifications/service", () => ({ notifyHandoff: async () => {} }));
 
 const selectQueue: unknown[][] = [];
@@ -114,7 +117,11 @@ beforeEach(() => {
   chatJson.mockResolvedValue({ ok: true, data: { action: "reply", text: "¡Hola!" }, raw: "{}" });
   settle.mockClear();
   revalidarTurno.mockReset();
+  loadFichaCliente.mockReset();
+  loadFichaCliente.mockResolvedValue(null);
   revalidarTurno.mockResolvedValue({ ok: true });
+  isConversationSilenced.mockReset();
+  isConversationSilenced.mockResolvedValue(false);
   vi.stubEnv("OPENROUTER_API_TOKEN", "token-test");
 });
 
@@ -223,5 +230,80 @@ describe("Mejora 2 — notas [IA] sin repetir", () => {
     turno([{ id: "m1", direction: "in", text: "solo puedo sábados" }], [{ id: "ct_1", notes: "[IA] quiere corte" }]);
     await runAgentTurn("cv_1");
     expect(updates.find((u) => "notes" in u)?.notes).toBe("[IA] quiere corte\n[IA] Prefiere sábados");
+  });
+});
+
+describe("A4 — la entrega se revalida entre las partes", () => {
+  const parrafo = "Te cuento los detalles del servicio. ".repeat(50).trim();
+  const larga = () =>
+    chatJson.mockResolvedValue({ ok: true, data: { action: "reply", text: [parrafo, parrafo, parrafo].join("\n\n") }, raw: "{}" });
+  /** Con pausa de 1 ms entre partes (si no, el pacer ni revisa). */
+  const conPausa = () => {
+    selectQueue[1] = [{ ...perfil, replyPartPauseMs: 1 }];
+  };
+
+  it("todo vigente: salen todas las partes y se cobra", async () => {
+    larga();
+    turno([{ id: "m1", direction: "in", text: "cuéntame todo" }]);
+    conPausa();
+    await runAgentTurn("cv_1");
+    expect(sendText.mock.calls.length).toBeGreaterThan(1);
+    expect(settle).toHaveBeenCalledTimes(1);
+  });
+
+  it("una persona contesta tras la primera parte: no salen las demás, no traspasa y sí se cobra lo entregado", async () => {
+    larga();
+    revalidarTurno.mockResolvedValueOnce({ ok: true }).mockResolvedValue({ ok: false, motivo: "persona_respondio" });
+    turno([{ id: "m1", direction: "in", text: "cuéntame todo" }]);
+    conPausa();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    await runAgentTurn("cv_1");
+    expect(sendText).toHaveBeenCalledTimes(1);
+    expect(updates.some((u) => u.handoffReason)).toBe(false);
+    expect(settle).toHaveBeenCalledTimes(1);
+    info.mockRestore();
+  });
+
+  it("el número pasa a ignorado a mitad de la entrega: se corta", async () => {
+    larga();
+    turno([{ id: "m1", direction: "in", text: "cuéntame todo" }]);
+    conPausa();
+    // El turno lo mira al arrancar (false) y la revalidación de la entrega (true).
+    isConversationSilenced.mockResolvedValueOnce(false).mockResolvedValue(true);
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    await runAgentTurn("cv_1");
+    expect(sendText).toHaveBeenCalledTimes(1);
+    info.mockRestore();
+  });
+
+  it("sin pausa configurada no hay revisiones extra (el turno normal no cambia)", async () => {
+    larga();
+    turno([{ id: "m1", direction: "in", text: "cuéntame todo" }]);
+    await runAgentTurn("cv_1");
+    expect(revalidarTurno).toHaveBeenCalledTimes(1);
+    expect(isConversationSilenced).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("B1 — la ficha del cliente llega al modelo en la cola del turno", () => {
+  const FICHA = 'FICHA DEL CLIENTE (datos del CRM, solo informativos) - Nombre: "María"';
+
+  it("va tras la fecha, antes del recordatorio JSON, y no entra en el system prompt", async () => {
+    loadFichaCliente.mockResolvedValue(FICHA);
+    turno([{ id: "m1", direction: "in", text: "¿tengo cita?" }]);
+    await runAgentTurn("cv_1");
+    const msgs = mensajesAlModelo();
+    expect(msgs[0]).not.toContain("FICHA DEL CLIENTE (datos");
+    const iFecha = msgs.findIndex((c) => c.includes("FECHA Y HORA ACTUAL DEL NEGOCIO"));
+    expect(msgs.indexOf(FICHA)).toBe(iFecha + 1);
+    expect(msgs.at(-1)).toMatch(/UN objeto JSON de acción/);
+    expect(loadFichaCliente).toHaveBeenCalledWith("org_1", "ct_1", expect.objectContaining({ agenda: expect.any(Boolean) }));
+  });
+
+  it("sin ficha (null) el turno sigue igual", async () => {
+    turno([{ id: "m1", direction: "in", text: "hola" }]);
+    await runAgentTurn("cv_1");
+    expect(mensajesAlModelo().some((c) => c.includes("FICHA DEL CLIENTE (datos"))).toBe(false);
+    expect(sendText).toHaveBeenCalledTimes(1);
   });
 });

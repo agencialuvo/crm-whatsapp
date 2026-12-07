@@ -208,4 +208,57 @@ describe("ritmo del turno", () => {
     }
     expect(sleep).not.toHaveBeenCalled();
   });
+
+  describe("A4 — revisión de vigencia", () => {
+    it("sin pausa no revisa nunca (el turno normal no paga nada)", async () => {
+      const revisar = vi.fn(async () => true);
+      const pacer = createPacer(0, { revisar });
+      for (let i = 0; i < 3; i++) expect(await pacer()).toBe(true);
+      expect(revisar).not.toHaveBeenCalled();
+    });
+
+    it("con pausa revisa tras dormir, nunca antes del primero", async () => {
+      const orden: string[] = [];
+      const sleep = vi.fn(async () => void orden.push("sleep"));
+      const revisar = vi.fn(async () => (orden.push("revisar"), true));
+      const pacer = createPacer(500, { sleep, revisar });
+      await pacer();
+      expect(orden).toEqual([]);
+      await pacer();
+      await pacer();
+      expect(orden).toEqual(["sleep", "revisar", "sleep", "revisar"]);
+    });
+
+    it("si ya no está vigente devuelve false y corta TODO envío siguiente", async () => {
+      const revisar = vi.fn().mockResolvedValueOnce(false);
+      const pacer = createPacer(500, { sleep: async () => {}, revisar });
+      expect(await pacer()).toBe(true);
+      expect(await pacer()).toBe(false);
+      expect(await pacer()).toBe(false);
+      expect(revisar).toHaveBeenCalledTimes(1);
+    });
+
+    it("una revisión que lanza corta (mejor callar)", async () => {
+      const pacer = createPacer(500, { sleep: async () => {}, revisar: async () => { throw new Error("db"); } });
+      await pacer();
+      expect(await pacer()).toBe(false);
+    });
+
+    it("revisarSiempre (galería): revisa entre medios aunque no haya pausa, desde el segundo", async () => {
+      const revisar = vi.fn(async () => true);
+      const pacer = createPacer(0, { revisar });
+      await pacer({ revisarSiempre: true });
+      expect(revisar).not.toHaveBeenCalled();
+      await pacer({ revisarSiempre: true });
+      await pacer({ revisarSiempre: true });
+      expect(revisar).toHaveBeenCalledTimes(2);
+    });
+
+    it("el Laboratorio nunca revisa", async () => {
+      const revisar = vi.fn(async () => false);
+      const pacer = createPacer(500, { skip: true, revisar });
+      for (let i = 0; i < 3; i++) expect(await pacer({ revisarSiempre: true })).toBe(true);
+      expect(revisar).not.toHaveBeenCalled();
+    });
+  });
 });

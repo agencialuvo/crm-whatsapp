@@ -26,8 +26,12 @@ type Conversation = typeof schema.conversation.$inferSelect;
 
 export type GallerySendResult = {
   sent: number;
-  /** `window_closed` = la ventana de 24 h se cerró: quien llama traspasa. */
-  outcome: "ok" | "window_closed";
+  /**
+   * `window_closed` = la ventana de 24 h se cerró: quien llama traspasa.
+   * `cut` (A4) = el turno dejó de estar vigente a mitad de la galería (una persona contestó, el número pasó a
+   * ignorado…): se enviaron `sent` medios, el resto se descarta y NO se traspasa ni se rellena con otro mensaje.
+   */
+  outcome: "ok" | "window_closed" | "cut";
   /** Por qué no se envió nada (si no se envió nada). */
   reason: Exclude<GalleryPick["reason"], null> | "all_failed" | null;
 };
@@ -136,7 +140,8 @@ export async function sendGalleryMedia(input: {
   let sent = 0;
   for (const mediaId of pick.mediaIds) {
     const media = byId.get(mediaId)!;
-    await input.pacer();
+    // A4 — Entre medios se revisa la vigencia (el primero lo cubre la revalidación previa al envío).
+    if (!(await input.pacer({ revisarSiempre: true }))) return { sent, outcome: "cut", reason: null };
     if (conversation.isTest) {
       if (await persistTestMedia(conversation, media)) sent += 1;
       continue;

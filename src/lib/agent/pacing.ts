@@ -88,13 +88,42 @@ export const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout
  * El ritmo entre los mensajes de UN turno: antes de cada envío, salvo el primero, espera `pauseMs`. Así la pausa va
  * entre las partes de una respuesta partida y entre el texto y los medios, nunca antes del primer mensaje. En el
  * Laboratorio (`skip`) no se espera: sus corridas no deben alargarse.
+ *
+ * A4 — `revisar` (opcional) pregunta si el turno sigue vigente (una persona contestó, se traspasó, el número pasó a
+ * ignorado…). Se consulta solo ANTES de un envío que no es el primero y justo después de dormir una pausa real; con
+ * `revisarSiempre` (los medios de una galería, que tardan aunque no haya pausa) también sin pausa. Nunca antes del
+ * primer envío —ya lo cubre la revalidación previa al envío— ni en el Laboratorio. Si `revisar` dice que no (o
+ * lanza: mejor callar que hablar encima de una persona), el pacer devuelve `false` y desde ahí TODO envío
+ * siguiente también: quien llama corta y no manda lo que falte.
  */
-export function createPacer(pauseMs: number, opts: { skip?: boolean; sleep?: (ms: number) => Promise<void> } = {}) {
+export function createPacer(
+  pauseMs: number,
+  opts: { skip?: boolean; sleep?: (ms: number) => Promise<void>; revisar?: () => Promise<boolean> } = {}
+) {
   const sleep = opts.sleep ?? sleepMs;
   let sent = 0;
-  return async function beforeSend(): Promise<void> {
-    if (!opts.skip && sent > 0 && pauseMs > 0) await sleep(pauseMs);
+  let cortado = false;
+  /** `true` = enviar; `false` = el turno ya no está vigente, no enviar. */
+  return async function beforeSend(o: { revisarSiempre?: boolean } = {}): Promise<boolean> {
+    if (cortado) return false;
+    if (!opts.skip && sent > 0) {
+      const dormido = pauseMs > 0;
+      if (dormido) await sleep(pauseMs);
+      if (opts.revisar && (dormido || o.revisarSiempre)) {
+        let vigente = false;
+        try {
+          vigente = await opts.revisar();
+        } catch {
+          vigente = false;
+        }
+        if (!vigente) {
+          cortado = true;
+          return false;
+        }
+      }
+    }
     sent += 1;
+    return true;
   };
 }
 export type Pacer = ReturnType<typeof createPacer>;

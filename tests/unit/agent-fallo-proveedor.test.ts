@@ -75,6 +75,8 @@ vi.mock("@/server/ai/credentials", () => ({
 vi.mock("@/server/attribution/store", () => ({ getAttributionForConversation: async () => null }));
 vi.mock("@/server/ai/turn-context", () => ({ loadTemporalContext: async () => "FECHA" }));
 vi.mock("@/server/ai/turn-guard", () => ({ revalidarTurno: async () => ({ ok: true }) }));
+// B1 — la ficha no consume selects posicionales de este arnés.
+vi.mock("@/server/ai/client-context", () => ({ loadFichaCliente: async () => null }));
 vi.mock("@/server/notifications/service", () => ({ notifyHandoff }));
 vi.mock("@/server/ai/outage", () => ({ avisarAgenteSinRespuesta: avisar }));
 
