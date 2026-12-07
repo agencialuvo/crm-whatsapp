@@ -102,6 +102,11 @@ export async function chatJson<T>(
     organizationId?: string;
     /** Monedas: cómo medir esta llamada. */
     usage?: ChatUsageOpts;
+    /**
+     * D5 — Tope de tokens de SALIDA. Una respuesta que el proveedor corta por este tope (`finish_reason: length`) se
+     * trata como salida inválida: se reintenta pidiendo brevedad y, si sigue cortada, falla. Nunca se entrega a medias.
+     */
+    maxTokens?: number;
   }
 ): Promise<ChatJsonResult<T>> {
   const resolved = await resolveAiProvider(opts?.organizationId);
@@ -124,6 +129,7 @@ export async function chatJson<T>(
   }
 
   let lastDetail = "";
+  let truncada = false;
   // A1 — Cómo falló el ÚLTIMO intento si fue el proveedor (se borra si un intento posterior sí contestó).
   let lastFailure: ProviderFailure | undefined;
   const total: AiUsageMeta = { source: provider.source, model, tokensIn: 0, tokensOut: 0, estimated: false, attempts: 0 };
@@ -137,7 +143,8 @@ export async function chatJson<T>(
             {
               role: "system",
               content:
-                "STRICT: tu respuesta anterior no fue JSON válido según el esquema. Responde ÚNICAMENTE el objeto JSON, sin explicaciones ni markdown.",
+                "STRICT: tu respuesta anterior no fue JSON válido según el esquema. Responde ÚNICAMENTE el objeto JSON, sin explicaciones ni markdown." +
+                (truncada ? " Tu respuesta anterior se cortó por longitud: sé BREVE." : ""),
             },
           ];
     try {
@@ -145,7 +152,8 @@ export async function chatJson<T>(
         provider,
         model,
         attemptMessages,
-        opts?.timeoutMs
+        opts?.timeoutMs,
+        opts?.maxTokens
       );
       const raw = call.content;
       // Tokens: lo que informó el proveedor o, si no informó nada, una estimación por longitud (≈4 caracteres/token).
@@ -158,6 +166,13 @@ export async function chatJson<T>(
       total.tokensOut += tokens.tokensOut;
       if (!call.usage) total.estimated = true;
       lastFailure = undefined;
+      // D5 — Cortada por el tope de tokens: aunque algo parezca JSON, no se usa.
+      truncada = call.truncated === true;
+      if (truncada) {
+        await medirIntento(opts, provider, model, attempt, tokens, !call.usage, false);
+        lastDetail = `no cumple el esquema: respuesta truncada por el tope de tokens (raw=${truncate(raw)})`;
+        continue;
+      }
       const extracted = extractJson(raw);
       if (extracted === null) {
         await medirIntento(opts, provider, model, attempt, tokens, !call.usage, false);
@@ -277,8 +292,9 @@ async function callProvider(
   provider: AiProvider,
   model: string,
   messages: ChatMessage[],
-  timeoutMs = 60_000
-): Promise<{ content: string; usage?: ProviderUsage }> {
+  timeoutMs = 60_000,
+  maxTokens?: number
+): Promise<{ content: string; usage?: ProviderUsage; truncated?: boolean }> {
   // La base URL de una ORGANIZACIÓN la escribió quien configura: se revalida aquí (puede venir de antes de la guarda).
   // La del entorno la fija quien opera el servidor y puede ser local.
   if (provider.source === "org") {
@@ -295,7 +311,7 @@ async function callProvider(
         Authorization: `Bearer ${provider.token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ model, messages }),
+      body: JSON.stringify({ model, messages, ...(maxTokens && maxTokens > 0 ? { max_tokens: maxTokens } : {}) }),
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -303,7 +319,7 @@ async function callProvider(
       throw new ProviderHttpError(res.status, text);
     }
     const json = (await res.json()) as {
-      choices?: { message?: { content?: string } }[];
+      choices?: { message?: { content?: string }; finish_reason?: string | null }[];
       usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; total_tokens?: unknown };
     };
     const content = json.choices?.[0]?.message?.content;
@@ -317,7 +333,7 @@ async function callProvider(
       Number.isFinite(pin) && Number.isFinite(pout) && (pin > 0 || pout > 0)
         ? { tokensIn: Math.floor(pin), tokensOut: Math.floor(pout) }
         : undefined;
-    return { content, usage };
+    return { content, usage, truncated: json.choices?.[0]?.finish_reason === "length" };
   } finally {
     clearTimeout(timer);
   }

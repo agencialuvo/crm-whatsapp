@@ -32,6 +32,9 @@ vi.mock("@/server/ai/turn-context", () => ({ loadTemporalContext: async () => "F
 vi.mock("@/server/ai/turn-guard", () => ({ revalidarTurno }));
 const loadFichaCliente = vi.fn();
 vi.mock("@/server/ai/client-context", () => ({ loadFichaCliente }));
+const topeHorarioSuperado = vi.fn(async () => false);
+const topesDeCosto = vi.fn(() => ({ maxTokens: 0, maxRespuestasPorHora: 0 }));
+vi.mock("@/server/ai/tope", () => ({ topeHorarioSuperado, topesDeCosto }));
 vi.mock("@/server/notifications/service", () => ({ notifyHandoff: async () => {} }));
 
 const selectQueue: unknown[][] = [];
@@ -305,5 +308,43 @@ describe("B1 — la ficha del cliente llega al modelo en la cola del turno", () 
     await runAgentTurn("cv_1");
     expect(mensajesAlModelo().some((c) => c.includes("FICHA DEL CLIENTE (datos"))).toBe(false);
     expect(sendText).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("D5 — topes de costo del agente", () => {
+  it("pasa el tope de tokens de salida a chatJson (0 = sin tope: no lo envía)", async () => {
+    topesDeCosto.mockReturnValueOnce({ maxTokens: 800, maxRespuestasPorHora: 30 });
+    turno([{ id: "m1", direction: "in", text: "hola" }]);
+    await runAgentTurn("cv_1");
+    expect(chatJson.mock.calls[0]![2]).toMatchObject({ maxTokens: 800 });
+    chatJson.mockClear();
+    turno([{ id: "m1", direction: "in", text: "hola" }]);
+    await runAgentTurn("cv_1");
+    expect((chatJson.mock.calls[0]![2] as { maxTokens?: number }).maxTokens).toBeUndefined();
+  });
+
+  it("con el tope por hora alcanzado: no llama al modelo, no envía, no cobra y el turno cuenta como leído", async () => {
+    topeHorarioSuperado.mockResolvedValueOnce(true);
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    turno([{ id: "m1", direction: "in", text: "hola" }]);
+    const leido = (await runAgentTurn("cv_1")) as { vistos: string[] };
+    expect(chatJson).not.toHaveBeenCalled();
+    expect(sendText).not.toHaveBeenCalled();
+    expect(settle).not.toHaveBeenCalled();
+    expect(updates).toEqual([]);
+    expect(leido.vistos).toEqual(["m1"]);
+    aviso.mockRestore();
+  });
+
+  it("el Laboratorio no aplica el tope por hora", async () => {
+    topeHorarioSuperado.mockClear();
+    topeHorarioSuperado.mockResolvedValue(true);
+
+    turno([{ id: "m1", direction: "in", text: "hola" }]);
+    selectQueue[0] = [{ ...conversacion, isTest: true }];
+    await runAgentTurn("cv_1");
+    expect(topeHorarioSuperado).not.toHaveBeenCalled();
+    expect(chatJson).toHaveBeenCalledTimes(1);
+    topeHorarioSuperado.mockResolvedValue(false);
   });
 });

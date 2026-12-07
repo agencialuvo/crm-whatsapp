@@ -62,6 +62,8 @@ import { renderKbForPrompt } from "@/lib/kb-budget";
 import { revalidarTurno } from "@/server/ai/turn-guard";
 import { revalidarEntrega } from "@/server/ai/entrega-guard";
 import { loadFichaCliente } from "@/server/ai/client-context";
+import { marcarEntranteAtendido } from "@/server/ai/atendido";
+import { topeHorarioSuperado, topesDeCosto } from "@/server/ai/tope";
 import { decidirFalloDelModelo } from "@/lib/agent/falla-modelo";
 import { avisarAgenteSinRespuesta } from "@/server/ai/outage";
 import { reforzarExclusivo } from "@/server/ai/exclusive-guard";
@@ -141,6 +143,11 @@ export function scheduleAgentTurn(
   }, delay);
 }
 
+/** A5 — ¿Hay un turno agendado, corriendo o esperando un reintento para esta conversación? El barrido no la pisa. */
+export function turnoEnCurso(conversationId: string): boolean {
+  return coalesceMap().has(conversationId);
+}
+
 async function executeTurn(conversationId: string): Promise<void> {
   const map = coalesceMap();
   const entry = map.get(conversationId);
@@ -171,6 +178,11 @@ async function executeTurn(conversationId: string): Promise<void> {
         void executeTurn(conversationId);
       }, espera);
     } else {
+      // A5 — El turno cerró leyendo (contestó o decidió callar): ese entrante cuenta como atendido y el barrido
+      // durable no lo retoma. Un reintento (de arriba) o un turno que ni llegó a leer NO marcan.
+      if (leido?.organizationId && leido.ultimoEntrante) {
+        await marcarEntranteAtendido(leido.organizationId, conversationId, leido.ultimoEntrante);
+      }
       // Si el turno no llegó a leer (falló, o se calló antes de abrir el
       // historial), lo que traía se sigue debiendo.
       if (!leido) for (const id of deEsteTurno) entry.debidos.add(id);
@@ -192,6 +204,9 @@ async function executeTurn(conversationId: string): Promise<void> {
 /** Lo que el turno alcanzó a leer. Ausente si no llegó a abrir el historial. */
 export type TurnoLeido = {
   vistos: string[];
+  /** A5 — Organización y último entrante leído: con ellos `executeTurn` marca el entrante como atendido. */
+  organizationId?: string;
+  ultimoEntrante?: string;
   /** A1 — El proveedor falló de forma pasajera y no se traspasó: el coalesce reintenta este turno en `enMs`. */
   reintento?: { enMs: number };
 };
@@ -314,6 +329,8 @@ export async function runAgentTurn(
   if (!lastInbound) return;
   const leido: TurnoLeido = {
     vistos: history.filter((m) => m.direction === "in").map((m) => m.id),
+    organizationId,
+    ultimoEntrante: lastInbound.id,
   };
 
   // Una persona contestó desde la bandeja antes de que este turno arrancara:
@@ -442,6 +459,12 @@ export async function runAgentTurn(
   // B1 — La ficha del cliente (nombre, etapa, notas, cita, baja). Contexto: nunca lanza y es la ÚLTIMA lectura previa al modelo.
   const fichaCliente = await loadFichaCliente(organizationId, conversation.contactId, { agenda });
 
+  // D5 — Tope de mensajes de la IA por conversación y hora: alcanzado, no se llama al modelo ni se cobra. El turno
+  // cuenta como leído (sin bucle) y el mensaje sigue en la Bandeja. El Laboratorio no lo aplica.
+  if (!conversation.isTest && (await topeHorarioSuperado(organizationId, conversationId))) {
+    console.warn(`[agente] ${conversationId}: tope de mensajes de la IA por hora alcanzado; el agente se calla.`);
+    return leido;
+  }
 
   const messages: ChatMessage[] = [
     {
@@ -494,6 +517,8 @@ export async function runAgentTurn(
   const result = await chatJson(esquemaTurno, messages, {
     organizationId,
     usage: meter.usage,
+    // D5 — Tope de salida del agente (0 = sin tope). El Laboratorio y el juez no lo usan.
+    maxTokens: topesDeCosto().maxTokens || undefined,
   });
   if (!result.ok) {
     // Sin respuesta válida no hay cobro (`settle` solo cobra un `ok`); se asienta igual para la medición.

@@ -11,6 +11,7 @@ export async function register(): Promise<void> {
       checkR2Config,
       cleanupOrphanRuns,
       encryptLegacySecrets,
+      resumeAgentSweeper,
       resumeAutomations,
       resumeCalendarSync,
       resumeDispatch,
@@ -34,6 +35,7 @@ export async function register(): Promise<void> {
     resumeMetaAds();
     resumeCalendarSync();
     resumeOutboxSweeper();
+    resumeAgentSweeper();
     resumeSubscriptionSweeper();
     resumeMediaMaintenance();
     resumeMediaOptimizer();

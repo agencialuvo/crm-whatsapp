@@ -1,0 +1,1 @@
+ALTER TABLE "conversation" ADD COLUMN "ai_attended_inbound_id" text;

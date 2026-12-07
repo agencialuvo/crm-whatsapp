@@ -177,6 +177,37 @@ describe("chatJson (reintentos y errores tipados)", () => {
     });
   });
 
+  describe("D5 — max_tokens", () => {
+    const truncada = (content: string) =>
+      new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: "length" }] }), { status: 200 });
+
+    it("envía max_tokens solo si se pide", async () => {
+      const f = vi.fn().mockImplementation(() => Promise.resolve(providerResponse('{"action":"reply","text":"ok"}')));
+      vi.stubGlobal("fetch", f);
+      await chatJson(schema, [{ role: "user", content: "hola" }], { maxTokens: 800 });
+      await chatJson(schema, [{ role: "user", content: "hola" }]);
+      expect(JSON.parse(f.mock.calls[0]![1]!.body as string).max_tokens).toBe(800);
+      expect(JSON.parse(f.mock.calls[1]![1]!.body as string)).not.toHaveProperty("max_tokens");
+    });
+
+    it("una respuesta cortada por el tope NO se usa, aunque sea JSON válido: reintenta pidiendo brevedad", async () => {
+      const f = vi
+        .fn()
+        .mockResolvedValueOnce(truncada('{"action":"reply","text":"a medias"}'))
+        .mockResolvedValueOnce(providerResponse('{"action":"reply","text":"corto"}'));
+      vi.stubGlobal("fetch", f);
+      const r = await chatJson(schema, [{ role: "user", content: "hola" }], { maxTokens: 50 });
+      expect(r.ok && r.data.text).toBe("corto");
+      expect(JSON.stringify(JSON.parse(f.mock.calls[1]![1]!.body as string).messages)).toContain("sé BREVE");
+    });
+
+    it("si siempre se corta: invalid_output, jamás una entrega a medias", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(truncada('{"action":"reply","text":"x"}'))));
+      const r = await chatJson(schema, [{ role: "user", content: "hola" }], { maxTokens: 50 });
+      expect(r).toMatchObject({ ok: false, error: "invalid_output" });
+    });
+  });
+
   it("salida que nunca cumple el esquema → invalid_output", async () => {
     const fetchMock = vi
       .fn()

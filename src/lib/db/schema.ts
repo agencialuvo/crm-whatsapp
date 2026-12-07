@@ -1571,6 +1571,12 @@ export const conversation = pgTable(
     }),
     lastInboundAt: timestamp("last_inbound_at"),
     lastMessageAt: timestamp("last_message_at"),
+    /**
+     * A5 — El último entrante que el agente dio por ATENDIDO (contestó, o decidió callar). Lo escribe el turno al
+     * cerrar; el barrido durable (`tickAgent`) no vuelve a tocar un entrante marcado, así un turno que legítimamente no
+     * contesta no se repite en cada pasada. Sin FK a propósito: es una marca, no una relación.
+     */
+    aiAttendedInboundId: text("ai_attended_inbound_id"),
     unreadCount: integer("unread_count").notNull().default(0),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),

@@ -77,6 +77,8 @@ vi.mock("@/server/ai/turn-context", () => ({ loadTemporalContext: async () => "F
 vi.mock("@/server/ai/turn-guard", () => ({ revalidarTurno: async () => ({ ok: true }) }));
 // B1 — la ficha no consume selects posicionales de este arnés.
 vi.mock("@/server/ai/client-context", () => ({ loadFichaCliente: async () => null }));
+// D5 — el tope por hora no consume selects posicionales de este arnés.
+vi.mock("@/server/ai/tope", () => ({ topeHorarioSuperado: async () => false, topesDeCosto: () => ({ maxTokens: 0, maxRespuestasPorHora: 0 }) }));
 vi.mock("@/server/notifications/service", () => ({ notifyHandoff }));
 vi.mock("@/server/ai/outage", () => ({ avisarAgenteSinRespuesta: avisar }));
 
@@ -237,9 +239,21 @@ describe("A1 — el coalesce reintenta una caída pasajera", () => {
     scheduleAgentTurn("cv_1", "m1", 0);
     await vi.advanceTimersByTimeAsync(600_000);
     expect(chatJson).toHaveBeenCalledTimes(1);
-    expect(updates).toEqual([]);
+    // Sin traspaso ni aviso; el entrante cuenta como atendido (A5): el barrido no lo repite en cada pasada.
+    expect(updates.filter((u) => !("aiAttendedInboundId" in u))).toEqual([]);
     expect(notifyHandoff).not.toHaveBeenCalled();
     expect(avisar).not.toHaveBeenCalled();
+  });
+
+  it("A5: un reintento pendiente NO marca el entrante; el turno que por fin cierra, sí", async () => {
+    chatJson.mockResolvedValueOnce(FALLA).mockResolvedValue({ ok: true, data: { action: "reply", text: "ok" }, raw: "{}" });
+    unTurno(["m1"]);
+    scheduleAgentTurn("cv_1", "m1", 0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(updates.some((u) => "aiAttendedInboundId" in u)).toBe(false);
+    unTurno(["m1"]);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(updates.filter((u) => "aiAttendedInboundId" in u)).toEqual([{ aiAttendedInboundId: "m1" }]);
   });
 
   it("fuera del coalesce (Laboratorio, runAgentTurn directo) un fallo pasajero traspasa al instante", async () => {

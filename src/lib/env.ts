@@ -148,6 +148,10 @@ export const envSchema = z.object({
   // mensajes de una respuesta partida (ms) y «escribiendo…» (true/1/on). Por defecto: sin pausa ni indicador.
   AGENT_PART_PAUSE_MS: z.coerce.number().int().min(0).max(5000).default(0),
   AGENT_TYPING_INDICATOR: z.string().optional(),
+  /** D5 — Tope de tokens de SALIDA por llamada del agente (0 = sin tope). Una respuesta cortada por el tope se descarta, nunca se entrega. */
+  AGENT_MAX_TOKENS: z.coerce.number().int().min(0).max(32_000).default(800),
+  /** D5 — Tope de mensajes de la IA por conversación y hora (0 = sin tope). Frena bucles entre bots. */
+  AGENT_MAX_REPLIES_PER_HOUR: z.coerce.number().int().min(0).max(1000).default(30),
   WA_MOCK_ENABLED: z.string().optional(),
   // API key de un cerebro externo que conduzca la conversación por /api/bot/*.
   // Sin ella, toda esa superficie responde 401.

@@ -202,6 +202,20 @@ export function resumeOutboxSweeper(): void {
 }
 
 /**
+ * A5 — El barrido durable de turnos pendientes del agente: retoma a quien quedó sin contestar por un reinicio entre su
+ * mensaje y el turno (que vive en memoria). Del núcleo: corre siempre (con un cerebro externo no hace nada). Import
+ * dinámico y a prueba de fallos: nunca tumba el arranque. La primera pasada respeta el mismo máximo de 2 h y tope de 20.
+ */
+export function resumeAgentSweeper(): void {
+  void import("@/server/ai/barrido")
+    .then(({ startAgentSweeper, tickAgent }) => {
+      startAgentSweeper();
+      void tickAgent();
+    })
+    .catch((err) => console.error("[boot] no se pudo iniciar el barrido de turnos pendientes:", err));
+}
+
+/**
  * 045 — El vencimiento de pruebas (`trialing` de un plan de prueba → `past_due`). Del núcleo: corre siempre.
  * Import dinámico y a prueba de fallos: nunca tumba el arranque.
  */
