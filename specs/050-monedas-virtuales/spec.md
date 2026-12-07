@@ -1,6 +1,6 @@
 # 050 — Monedas virtuales (IA y WhatsApp)
 
-**Estado:** implementado (pasos 1–5.5 en noviembre de 2026) · cierre en curso (diciembre de 2026) · **Banderas:** `CREDITS` (apagada por defecto), `CULQI` + `NEXT_PUBLIC_CULQI` (apagadas por defecto) · **Migraciones:** 0089, 0090
+**Estado:** implementado (pasos 1–5.5 en noviembre de 2026) · cierre en curso (diciembre de 2026: tarifas, cuota por plan, indicador de cabecera y recarga manual) · **Banderas:** `CREDITS` (apagada por defecto), `CULQI` + `NEXT_PUBLIC_CULQI` (apagadas por defecto) · **Migraciones:** 0089, 0090
 
 > **Documento escrito después de implementar** (los pasos 1–5.5 se programaron antes de existir esta spec): es
 > documentación del estado real, no el diseño original. Lo que se decidió al cerrar (diciembre de 2026) va marcado.
@@ -72,6 +72,34 @@ conciliación, catálogo de paquetes y reembolsos. **Cierre de diciembre de 2026
 - Ambas pasan por `src/server/credits/pricing-admin.ts` (única puerta de estas dos acciones y escritor de
   `plan.features.monthlyCoins` fuera del seed) y por `src/server/super-admin/credits.ts`.
 
+## Indicador de la cabecera y recarga manual (diciembre de 2026)
+
+Se trabaja **sin Culqi** (`CULQI` apagado): las monedas se asignan a mano desde Super Admin → Monedas → Ajuste, y la
+IA corre con la llave del entorno (`OPENROUTER_API_TOKEN`, `source: "env"`). Para que no haya callejones:
+
+- **Indicador** (`src/components/credits/credits-badge.tsx`, montado por `src/components/header-tools.tsx`): ícono +
+  cantidad, **justo antes de la campanita**, en las 4 pantallas que ya la traían (Ajustes, Citas, Contactos, Negocio).
+  Lo pide a `GET /api/credits/balance` (una sola lectura de la caché `credit_account`; la organización sale de la
+  sesión; refresco cada 60 s y al volver a la pestaña). Reglas puras en `src/lib/credits-badge.ts` (`badgeView`):
+  `CREDITS` apagada → no se pinta · sin cuenta → «—» · sin tope → «∞» · saldo normal → cantidad redondeada (exacta con
+  2 decimales en el tooltip) · **modo sombra: siempre neutro** · con corte activo: **rojo** en 0 y **ámbar** por debajo
+  de 10 turnos del agente. Lo ven todos los roles; **solo quien configura** (`canConfigure`, lo decide el servidor)
+  tiene enlace a `/ajustes/monedas`; el resto lo ve sin enlace y con «Consulta a quien administra tu cuenta».
+- **`avisoMonedasDe`** (corre en cada navegación) sale temprano con una sola lectura cuando no hay cuenta, el corte
+  está apagado (sombra) o el plan no tiene tope: ya no arma el resumen completo para no mostrar nada.
+- **Recarga manual** (`CULQI` apagado): Ajustes → Monedas oculta el teléfono de Culqi y los botones de compra, muestra
+  los paquetes solo como **referencia** y un bloque «Recarga manual» con un botón a `CREDITS_CONTACT_URL` (https, http
+  o `mailto:`; cualquier otro valor se descarta). Sin esa variable, la indicación de pedirla a quien administra. Las
+  copias de la franja, de los avisos de saldo, del 402 `no_credit` y de «sin cuenta» ya no mandan a un botón que no
+  existe: dicen «pide una recarga a quien administra tu cuenta o espera la renovación de tu plan».
+- **Ajustes → IA** aclara quién paga: con la llave de la plataforma cada respuesta del agente gasta monedas; con una
+  llave propia de la organización no (se mide). Las plantillas de WhatsApp siempre las usan.
+- **Asignación manual (Super Admin)**: el ajuste crea la cuenta si la organización aún no la tenía (lo hace el candado
+  de la cuenta), funciona en las dos bolsas (**Recargas** no vencen: es la recomendada para asignar a mano; **Cuota del
+  plan** no puede quedar en negativo) y es idempotente por su `requestId`. Un hueco corregido: el botón de corte con una
+  organización sin cuenta no hacía nada y ahora queda desactivado con su motivo, y el ajuste avisa que el primero crea
+  la cuenta.
+
 ## Seguridad y privacidad
 
 - Todo el panel: solo Super Admin con 2FA (401 / 404 / 403). Lo que ve el cliente es **solo lectura** y de **su**
@@ -83,13 +111,15 @@ conciliación, catálogo de paquetes y reembolsos. **Cierre de diciembre de 2026
 
 ## Archivos
 
-- Puro: `src/lib/credits.ts` (unidades, decisión de corte, tarifas, claves de idempotencia, límites),
+- Puro: `src/lib/credits.ts` (unidades, decisión de corte, tarifas, claves de idempotencia, límites), `src/lib/credits-badge.ts`
+  (indicador y recarga manual),
   `src/lib/super-admin-credits.ts` (contratos del panel), `src/lib/credits-topup-ui.ts`, `src/lib/culqi/{client,config,webhook}.ts`
 - Puerta: `src/server/credits/{ledger,usage,pricing,catalog,packs,queries,reconcile,report,pricing-admin,internal,flag}.ts`
 - Flujo: `src/server/ai/metering.ts`, `src/server/inbox/metering.ts`, `src/server/saas/credits-{sync,summary}.ts`,
   `src/server/notifications/credit-alerts.ts`, `src/server/billing/credit-topup.ts`
-- Rutas: `src/app/api/credits/**`, `src/app/api/webhooks/culqi`, `src/app/api/super-admin/credits/**`
-- UI: `src/app/(app)/ajustes/monedas`, `src/components/credits/`, `src/components/avisos/aviso-monedas.tsx`,
+- Rutas: `src/app/api/credits/**` (incluye `balance`), `src/app/api/webhooks/culqi`, `src/app/api/super-admin/credits/**`
+- UI: `src/app/(app)/ajustes/monedas`, `src/components/credits/` (incluye `credits-badge.tsx`), `src/components/header-tools.tsx`,
+  `src/components/avisos/aviso-monedas.tsx`,
   `src/components/super-admin/{credits-panel,credit-packs-panel,credit-pricing-panel}.tsx`
 - Datos: `drizzle/0089_monedas_base.sql`, `drizzle/0090_monedas_culqi.sql`
 - Pruebas: `credits-*.test.ts` (unitarias) y `credits-*-live.test.ts` (Postgres real, `pnpm test:db`)
@@ -101,10 +131,16 @@ conciliación, catálogo de paquetes y reembolsos. **Cierre de diciembre de 2026
 3. **Culqi en sandbox**: `CULQI=on`, `CULQI_SECRET_KEY`, `CULQI_PUBLIC_KEY`, `CULQI_WEBHOOK_SECRET` (runtime) y
    `NEXT_PUBLIC_CULQI=on` como **variable de build**; registrar el webhook
    `{APP_BASE_URL}/api/webhooks/culqi?token=<secreto>` (eventos `order.status.changed` y `refund.creation.succeeded`).
-   Comprar y reembolsar con llaves de pruebas; para producción, llaves **nuevas** (`pk_live_` / `sk_live_`).
+   Comprar y reembolsar con llaves de pruebas; para producción, llaves **nuevas** (`pk_live_` / `sk_live_`). Mientras tanto, la recarga es manual (sección anterior).
 4. **Corte gradual**: primero una organización propia de prueba, luego las demás, de una en una.
 
 ## Deuda conocida y fuera de alcance
+
+- La recarga manual no tiene «solicitud» dentro de la app (tabla, estado, aviso al Super Admin): hoy se pide por el
+  contacto configurado y se asigna a mano. Es la siguiente etapa si el volumen lo pide.
+- Con `CREDITS` recién encendida, el indicador muestra «—» hasta que el barrido horario (o el primer consumo) crea la
+  cuenta de cada organización con suscripción; el ajuste manual la crea al instante.
+- El indicador no se actualiza en tiempo real (sin evento de saldo): se refresca cada 60 s.
 
 - `credit_topup.mp_payment_id` guarda el id de la orden de Culqi (nombre heredado de Mercado Pago).
 - El resultado de la conciliación vive en memoria del proceso (se pierde al reiniciar) y un descuadre no crea aviso al
