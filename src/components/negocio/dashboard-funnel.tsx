@@ -37,7 +37,7 @@ function trendOf(current: number, previous: number, versus: string, currency: st
       ? {}
       : {
           reason: noBaseReason(previous),
-          diff: `Diferencia: ${delta > 0 ? "+" : "−"}${money(Math.abs(delta), currency)} frente a la referencia.`,
+          diff: `dif. ${delta > 0 ? "+" : "−"}${money(Math.abs(delta), currency)}`,
         }),
   };
 }
@@ -80,10 +80,11 @@ const ROW_3 = "grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3";
 
 export function FunnelCards({
   funnel,
-  previous,
+  previous: previousFull,
   versus,
   currency,
   loading,
+  compare = true,
   showCommissions = true,
   commissionRulesConfigured = true,
   expenseSplit = null,
@@ -96,6 +97,8 @@ export function FunnelCards({
   versus: string;
   currency: string;
   loading: boolean;
+  /** `false` oculta las comparativas (vs., %, pts, «sin base» y diferencia) de todas las tarjetas. */
+  compare?: boolean;
   /** `false` en un negocio sin equipo (ni comisiones históricas): Comisiones y Saldo se ocultan. */
   showCommissions?: boolean;
   /** ¿Hay algún porcentaje de comisión configurado? Decide el subtítulo «Sin regla de comisión configurada». */
@@ -108,6 +111,7 @@ export function FunnelCards({
   children?: ReactNode;
 }) {
   const f = funnel;
+  const previous = compare ? previousFull : null;
   // Sin gastos no hay «ganancia neta» completa: es lo que queda antes de pagar los gastos del negocio.
   const expensesApply = f ? f.expensesCents !== null : true;
   const busy = loading && !!f;
@@ -233,10 +237,13 @@ function NetProfitCard({
         {funnel ? money(funnel.netCents, currency) : "…"}
       </p>
       {t && (
-        <p className="mt-1.5 flex flex-wrap items-center gap-x-1 text-xs text-text-3">
+        <p
+          className="mt-1.5 flex flex-wrap items-center gap-x-1 text-xs text-text-3"
+          title={[change === null && t.reason ? `Sin porcentaje: ${t.reason}.` : null, lossNote].filter(Boolean).join(" ") || undefined}
+        >
           <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
           {change === null ? (
-            <span>sin base para comparar</span>
+            <span>sin base</span>
           ) : (
             <span className="font-semibold">
               {change > 0 ? "+" : ""}
@@ -246,26 +253,26 @@ function NetProfitCard({
           <span>
             {t.versus} ({t.previous})
           </span>
-          {change === null && t.reason && <span className="basis-full text-[11px]">Sin porcentaje: {t.reason}.</span>}
-          {lossNote && <span className="basis-full text-[11px]">{lossNote}</span>}
-          {!lossNote && t.diff && <span className="basis-full text-[11px]">{t.diff}</span>}
+          {change === null && t.diff && <span>· {t.diff}</span>}
         </p>
       )}
-      {loss && expensesApply && funnel && (
-        <p className="mt-1.5 text-[11px] text-danger-text" data-testid="net-loss-explain">
-          Saldo tras comisiones {money(funnel.afterCommissionsCents, currency)} − gastos{" "}
-          {money(funnel.expensesCents ?? 0, currency)}
+      {loss && expensesApply && funnel ? (
+        <p
+          className="mt-1 truncate text-[11px] text-danger-text"
+          data-testid="net-loss-explain"
+          title={`Saldo tras comisiones ${money(funnel.afterCommissionsCents, currency)} − gastos ${money(funnel.expensesCents ?? 0, currency)}${partialRange ? ". Los gastos fijos pagados en estos días entran enteros; el mes completo puede cerrar distinto." : ""}`}
+        >
+          Gastos {money(funnel.expensesCents ?? 0, currency)}
           {expenseSplit
-            ? ` (fijos ${money(expenseSplit.fixedCents, currency)} + variables ${money(expenseSplit.variableCents, currency)})`
+            ? ` (fijos ${money(expenseSplit.fixedCents, currency)} · variables ${money(expenseSplit.variableCents, currency)})`
             : ""}
-          .{partialRange ? " Los gastos fijos pagados en estos días entran enteros; el mes completo puede cerrar distinto." : ""}
+          {partialRange ? " · tramo parcial" : ""}
+        </p>
+      ) : (
+        <p className="mt-1 truncate text-[11px] text-text-3">
+          {expensesApply ? "El dinero limpio que te queda." : "Ingresos − comisiones; sin gastos con este filtro."}
         </p>
       )}
-      <p className="mt-1 text-[11px] text-text-3">
-        {expensesApply
-          ? "El dinero limpio que te queda."
-          : "Ingresos − Comisiones. Con este filtro no se restan los gastos del negocio."}
-      </p>
     </div>
   );
 }

@@ -74,6 +74,7 @@ export function KpiCard({
       <p className="mt-1 truncate text-2xl font-bold tabular-nums tracking-tight">{value}</p>
       {trend && (
         <p
+          title={change === null && trend.reason ? `Sin porcentaje: ${trend.reason}.` : undefined}
           className={cn(
             "mt-1.5 flex flex-wrap items-center gap-x-1 text-xs",
             change === null || change === 0 || trendTone === "neutral"
@@ -96,11 +97,14 @@ export function KpiCard({
           <span className="text-text-3">
             {trend.versus} ({trend.previous})
           </span>
-          {change === null && trend.reason && <span className="basis-full text-[11px] text-text-3">Sin porcentaje: {trend.reason}.</span>}
-          {trend.diff && <span className="basis-full text-[11px] text-text-3">{trend.diff}</span>}
+          {trend.diff && <span className="text-text-3">· {trend.diff}</span>}
         </p>
       )}
-      {hint && <p className="mt-1 text-[11px] text-text-3">{hint}</p>}
+      {hint && (
+        <p className="mt-1 truncate text-[11px] text-text-3" title={hint}>
+          {hint}
+        </p>
+      )}
     </div>
   );
 }

@@ -56,6 +56,8 @@ export function DashboardClient({
   const [itemOptions, setItemOptions] = useState<ReturnType<typeof itemFilterOptions>>([]);
   // Qué muestra la gráfica de tendencia.
   const [view, setView] = useState<"revenue" | "net">("revenue");
+  // Solo presentación: oculta las comparativas de las tarjetas; no recarga ni toca rango ni filtros.
+  const [compare, setCompare] = useState(true);
   const [data, setData] = useState<SalonDashboardDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -145,7 +147,28 @@ export function DashboardClient({
     <div className={`${PAGE_CONTAINER} space-y-5`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <RangePicker value={range} onChange={setRange} today={today} presets={dashboardPresets(today, { yesterday: true, monthToDate: true })} />
-        <FiltersButton open={filtersOpen} onToggle={toggleFilters} active={filtersActive} controls={filtersId} />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={compare}
+            aria-label="Comparar con el periodo anterior"
+            onClick={() => setCompare((v) => !v)}
+            data-testid="panel-compare-toggle"
+            className="inline-flex h-9 items-center gap-2 rounded-md border border-border-strong bg-card px-3 text-sm font-medium text-text-2 hover:bg-muted"
+          >
+            <span
+              aria-hidden
+              className={`relative inline-block h-4 w-7 rounded-full transition-colors ${compare ? "bg-primary" : "bg-border-strong"}`}
+            >
+              <span
+                className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${compare ? "left-3.5" : "left-0.5"}`}
+              />
+            </span>
+            Comparar
+          </button>
+          <FiltersButton open={filtersOpen} onToggle={toggleFilters} active={filtersActive} controls={filtersId} />
+        </div>
       </div>
 
       {/* Solo profesional y servicio se pliegan (ver `FiltersPanel`). Plegada, `-mb-5` anula el hueco que el
@@ -225,6 +248,7 @@ export function DashboardClient({
             versus={data ? comparisonVersus(data.comparison) : "vs. periodo anterior"}
             currency={currency}
             loading={loading}
+            compare={compare}
             showCommissions={report?.teamInUse ?? true}
             commissionRulesConfigured={data?.commissionRulesConfigured ?? true}
             expenseSplit={data ? data.breakEven.operatingExpenses.range : null}
@@ -234,7 +258,7 @@ export function DashboardClient({
               label="Ticket promedio"
               value={f ? (f.count > 0 ? money(Math.round(f.revenueCents / f.count), currency) : "—") : "…"}
               hint="ingresos ÷ atenciones"
-              trend={trend(data, "ticket", currency)}
+              trend={compare ? trend(data, "ticket", currency) : undefined}
               loading={loading && !!report}
             />
             <KpiCard
@@ -245,7 +269,7 @@ export function DashboardClient({
                   ? `${data.appointments} cita${data.appointments === 1 ? "" : "s"} en la agenda`
                   : "servicios cobrados en Caja"
               }
-              trend={trend(data, "count", currency)}
+              trend={compare ? trend(data, "count", currency) : undefined}
               loading={loading && !!report}
             />
             <KpiCard
@@ -254,11 +278,11 @@ export function DashboardClient({
               hint={
                 data
                   ? data.retention.clients > 0
-                    ? `${data.retention.returning} de ${data.retention.clients} clientes atendidos en el periodo ya suman 2 o más visitas (contando las anteriores). Cambio en puntos porcentuales (pts).`
+                    ? `${data.retention.returning} de ${data.retention.clients} clientes con 2 o más visitas`
                     : "sin clientes identificados en el periodo"
                   : undefined
               }
-              trend={trend(data, "retention", currency)}
+              trend={compare ? trend(data, "retention", currency) : undefined}
               loading={loading && !!report}
             />
           </FunnelCards>
