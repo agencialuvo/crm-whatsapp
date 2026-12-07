@@ -134,9 +134,12 @@ function ExpensesRelation({ data, currency }: { data: BreakEvenDto; currency: st
         ? " (incluye la proyección de tus fijos recurrentes)"
         : "";
   return (
-    <div className="space-y-1.5 rounded-md border bg-subtle px-3 py-2.5 text-xs text-text-2">
-      <p className="font-medium text-foreground">Base de la cuenta y «Gastos operativos»</p>
-      <dl className="space-y-1">
+    <details className="group rounded-md border bg-subtle px-3 py-2.5 text-xs text-text-2" data-testid="break-even-base-details">
+      <summary className="cursor-pointer select-none font-medium text-foreground">
+        Base de la cuenta y «Gastos operativos» · fijos de {name}
+        {o.source === "reference" ? " (referencia)" : ""} · {money(data.fixedExpensesMonthCents, currency)}
+      </summary>
+      <dl className="mt-1.5 space-y-1">
         <div className="flex items-baseline justify-between gap-3">
           <dt>
             Base del punto de equilibrio: solo gastos fijos de {name}
@@ -169,13 +172,13 @@ function ExpensesRelation({ data, currency }: { data: BreakEvenDto; currency: st
           </div>
         )}
       </dl>
-      <p className="text-text-3">
+      <p className="mt-1.5 text-text-3">
         {data.coversWholeMonth
           ? "«Gastos operativos» suma fijos y variables del periodo; la meta usa solo los fijos del mes."
           : `La meta usa los fijos de todo ${name}; «Gastos operativos» suma solo las fechas del rango.`}{" "}
         Los variables no cambian la meta ni se descuentan dos veces.
       </p>
-    </div>
+    </details>
   );
 }
 
