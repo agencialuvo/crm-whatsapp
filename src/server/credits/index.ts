@@ -22,6 +22,18 @@ export {
 export { recordUsage, usageSummary, type UsageInput, type UsageResult, type UsageSummaryRow } from "./usage";
 export { claimAlert, checkCredit, getAlertState, getCreditBalance, getPeriodSpend, type AlertState, type CreditBalance, type PeriodSpend } from "./queries";
 export { priceFor, clearRateCache } from "./pricing";
+export {
+  listPlanQuotas,
+  listRateHistory,
+  setPlanQuota,
+  setRateVersion,
+  type PlanQuotaResult,
+  type PlanQuotaView,
+  type PricingActor,
+  type RateSetInput,
+  type RateSetResult,
+  type RateVersionView,
+} from "./pricing-admin";
 export { createPack, getPack, listPacks, updatePack, type PackActor, type PackInput, type PackResult, type PackRow } from "./packs";
 export { closePendingTopup, createTopupIntent, ensureDefaultRates, getRate, getTopup, noteTopupIssue, setRate, setTopupGateway, TOPUP_TTL_MS, type RateRow, type TopupRow } from "./catalog";
 export { reconcileCredits, type Drift, type ReconcileResult } from "./reconcile";

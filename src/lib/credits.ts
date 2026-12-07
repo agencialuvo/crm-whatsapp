@@ -211,6 +211,29 @@ export const DEFAULT_RATES: readonly {
   { key: "wa.template.other", service: "whatsapp", category: "other", unitKind: "per_message", amount: 100, note: "Provisional: categoría no reconocida" },
 ];
 
+/** Las tarifas que el Super Admin puede versionar: las claves de `DEFAULT_RATES` (service, categoría y unidad no se tocan). */
+export const EDITABLE_RATE_KEYS: readonly string[] = DEFAULT_RATES.map((r) => r.key);
+
+/** Cómo se llama cada tarifa para una persona (el panel de Super Admin). */
+export const RATE_LABELS: Readonly<Record<string, string>> = {
+  [RATE_KEYS.aiTurn]: "Turno del agente de IA",
+  [RATE_KEYS.waText]: "Mensaje libre de WhatsApp (solo medido)",
+  "wa.template.marketing": "Plantilla de WhatsApp · Marketing",
+  "wa.template.utility": "Plantilla de WhatsApp · Utilidad",
+  "wa.template.authentication": "Plantilla de WhatsApp · Autenticación",
+  "wa.template.other": "Plantilla de WhatsApp · Otra categoría",
+};
+
+/** Topes de lo que escribe el Super Admin (la API y la puerta los comparten). */
+export const PRICING_LIMITS = {
+  /** Una tarifa: hasta 1.000 monedas por consumo. */
+  maxRateUnits: 1000 * UNITS_PER_COIN,
+  /** Una tarifa programada puede empezar hasta dentro de 1 año. */
+  maxDaysAhead: 365,
+  /** Cuota mensual de un plan: hasta 1.000.000 de monedas (o `UNLIMITED`). */
+  maxQuotaUnits: 1_000_000 * UNITS_PER_COIN,
+} as const;
+
 /**
  * Cuota mensual provisional por plan, en UNIDADES. La manda `plan.features.monthlyCoins` cuando existe; si no, esta
  * tabla por `slug`. `UNLIMITED` = sin tope. Un plan que no está aquí ni define `monthlyCoins` no mide (cuota 0).

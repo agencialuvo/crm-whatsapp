@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PACK_LIMITS } from "@/lib/credits";
+import { EDITABLE_RATE_KEYS, PACK_LIMITS, PRICING_LIMITS } from "@/lib/credits";
 
 /**
  * Monedas en el panel de Super Admin — contratos compartidos entre las rutas y la UI. Las cantidades que escribe una
@@ -107,3 +107,60 @@ export type PublicPackDto = Pick<PackDto, "id" | "name" | "units" | "priceCents"
 export const creditsReportQuerySchema = z.object({
   days: z.coerce.number().int().min(1).max(365).default(30),
 });
+
+/* ───────────────────── Tarifas y cuota por plan ───────────────────── */
+
+const coinsTwoDecimals = (max: number) =>
+  z
+    .number()
+    .finite()
+    .min(0, "No puede ser negativo")
+    .max(max, `Máximo ${max.toLocaleString("es-PE")} monedas`)
+    .refine((n) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6, "Máximo 2 decimales");
+
+/** Una versión nueva de una tarifa. `coins` en monedas (0 = solo medido); el servidor la pasa a unidades. */
+export const rateSetSchema = z
+  .object({
+    key: z.string().refine((k) => EDITABLE_RATE_KEYS.includes(k), "Tarifa desconocida"),
+    coins: coinsTwoDecimals(PRICING_LIMITS.maxRateUnits / 100),
+    /** Opcional: cuándo empieza a regir (ISO). Sin ella, ahora. */
+    effectiveFrom: z.string().datetime({ offset: true }).optional(),
+    /** Todo cambio de precio deja su motivo en la auditoría. */
+    note: z.string().trim().min(3, "Escribe el motivo (mínimo 3 letras)").max(300, "Máximo 300 caracteres"),
+  })
+  .strict();
+export type RateSetInput = z.infer<typeof rateSetSchema>;
+
+/** La cuota mensual de un plan: un número de monedas o sin tope. */
+export const planQuotaSchema = z.union([
+  z.object({ unlimited: z.literal(true), note: z.string().trim().max(300).optional() }).strict(),
+  z.object({ coins: coinsTwoDecimals(PRICING_LIMITS.maxQuotaUnits / 100), note: z.string().trim().max(300).optional() }).strict(),
+]);
+export type PlanQuotaInput = z.infer<typeof planQuotaSchema>;
+
+/** Una versión de tarifa tal como la ve el Super Admin. `amount` en unidades (100 = 1 moneda). */
+export type RateVersionDto = {
+  id: string;
+  key: string;
+  label: string;
+  unitKind: string;
+  amount: number;
+  effectiveFrom: string;
+  createdAt: string;
+  createdByEmail: string | null;
+  note: string | null;
+  status: "current" | "scheduled" | "past";
+};
+
+/** Un plan con su cuota. `explicit` y `effective` en unidades; -1 = sin tope. */
+export type PlanQuotaDto = {
+  id: string;
+  name: string;
+  slug: string;
+  active: boolean;
+  priceMonthlyCents: number;
+  currency: string;
+  explicit: number | null;
+  effective: number;
+  source: "plan" | "default" | "none";
+};

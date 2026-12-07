@@ -1,5 +1,5 @@
-import { coinsToUnits, pricePerCoinCents } from "@/lib/credits";
-import type { CreditsActionInput, PackCreateInput, PackDto, PackUpdateInput } from "@/lib/super-admin-credits";
+import { RATE_LABELS, UNLIMITED, coinsToUnits, pricePerCoinCents } from "@/lib/credits";
+import type { CreditsActionInput, PackCreateInput, PackDto, PackUpdateInput, PlanQuotaDto, PlanQuotaInput, RateSetInput, RateVersionDto } from "@/lib/super-admin-credits";
 import {
   createPack,
   listPacks,
@@ -9,6 +9,12 @@ import {
   calibrationReport,
   configureCut,
   creditsEnabled,
+  listPlanQuotas,
+  listRateHistory,
+  setPlanQuota,
+  setRateVersion,
+  type PlanQuotaView,
+  type RateVersionView,
   orgCreditDetail,
   type CalibrationReport,
   type OrgCreditDetail,
@@ -140,4 +146,71 @@ export async function topupRefund(
   reason?: string
 ): Promise<{ ok: true; duplicate: boolean } | { ok: false; status: 404 | 409 | 422 | 429 | 502 | 503; code: string; message: string }> {
   return refundPurchase({ topupId, actorUserId, reason });
+}
+
+/* ───────────────────── Tarifas y cuota mensual por plan ───────────────────── */
+
+const toRateDto = (r: RateVersionView): RateVersionDto => ({
+  id: r.id,
+  key: r.key,
+  label: RATE_LABELS[r.key] ?? r.key,
+  unitKind: r.unitKind,
+  amount: r.amount,
+  effectiveFrom: r.effectiveFrom.toISOString(),
+  createdAt: r.createdAt.toISOString(),
+  createdByEmail: r.createdByEmail,
+  note: r.note,
+  status: r.status,
+});
+
+/** El historial de todas las tarifas (vigente, programadas y anteriores). */
+export async function ratesOverview(): Promise<RateVersionDto[]> {
+  return (await listRateHistory()).map(toRateDto);
+}
+
+export type RateOutcome = { ok: true; rate: RateVersionDto } | { ok: false; status: 404 | 409 | 422; code: string; message: string };
+
+/** Agrega una versión de una tarifa (nunca edita una existente) con su rastro en la auditoría. */
+export async function rateSet(actor: Actor, input: RateSetInput): Promise<RateOutcome> {
+  const res = await setRateVersion(actor, {
+    key: input.key,
+    amount: coinsToUnits(input.coins),
+    ...(input.effectiveFrom ? { effectiveFrom: new Date(input.effectiveFrom) } : {}),
+    note: input.note,
+  });
+  switch (res.status) {
+    case "applied":
+      return { ok: true, rate: toRateDto(res.rate) };
+    case "disabled":
+      return { ok: false, status: 409, code: "credits_off", message: OFF.ok ? "" : OFF.message };
+    case "unknown_key":
+      return { ok: false, status: 404, code: "unknown_rate", message: "Esa tarifa no existe." };
+    case "duplicate":
+      return { ok: false, status: 409, code: "duplicate", message: "Ya hay una versión de esa tarifa que empieza en ese mismo instante." };
+    case "invalid":
+      return {
+        ok: false,
+        status: 422,
+        code: `invalid_${res.reason}`,
+        message: res.reason === "date" ? "La fecha de inicio no puede ser pasada ni estar a más de un año." : res.reason === "amount" ? "El monto no es válido." : "Escribe el motivo (3 a 300 caracteres).",
+      };
+  }
+}
+
+const toPlanDto = (p: PlanQuotaView): PlanQuotaDto => ({ ...p });
+
+/** Los planes con su cuota mensual (la guardada y la que rige). */
+export async function planQuotasOverview(): Promise<PlanQuotaDto[]> {
+  return (await listPlanQuotas()).map(toPlanDto);
+}
+
+export type PlanQuotaOutcome = { ok: true; plan: PlanQuotaDto; changed: boolean } | { ok: false; status: 404 | 422; code: string; message: string };
+
+/** Fija la cuota mensual de un plan (monedas o sin tope). Rige desde el próximo periodo de cada organización. */
+export async function planQuotaUpdate(actor: Actor, planId: string, input: PlanQuotaInput): Promise<PlanQuotaOutcome> {
+  const units = "unlimited" in input ? UNLIMITED : coinsToUnits(input.coins);
+  const res = await setPlanQuota(actor, planId, units, input.note?.trim() || null);
+  if (res.status === "not_found") return { ok: false, status: 404, code: "not_found", message: "Plan no encontrado" };
+  if (res.status === "invalid") return { ok: false, status: 422, code: "invalid", message: "La cuota no es válida." };
+  return { ok: true, plan: toPlanDto(res.plan), changed: res.status === "updated" };
 }
