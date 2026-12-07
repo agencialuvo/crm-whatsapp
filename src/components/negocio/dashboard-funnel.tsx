@@ -258,7 +258,7 @@ function NetProfitCard({
       )}
       {loss && expensesApply && funnel ? (
         <p
-          className="mt-1 truncate text-[11px] text-danger-text"
+          className="mt-1 text-[11px] leading-snug text-danger-text"
           data-testid="net-loss-explain"
           title={`Saldo tras comisiones ${money(funnel.afterCommissionsCents, currency)} − gastos ${money(funnel.expensesCents ?? 0, currency)}${partialRange ? ". Los gastos fijos pagados en estos días entran enteros; el mes completo puede cerrar distinto." : ""}`}
         >
@@ -269,7 +269,7 @@ function NetProfitCard({
           {partialRange ? " · tramo parcial" : ""}
         </p>
       ) : (
-        <p className="mt-1 truncate text-[11px] text-text-3">
+        <p className="mt-1 text-[11px] leading-snug text-text-3">
           {expensesApply ? "El dinero limpio que te queda." : "Ingresos − comisiones; sin gastos con este filtro."}
         </p>
       )}

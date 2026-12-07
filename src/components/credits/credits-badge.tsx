@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Coins } from "lucide-react";
+import { CircleDollarSign } from "lucide-react";
 import { badgeView, type BadgeTone, type CreditBadgeDto } from "@/lib/credits-badge";
 import { cn } from "@/lib/utils";
 
@@ -55,7 +55,7 @@ export function CreditsBadge() {
   );
   const inner = (
     <>
-      <Coins className="h-4 w-4 shrink-0" strokeWidth={1.7} aria-hidden />
+      <CircleDollarSign className="h-4 w-4 shrink-0" strokeWidth={1.7} aria-hidden />
       <span data-testid="credits-badge-label">{view.label}</span>
     </>
   );

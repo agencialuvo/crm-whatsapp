@@ -101,7 +101,7 @@ export function KpiCard({
         </p>
       )}
       {hint && (
-        <p className="mt-1 truncate text-[11px] text-text-3" title={hint}>
+        <p className="mt-1 text-[11px] leading-snug text-text-3" title={hint}>
           {hint}
         </p>
       )}
