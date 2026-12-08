@@ -140,7 +140,7 @@ describe("con date: la tarde de mañana, y reservable", () => {
     const slots = json!.slots as Slot[];
     expect(slots).toHaveLength(18);
     expect(slots.map((s) => s.time)).toEqual(
-      expect.arrayContaining(["12:00", "15:00", "18:30"])
+      expect.arrayContaining(["12:00 p.m.", "3:00 p.m.", "6:30 p.m."])
     );
     expect(json!.query).toEqual({
       date: "2026-09-22",
@@ -223,9 +223,9 @@ describe("sin date: la misma forma de siempre, más query", () => {
       ["dayIso", "dayLabel", "endUtc", "label", "startUtc", "time"]
     );
     expect(slots.filter((s) => s.dayIso === "2026-09-22").map((s) => s.time)).toEqual([
-      "10:00",
-      "10:30",
-      "11:00",
+      "10:00 a.m.",
+      "10:30 a.m.",
+      "11:00 a.m.",
     ]);
     expect(json!.diasConAgenda).toEqual([
       "2026-09-21",

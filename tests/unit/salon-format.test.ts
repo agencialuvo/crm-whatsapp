@@ -42,8 +42,8 @@ describe("duración y fechas", () => {
   it("la hora de una venta es la del NEGOCIO, no la del navegador", () => {
     // 2026-10-17 02:30 UTC es el 16 a las 21:30 en Lima y el 17 a las 04:30 en Madrid.
     const iso = "2026-10-17T02:30:00.000Z";
-    expect(dateTimeLabel(iso, "America/Lima")).toBe("16 oct, 21:30");
-    expect(dateTimeLabel(iso, "Europe/Madrid")).toBe("17 oct, 04:30");
+    expect(dateTimeLabel(iso, "America/Lima")).toBe("16 oct, 9:30 p.m.");
+    expect(dateTimeLabel(iso, "Europe/Madrid")).toBe("17 oct, 4:30 a.m.");
     expect(dateTimeLabel("no es una fecha", "America/Lima")).toBe("—");
   });
 });

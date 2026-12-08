@@ -513,6 +513,6 @@ describe("processRow — citas", () => {
     expect(text).toContain("Hola Ana");
     expect(text).toContain("mañana");
     expect(text).toContain("9 de noviembre");
-    expect(text).toContain("15:00");
+    expect(text).toContain("3:00 p.m.");
   });
 });

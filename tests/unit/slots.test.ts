@@ -192,21 +192,21 @@ describe("overlaps", () => {
 describe("etiquetas para el cliente", () => {
   it("labelInTz muestra la hora local del negocio", () => {
     const label = labelInTz("2026-08-05T15:00:00.000Z", MX);
-    expect(label).toContain("09:00");
+    expect(label).toContain("9:00 a.m.");
     expect(label).toContain("5");
     // Mismo instante, otra zona ⇒ otra hora.
-    expect(labelInTz("2026-08-05T15:00:00.000Z", MADRID)).toContain("17:00");
+    expect(labelInTz("2026-08-05T15:00:00.000Z", MADRID)).toContain("5:00 p.m.");
   });
 
   it("partsInTz separa fecha, hora y día", () => {
     const parts = partsInTz("2026-08-05T15:00:00.000Z", MX);
-    expect(parts.time).toBe("09:00");
+    expect(parts.time).toBe("9:00 a.m.");
     expect(parts.date).toContain("2026");
     expect(parts.weekday.length).toBeGreaterThan(0);
   });
 
   it("timeInTz da solo la hora local", () => {
-    expect(timeInTz("2026-08-05T15:00:00.000Z", MX)).toBe("09:00");
+    expect(timeInTz("2026-08-05T15:00:00.000Z", MX)).toBe("9:00 a.m.");
   });
 
   it("un instante inválido degrada a vacío en vez de lanzar", () => {

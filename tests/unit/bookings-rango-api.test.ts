@@ -144,7 +144,7 @@ describe("GET /api/bookings sin parámetros: la respuesta de siempre", () => {
     expect(b).toMatchObject({
       id: "bk_1",
       scheduledAtUtc: "2026-09-24T21:00:00.000Z",
-      time: "15:00",
+      time: "3:00 p.m.",
       contact: { id: "ct_1", name: "María" },
       isTest: false,
     });

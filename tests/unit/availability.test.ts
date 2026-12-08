@@ -129,7 +129,7 @@ describe("filterFreeSlots", () => {
     });
     const tiempos = libres.map((s) => Date.parse(s.startUtc));
     expect([...tiempos].sort((a, b) => a - b)).toEqual(tiempos);
-    expect(libres[0]!.label).toContain("09:00");
+    expect(libres[0]!.label).toContain("9:00 a.m.");
   });
 
   it("agenda llena ⇒ lista vacía, no error", () => {
@@ -200,7 +200,7 @@ describe("spreadByDay", () => {
     });
     expect(spread[0]!.dayLabel).toMatch(/^hoy /);
     expect(spread[1]!.dayLabel).toMatch(/^mañana /);
-    expect(spread[0]!.time).toBe("09:00");
+    expect(spread[0]!.time).toBe("9:00 a.m.");
   });
 
   it("sin huecos no inventa días", () => {

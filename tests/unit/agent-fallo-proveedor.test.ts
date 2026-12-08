@@ -75,6 +75,8 @@ vi.mock("@/server/ai/credentials", () => ({
 vi.mock("@/server/attribution/store", () => ({ getAttributionForConversation: async () => null }));
 vi.mock("@/server/ai/turn-context", () => ({ loadTemporalContext: async () => "FECHA" }));
 vi.mock("@/server/ai/turn-guard", () => ({ revalidarTurno: async () => ({ ok: true }) }));
+// La cola de automatizaciones no es lo que se prueba aquí: sin tareas pendientes el agente no espera.
+vi.mock("@/server/ai/automation-priority", () => ({ esperaPorAutomatizacion: async () => ({ esperar: false }) }));
 // B1 — la ficha no consume selects posicionales de este arnés.
 vi.mock("@/server/ai/client-context", () => ({ loadFichaCliente: async () => null }));
 // D5 — el tope por hora no consume selects posicionales de este arnés.

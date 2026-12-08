@@ -101,7 +101,7 @@ describe("«¿mañana en la tarde?» (el fallo de la prueba de punta a punta)", 
       days: 5,
     });
     const manana = slots.filter((x) => x.dayIso === "2026-09-22");
-    expect(horas(manana)).toEqual(["10:00", "10:30", "11:00"]);
+    expect(horas(manana)).toEqual(["10:00 a.m.", "10:30 a.m.", "11:00 a.m."]);
     // 3 por día × 4 días = 12: el jueves 24 fue el último revisado.
     expect(query).toEqual({
       date: null,
@@ -116,7 +116,7 @@ describe("«¿mañana en la tarde?» (el fallo de la prueba de punta a punta)", 
     const { slots, query } = porFecha(s, "2026-09-22");
     expect(slots).toHaveLength(18); // 10:00 … 18:30, cada 30 min
     expect(horas(slots)).toEqual(
-      expect.arrayContaining(["12:00", "15:00", "18:30"])
+      expect.arrayContaining(["12:00 p.m.", "3:00 p.m.", "6:30 p.m."])
     );
     expect(slots.every((x) => x.dayIso === "2026-09-22")).toBe(true);
     expect(slots[0]!.dayLabel).toMatch(/^mañana martes/);
@@ -190,9 +190,9 @@ describe("repartidos a lo largo del día cuando no caben", () => {
     const { slots, query } = porFecha(s, "2026-09-22");
     expect(query.status).toBe("available");
     expect(slots).toHaveLength(HUECOS_POR_FECHA);
-    expect(slots[0]!.time).toBe("08:00");
-    expect(slots[slots.length - 1]!.time).toBe("19:45");
-    expect(horas(slots).filter((h) => h >= "12:00").length).toBeGreaterThan(10);
+    expect(slots[0]!.time).toBe("8:00 a.m.");
+    expect(slots[slots.length - 1]!.time).toBe("7:45 p.m.");
+    expect(horas(slots).filter((h) => h.endsWith("p.m.")).length).toBeGreaterThan(10);
   });
 });
 
@@ -303,7 +303,7 @@ describe("horario de verano en la zona del negocio", () => {
     expect(antes.slots[0]!.startUtc).toBe("2026-03-07T14:00:00.000Z"); // EST
     expect(cambio.slots[0]!.startUtc).toBe("2026-03-08T13:00:00.000Z"); // EDT
     expect(cambio.slots).toHaveLength(18);
-    expect(cambio.slots[17]!.time).toBe("17:30");
+    expect(cambio.slots[17]!.time).toBe("5:30 p.m.");
     expect(cambio.slots.every((x) => x.dayIso === "2026-03-08")).toBe(true);
   });
 
@@ -323,7 +323,7 @@ describe("horario de verano en la zona del negocio", () => {
     const now = new Date("2026-03-07T12:00:00.000Z");
     const { slots, query } = porFecha(noche, "2026-03-08", now);
     expect(query.status).toBe("available");
-    expect(horas(slots)).toEqual(["20:00", "20:30", "21:00", "21:30", "22:00", "22:30", "23:00"]);
+    expect(horas(slots)).toEqual(["8:00 p.m.", "8:30 p.m.", "9:00 p.m.", "9:30 p.m.", "10:00 p.m.", "10:30 p.m.", "11:00 p.m."]);
     expect(slots[slots.length - 1]!.startUtc).toBe("2026-03-09T03:00:00.000Z");
     expect(slots.every((x) => x.dayIso === "2026-03-08")).toBe(true);
   });

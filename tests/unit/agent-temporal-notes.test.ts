@@ -25,7 +25,7 @@ describe("Mejora 1 — contexto temporal del agente", () => {
   });
 
   it("con horario: lo describe día por día y dice si está abierto ahora", () => {
-    expect(describirHorario(HORARIO)).toContain("jueves 09:00–13:00 y 16:00–20:00");
+    expect(describirHorario(HORARIO)).toContain("jueves 9:00 a.m.–1:00 p.m. y 4:00 p.m.–8:00 p.m.");
     expect(describirHorario(HORARIO)).toContain("domingo cerrado");
     expect(abiertoAhora(NOW, "America/Lima", HORARIO)).toBe(true);
     // 14:00 en Lima: entre los dos tramos del jueves.
