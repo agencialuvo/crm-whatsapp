@@ -67,6 +67,7 @@ import { topeHorarioSuperado, topesDeCosto } from "@/server/ai/tope";
 import { decidirFalloDelModelo } from "@/lib/agent/falla-modelo";
 import { avisarAgenteSinRespuesta } from "@/server/ai/outage";
 import { reforzarExclusivo } from "@/server/ai/exclusive-guard";
+import { esperaPorAutomatizacion } from "@/server/ai/automation-priority";
 
 /**
  * Turno del agente (FR-021..FR-025).
@@ -97,6 +98,8 @@ type CoalesceEntry = {
   debidos: Set<string>;
   /** A1 — Reintentos diferidos ya hechos por una caída pasajera del proveedor (tope: `ESPERAS_REINTENTO_MS`). */
   fallos: number;
+  /** Cuánto lleva esperando (ms) a que una automatización del contacto termine de hablar; tiene tope. */
+  esperaAutomatizacion?: number;
 };
 
 const globalForAgent = globalThis as unknown as {
@@ -152,6 +155,22 @@ async function executeTurn(conversationId: string): Promise<void> {
   const map = coalesceMap();
   const entry = map.get(conversationId);
   if (!entry || entry.running) return;
+
+  // Prioridad de las automatizaciones: si el contacto tiene tareas de flujo que tocan ya (por anuncio, lead nuevo, la
+  // respuesta a una espera…), el flujo habla primero y el agente continúa después, sin repetir lo que el flujo dijo.
+  // Con tope: pasado, o sin tareas aplicables, el agente actúa con normalidad.
+  const espera = await esperaPorAutomatizacion(conversationId, entry.esperaAutomatizacion ?? 0);
+  // Mientras se consultaba pudo llegar otro turno (re-programado o iniciado): ese manda.
+  if (entry.running || entry.timer) return;
+  if (espera.esperar) {
+    entry.esperaAutomatizacion = (entry.esperaAutomatizacion ?? 0) + espera.enMs;
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
+      void executeTurn(conversationId);
+    }, espera.enMs);
+    return;
+  }
+
   entry.running = true;
   // Lo anotado hasta aquí es de ESTE turno. Lo que entre desde ahora cae en
   // un conjunto nuevo: es lo que, al terminar, puede seguir debiéndose.
