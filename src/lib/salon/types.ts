@@ -1,5 +1,5 @@
 import type { EstadoEnvio, EstadoVariante } from "@/lib/medios";
-import type { SaleLoyaltyDto } from "@/lib/loyalty";
+import type { NoStampReason, SaleLoyaltyDto } from "@/lib/loyalty";
 import type { CommissionSource } from "@/lib/salon/commission";
 import type { FunnelPointDto, FunnelTotalsDto } from "@/lib/salon/funnel";
 import type { BreakEvenDto } from "@/lib/salon/break-even";
@@ -143,7 +143,15 @@ export type SaleRowDto = {
   businessNetCents: number;
   bookingId: string | null;
   /** Fidelidad de esta venta: si dio sello, o por qué no puede darlo (descuento de cumpleaños o canje de premio). */
-  loyalty: { stamped: boolean; blocked: "birthday" | "redeemed" | null };
+  loyalty: {
+    stamped: boolean;
+    blocked: "birthday" | "redeemed" | null;
+    /**
+     * Si NO tiene sello, por qué según las reglas de hoy (`null` = cumpliría hoy pero no se reevalúa sola).
+     * Ausente cuando el DTO no viene del reporte (p. ej. recién cobrada) o la venta sí tiene sello.
+     */
+    noStamp?: NoStampReason | null;
+  };
 };
 
 /** Respuesta de cobrar: la venta y con qué regla se repartió. */

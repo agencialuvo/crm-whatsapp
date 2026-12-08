@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Check, Plus, Trash2 } from "lucide-react";
+import { LoyaltyPreviewCard } from "@/components/settings/loyalty-preview-card";
 import { ServiceMultiSelect } from "@/components/settings/service-multi-select";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -83,6 +84,8 @@ export function LoyaltySettingsClient({ currency }: { currency: string }) {
   const [offers, setOffers] = useState<ComboDto[]>([]);
   const [enabled, setEnabled] = useState(true);
   const [minAmount, setMinAmount] = useState("");
+  /** El mínimo guardado en el servidor (centavos): sirve para avisar cuando se está cambiando. */
+  const [savedMinCents, setSavedMinCents] = useState(0);
   const [title, setTitle] = useState("");
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [icon, setIcon] = useState<ImagenElegida | null>(null);
@@ -98,6 +101,7 @@ export function LoyaltySettingsClient({ currency }: { currency: string }) {
         setRows(sortMilestones(s.milestones).map(toRow));
         setEnabled(s.enabled);
         setMinAmount(s.minStampAmountCents > 0 ? centsToInput(s.minStampAmountCents) : "");
+        setSavedMinCents(s.minStampAmountCents);
         setTitle(s.cardTitle);
         setColor(s.brandColor);
         setIcon(s.stampIconMediaId ? { id: s.stampIconMediaId, url: `/api/medios/${s.stampIconMediaId}/archivo` } : null);
@@ -157,7 +161,15 @@ export function LoyaltySettingsClient({ currency }: { currency: string }) {
       setRows(sortMilestones(saved.milestones).map(toRow));
       setEnabled(saved.enabled);
       setMinAmount(saved.minStampAmountCents > 0 ? centsToInput(saved.minStampAmountCents) : "");
-      setNotice({ kind: "ok", text: "Configuración guardada. Las tarjetas ya usan las nuevas reglas." });
+      const minChanged = saved.minStampAmountCents !== savedMinCents;
+      setSavedMinCents(saved.minStampAmountCents);
+      setNotice({
+        kind: "ok",
+        text:
+          "Configuración guardada. Las reglas valen desde ahora, para las ventas que se cobren o editen de aquí en adelante; " +
+          "los sellos de ventas anteriores no se recalculan solos." +
+          (minChanged ? " El nuevo monto mínimo solo se aplica a ventas futuras." : ""),
+      });
     } catch (err) {
       setNotice({ kind: "error", text: describeError(err) });
     } finally {
@@ -174,6 +186,8 @@ export function LoyaltySettingsClient({ currency }: { currency: string }) {
   }
   if (!loaded) return <p className="text-sm text-text-3">Cargando…</p>;
 
+  const currentMinCents = minAmount.trim() === "" ? 0 : parseMoneyToCents(minAmount);
+  const minChangedNow = currentMinCents !== null && currentMinCents !== savedMinCents;
   const hex = /^#[0-9a-f]{6}$/i.test(color) ? color : DEFAULT_COLOR;
   const numbers = rows.map((r) => Number(r.stamps)).filter((n) => Number.isInteger(n) && n > 0);
   const finalStamps = Math.max(0, ...numbers);
@@ -214,8 +228,8 @@ export function LoyaltySettingsClient({ currency }: { currency: string }) {
           <CardHeader>
             <CardTitle>Monto mínimo para ganar un sello</CardTitle>
             <CardDescription>
-              Una sola regla para todos los servicios: cualquier venta que iguale o supere este monto suma 1 sello,
-              sea un corte, una limpieza facial o un tinte. Déjalo vacío para que toda venta con cliente sume sello. Los premios, en cambio, sí se canjean solo en los servicios que elijas abajo.
+              Una sola regla para todos los servicios y ofertas: cualquier venta cuyo total cobrado iguale o supere este
+              monto suma 1 sello, sea cual sea el servicio. Déjalo vacío para que toda venta con cliente sume sello. Los premios, en cambio, sí se canjean solo en los servicios que elijas abajo.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-1.5">
@@ -239,9 +253,19 @@ export function LoyaltySettingsClient({ currency }: { currency: string }) {
                   : "Sin monto mínimo: toda venta con cliente identificado suma 1 sello."}
               </p>
             )}
+            {minChangedNow && (
+              <p role="status" className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-xs text-warning-text">
+                Estás cambiando el monto mínimo (de {savedMinCents > 0 ? money(savedMinCents, currency) : "sin mínimo"} a{" "}
+                {currentMinCents && currentMinCents > 0 ? money(currentMinCents, currency) : "sin mínimo"}). Aplica solo a
+                las ventas que se cobren o editen desde que guardes: las ya cobradas no se reevalúan ni ganan ni pierden
+                sello por este cambio.
+              </p>
+            )}
           </CardContent>
         </Card>
       )}
+
+      {enabled && <LoyaltyPreviewCard currency={currency} />}
 
       {enabled && (
       <Card>
@@ -368,7 +392,7 @@ export function LoyaltySettingsClient({ currency }: { currency: string }) {
           </Button>
           <p className="text-xs text-text-3">
             Hasta {MAX_MILESTONES} premios, entre el sello 1 y el {MAX_STAMPS_REQUIRED}. La meta de la tarjeta es el
-            último hito. Ej: 4 → 20% de descuento, 8 → corte gratis.
+            último hito. Ej: 4 → 20% de descuento, 8 → servicio gratis.
           </p>
         </CardContent>
       </Card>

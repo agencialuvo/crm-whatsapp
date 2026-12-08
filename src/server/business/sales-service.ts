@@ -1,7 +1,7 @@
 import { asc, desc, eq, gte, inArray, isNotNull, lt, or, sql, type AnyColumn } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
-import { birthdayAllowsItems, birthdayDiscountedCents, type SaleLoyaltyDto } from "@/lib/loyalty";
+import { birthdayAllowsItems, birthdayDiscountedCents, noStampReason, type SaleLoyaltyDto } from "@/lib/loyalty";
 import { normalizeMx } from "@/lib/meta/client";
 import { scoped } from "@/lib/db/tenant";
 import {
@@ -919,6 +919,18 @@ export async function getSalesReport(
   const t = totals[0];
   const methodOrder = new Map(PAYMENT_METHODS.map((m, i) => [m, i]));
 
+  // Reglas de fidelización de HOY, solo para explicar por qué una venta no tiene sello. Lectura pura: no crea la
+  // fila de ajustes (sin ella valen los valores por defecto: encendido y sin mínimo).
+  let loyaltyRules = { enabled: true, minAmountCents: 0 };
+  if (withRows && shown.some((r) => !r.stamped)) {
+    const [s] = await db
+      .select({ enabled: schema.loyaltySettings.enabled, min: schema.loyaltySettings.minStampAmountCents })
+      .from(schema.loyaltySettings)
+      .where(scoped(schema.loyaltySettings.organizationId, organizationId))
+      .limit(1);
+    if (s) loyaltyRules = { enabled: s.enabled, minAmountCents: s.min };
+  }
+
   return {
     staffId: staffId ?? null,
     teamInUse: withTeam,
@@ -986,6 +998,17 @@ export async function getSalesReport(
         loyalty: {
           stamped: r.stamped,
           blocked: r.redeemed ? "redeemed" : r.birthdayDiscount ? "birthday" : null,
+          ...(r.stamped
+            ? {}
+            : {
+                noStamp: noStampReason({
+                  ...loyaltyRules,
+                  amountCents: r.amountCents,
+                  hasContact: r.contactId !== null,
+                  birthday: r.birthdayDiscount,
+                  redeemed: r.redeemed,
+                }),
+              }),
         },
       };
     }),

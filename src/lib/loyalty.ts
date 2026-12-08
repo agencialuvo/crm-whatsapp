@@ -377,3 +377,86 @@ export function stampsAllowItems(eligibleIds: readonly string[], items: readonly
 export function saleEarnsStamp(minAmountCents: number, amountCents: number): boolean {
   return amountCents >= minAmountCents;
 }
+
+/** Vista previa de SOLO LECTURA: ventas que hoy cumplirían las reglas y no tienen sello (no otorga nada). */
+export type UnstampedSalesPreviewDto = {
+  /** `false`: el programa está apagado y no se cuenta nada. */
+  enabled: boolean;
+  minAmountCents: number;
+  timezone: string;
+  /** El rango pedido (días del negocio, inclusivos); `null` = sin límite por ese lado. */
+  range: { from: string | null; to: string | null };
+  totals: {
+    sales: number;
+    /** Clientes distintos con al menos una de esas ventas. */
+    contacts: number;
+    amountCents: number;
+    /** Primer y último día (AAAA-MM-DD) entre esas ventas. */
+    firstDay: string | null;
+    lastDay: string | null;
+  };
+  /** Del mes más reciente al más antiguo (`AAAA-MM`, en la zona del negocio). */
+  byMonth: { month: string; sales: number; contacts: number; amountCents: number }[];
+};
+
+export const REGULARIZE_DEFAULT_LIMIT = 200;
+export const REGULARIZE_MAX_LIMIT = 500;
+
+/** Resultado de regularizar ventas anteriores (POST /api/loyalty/regularize). No dispara automatizaciones. */
+export type RegularizeResultDto = {
+  /** Ventas que entraron en esta pasada (≤ tope). */
+  requested: number;
+  /** Sellos otorgados. */
+  stamped: number;
+  /** Se saltaron porque ya no cumplían o ya tenían sello al revisarlas (nada se duplica). */
+  skipped: number;
+  failed: number;
+  /** Quedan más ventas elegibles que el tope: se puede repetir la acción tras revisar la vista previa. */
+  hasMore: boolean;
+  /** Ventas elegibles que siguen sin sello tras esta pasada. */
+  remaining: number;
+};
+
+/** Por qué una venta no tiene sello (lo que se le muestra al negocio, en lenguaje neutro). */
+export const NO_STAMP_REASONS = ["disabled", "no_contact", "birthday", "redeemed", "below_min"] as const;
+export type NoStampReason = (typeof NO_STAMP_REASONS)[number];
+
+/**
+ * El motivo por el que una venta SIN sello no lo tiene, según las reglas de HOY. Pura y solo informativa: no
+ * decide nada ni cambia datos. Orden: lo que impide sellar siempre (programa apagado, sin cliente, descuento de
+ * cumpleaños, canje) va antes que el monto. `null` = con las reglas actuales sí cumpliría (p. ej. se cobró antes
+ * de encender el programa o con un mínimo mayor, y no se reevalúa sola).
+ */
+export function noStampReason(p: {
+  enabled: boolean;
+  minAmountCents: number;
+  amountCents: number;
+  hasContact: boolean;
+  birthday: boolean;
+  redeemed: boolean;
+}): NoStampReason | null {
+  if (!p.enabled) return "disabled";
+  if (!p.hasContact) return "no_contact";
+  if (p.birthday) return "birthday";
+  if (p.redeemed) return "redeemed";
+  if (!saleEarnsStamp(p.minAmountCents, p.amountCents)) return "below_min";
+  return null;
+}
+
+/** Texto para el detalle de una venta sin sello. */
+export function noStampReasonText(reason: NoStampReason | null): string {
+  switch (reason) {
+    case "disabled":
+      return "El programa de fidelización está apagado, por eso esta venta no suma sello.";
+    case "no_contact":
+      return "No tiene cliente identificado: sin cliente no se puede sumar sello.";
+    case "birthday":
+      return "Lleva el descuento de cumpleaños: esas ventas no suman sello.";
+    case "redeemed":
+      return "Canjeó un premio de la tarjeta: esa venta no suma sello.";
+    case "below_min":
+      return "Su monto está por debajo del mínimo para ganar sello que hoy tiene el programa.";
+    default:
+      return "Cumple las reglas actuales, pero no tiene sello: se cobró antes de encender el programa o con otra regla. Los sellos no se recalculan solos sobre ventas anteriores; se otorga al editar la venta con un cambio real.";
+  }
+}

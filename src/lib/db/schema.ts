@@ -1108,6 +1108,9 @@ export const loyaltyTransaction = pgTable(
   (t) => [
     index("loyalty_transaction_org_card_idx").on(t.organizationId, t.cardId),
     index("loyalty_transaction_org_created_idx").on(t.organizationId, t.createdAt),
+    // Una venta da A LO SUMO un sello vigente: la base lo garantiza aunque dos procesos (edición, regularización) coincidan.
+    // Al retirar un sello se separa de la venta (`sale_id` = null), así que una venta puede volver a ganarlo.
+    uniqueIndex("loyalty_transaction_sale_earned_uq").on(t.saleId).where(sql`${t.type} = 'earned' and ${t.saleId} is not null`),
   ]
 );
 

@@ -70,6 +70,9 @@ export function SaleLoyaltyBanner({
     if (qualifies) {
       text = "Esta venta otorgó 1 sello y lo conservará con este monto.";
       tone = "ok";
+    } else if (amountCents === sale.amountCents) {
+      // Mismo monto: lo que cambió es la regla. Guardar sin otro cambio real no toca el sello (el servidor no reevalúa).
+      text = `Hoy este monto no llega a ${minText}, pero el sello que ya dio se conserva: solo se retira si guardas la venta con un cambio real (monto, cliente, servicios, fecha o quién atendió).`;
     } else {
       text = `Con este monto ya no llega a ${minText}: al guardar se retirará el sello que dio.`;
       tone = "warn";
@@ -80,7 +83,8 @@ export function SaleLoyaltyBanner({
       : `Con este monto no llega a ${minText}: al guardar se retirará el sello y no se pasará al nuevo cliente.`;
     tone = qualifies ? "ok" : "warn";
   } else if (qualifies) {
-    text = "Con este monto, al guardar se otorgará 1 sello a este cliente.";
+    text =
+      "Con las reglas de hoy esta venta cumple y no tiene sello. Se otorgará al guardar solo si cambias algo de la venta (monto, cliente, servicios, fecha o quién atendió): guardar sin cambios no reevalúa. Para muchas ventas anteriores, usa «Ventas anteriores sin sello» en Ajustes → Fidelización.";
     tone = "ok";
   } else {
     text = `Esta venta no suma sello: no llega a ${minText}.`;

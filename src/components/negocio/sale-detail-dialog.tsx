@@ -2,6 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 import { Modal, ModalFooter } from "@/components/negocio/modal";
+import { noStampReasonText } from "@/lib/loyalty";
 import { money, wallClockInTz } from "@/lib/salon/format";
 import { PAYMENT_LABELS } from "@/lib/salon/schemas";
 import type { SaleRowDto } from "@/lib/salon/types";
@@ -65,6 +66,18 @@ export function SaleDetailDialog({
             </div>
           ))}
         </dl>
+
+        <p
+          aria-label="Sello de fidelización"
+          className="rounded-md border bg-subtle/50 px-3 py-2 text-xs text-text-2"
+        >
+          <span className="font-medium text-text">Sello de fidelización: </span>
+          {sale.loyalty.stamped
+            ? "esta venta sumó 1 sello."
+            : sale.loyalty.noStamp === undefined
+              ? "sin sello."
+              : `sin sello. ${noStampReasonText(sale.loyalty.noStamp)}`}
+        </p>
 
         <ModalFooter>
           <Button type="button" variant="ghost" onClick={onClose}>
