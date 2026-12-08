@@ -2,6 +2,7 @@ import { and, asc, eq, gte, isNull, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
+import { parseMeetingLink } from "@/lib/meeting-link";
 import { dayIsoInTz, labelInTz } from "@/lib/time/slots";
 import { CONNECTOR_META, type ConnectorId } from "@/lib/agenda-connectors";
 import {
@@ -971,14 +972,16 @@ async function deliverMeeting(
       connectorId === "google" && meeting.externalId && !booking.calendarEventCalendarId
         ? ((await getGoogleConnectionInfo(booking.organizationId).catch(() => null))?.calendarId ?? null)
         : null;
+    // Solo se guarda una dirección web válida: un valor que no lo es (un correo, un texto suelto) no es un enlace.
+    const joinUrl = parseMeetingLink(meeting.joinUrl);
     return await persistDelivery(booking.id, {
       externalRef: meeting.externalId ?? booking.externalRef,
       ...(meetCalendarId ? { calendarEventCalendarId: meetCalendarId } : {}),
-      meetingLink: meeting.joinUrl,
+      meetingLink: joinUrl,
       // Un conector que promete enlace por cita y no lo trajo todavía deja la
       // cita "sin enlace" — reintentable. `enlace-fijo` sin sala configurada,
       // en cambio, no tiene nada pendiente: simplemente no hay enlace.
-      linkPending: CONNECTOR_META[connectorId].perBookingLink && !meeting.joinUrl,
+      linkPending: CONNECTOR_META[connectorId].perBookingLink && !joinUrl,
     });
   } catch (err) {
     console.warn(

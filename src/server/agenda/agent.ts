@@ -3,6 +3,8 @@ import { computeAvailability, resolveSlotTarget } from "@/server/agenda/availabi
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { decidirReprogramar, ofertaDeOtroObjetivo } from "@/lib/agent/agenda-guard";
+import { redactarOferta } from "@/lib/agent/oferta-texto";
+import { parseMeetingLink, quitarLineasDeEnlace } from "@/lib/meeting-link";
 import { citasDelContacto } from "@/server/agenda/citas-contacto";
 import { getSettings } from "@/server/agenda/settings";
 import { spreadByDay } from "@/server/agenda/spread";
@@ -73,9 +75,8 @@ async function registrarYRedactar(input: {
     }
   );
   const shown = input.spread.slice(0, SHOWN);
-  const lista = shown.map((s) => `• ${s.dayLabel} a las ${s.time}`).join("\n");
-  const intro = input.intro?.trim() || "Tengo estos horarios disponibles:";
-  return { ok: true, text: `${intro}\n${lista}` };
+  // Un día = una línea, y si el modelo ya escribió horarios en su apertura se quitan: una sola lista, en 12 h.
+  return { ok: true, text: redactarOferta({ intro: input.intro, slots: shown }) };
 }
 
 export async function offerSlots(input: {
@@ -227,15 +228,13 @@ export async function bookSlot(input: {
       staffId: input.staffId ?? null,
     });
 
-    const escrita = input.confirmation?.trim() || `¡Listo! Te agendé para ${result.label}.`;
-    // El enlace lo agrega el sistema solo si existe una reunión virtual. Si la cita no la tiene (negocio presencial
-    // o sin sala configurada), una línea «Enlace:» que haya escrito el modelo se quita: no se promete lo que no hay.
-    const base =
-      result.meetingLink || result.linkPending
-        ? escrita
-        : escrita.replace(/^\s*enlace\s*:.*$/gim, "").trim() || escrita;
-    if (result.meetingLink) {
-      return { ok: true, text: `${base}\nEnlace: ${result.meetingLink}` };
+    const porDefecto = `¡Listo! Te agendé para ${result.label}.`;
+    // El enlace lo agrega SOLO el sistema y solo si es una dirección web válida de una reunión virtual. Una línea
+    // «Enlace:» que haya escrito el modelo se quita siempre (si no hay reunión, no se promete; si la hay, no se duplica).
+    const base = quitarLineasDeEnlace(input.confirmation?.trim() || porDefecto) || porDefecto;
+    const enlace = parseMeetingLink(result.meetingLink);
+    if (enlace) {
+      return { ok: true, text: `${base}\nEnlace: ${enlace}` };
     }
     if (result.linkPending) {
       // La cita existe; el enlace no. No se promete lo que no se tiene.
@@ -260,14 +259,15 @@ export async function bookSlot(input: {
     // Se ocupó o el modelo inventó la hora: en ambos casos se re-ofrece con
     // datos reales en vez de discutir con el cliente.
     if (err.slots.length > 0) {
-      const lista = err.slots
-        .slice(0, SHOWN)
-        .map((s) => `• ${s.label}`)
-        .join("\n");
       const disculpa =
         err.code === "slot_taken"
           ? "Se me acaba de ocupar ese horario, ¡perdón!"
           : "Déjame confirmarte los horarios que tengo:";
+      // Etiquetas cortas ya formadas por el motor (día y hora en 12 h).
+      const lista = err.slots
+        .slice(0, SHOWN)
+        .map((s) => `• ${s.label}`)
+        .join("\n");
       return { ok: false, text: `${disculpa}\n${lista}` };
     }
     return {
@@ -293,9 +293,11 @@ export async function rescheduleSlot(input: {
       conversationId: input.conversationId,
       startUtc: input.startUtc,
     });
-    const base = input.confirmation?.trim() || `¡Listo! Moví tu cita para ${result.label}.`;
-    // Es la MISMA reunión en otra hora: el enlace no cambia. Se repite solo si ya existe.
-    return { ok: true, text: result.meetingLink ? `${base}\nEnlace: ${result.meetingLink}` : base };
+    const porDefecto = `¡Listo! Moví tu cita para ${result.label}.`;
+    const base = quitarLineasDeEnlace(input.confirmation?.trim() || porDefecto) || porDefecto;
+    // Es la MISMA reunión en otra hora: el enlace no cambia. Se repite solo si ya existe y es válido.
+    const enlace = parseMeetingLink(result.meetingLink);
+    return { ok: true, text: enlace ? `${base}\nEnlace: ${enlace}` : base };
   } catch (err) {
     if (!(err instanceof BookingError)) throw err;
     switch (err.code) {

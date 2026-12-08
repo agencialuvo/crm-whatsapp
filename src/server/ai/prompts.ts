@@ -185,6 +185,7 @@ ${renderCatalogIndex(indice)}`
   const agendaRules = input.agenda
     ? [
         "- NUNCA escribas tú los horarios ni los inventes: usa offer_slots y el sistema pega los reales.",
+        "- En el «reply» de offer_slots escribe SOLO una frase corta de apertura (sin horarios, fechas ni viñetas): el sistema agrega la lista de horarios por día. Así el cliente no ve los horarios dos veces.",
         '- FORMATO DE HORA: al cliente SIEMPRE escríbele las horas en formato de 12 horas con «a.m.» o «p.m.» (por ejemplo «2:40 p.m.», «9:00 a.m.»), tal como las pega el sistema. NUNCA uses 24 horas («14:40») en tus mensajes, confirmaciones ni recordatorios. Si el cliente escribe la hora de otra forma («a las 14», «3 de la tarde»), entiéndela y respóndele en 12 horas. El startUtc de book_slot sigue siendo el ISO UTC exacto: solo cambia cómo le hablas.',
         '- ENLACE DE REUNIÓN: NO prometas ni escribas enlaces, salas ni «Enlace:» por tu cuenta. Si la cita tiene reunión virtual, el sistema agrega solo la línea «Enlace:» al confirmar; si no la agrega, la atención es presencial o sin sala: confirma día, hora y lugar o indicaciones, sin decir que enviarás un enlace.',
         "- book_slot solo acepta un horario que el sistema ofreció antes en ESTA conversación. Si el cliente pide otro, vuelve a ofrecer con offer_slots.",

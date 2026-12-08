@@ -1,6 +1,7 @@
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
+import { parseMeetingLink } from "@/lib/meeting-link";
 import { getBrandingTimezone, saveBrandingTimezone } from "@/server/branding";
 import {
   DEFAULT_CONNECTOR,
@@ -176,9 +177,7 @@ export async function upsertSettings(
     ),
     timezone,
     connector,
-    meetingLink: normalizeLink(
-      input.meetingLink !== undefined ? input.meetingLink : current.meetingLink
-    ),
+    meetingLink: checkedLink(input.meetingLink, current.meetingLink),
     googleSync: input.googleSync ?? current.googleSync,
     googleSyncPhone: input.googleSyncPhone ?? current.googleSyncPhone,
     googleBusy: input.googleBusy ?? current.googleBusy,
@@ -233,10 +232,24 @@ export function normalizeWeeklyHours(input: unknown): WeeklyHours {
   return out;
 }
 
-/** Cadena vacía o espacios ⇒ null (el campo es opcional de verdad). */
-function normalizeLink(link: string | null | undefined): string | null {
-  const trimmed = (link ?? "").trim();
-  return trimmed.length > 0 ? trimmed : null;
+/**
+ * El enlace de la sala fija. Vacío ⇒ null (el campo es opcional de verdad). Lo que se escribe tiene que ser una
+ * dirección web válida (https://…): un correo o un texto suelto se rechaza en vez de guardarse y mandarse luego al
+ * cliente como «Enlace:». Lo que ya estaba guardado y no se toca se conserva tal cual.
+ */
+function checkedLink(incoming: string | null | undefined, current: string | null): string | null {
+  if (incoming === undefined) return current;
+  const trimmed = (incoming ?? "").trim();
+  if (trimmed.length === 0) return null;
+  // La pantalla reenvía el valor actual en cada guardado: un valor heredado no bloquea el resto de los ajustes.
+  if (current !== null && trimmed === current.trim()) return current;
+  const valid = parseMeetingLink(trimmed);
+  if (!valid) {
+    throw new CalendarSettingsError(
+      "El enlace de la reunión debe ser una dirección web válida, por ejemplo https://meet.google.com/abc-defg-hij (no un correo ni un texto suelto)."
+    );
+  }
+  return valid;
 }
 
 function clampInt(value: number, min: number, max: number): number {
