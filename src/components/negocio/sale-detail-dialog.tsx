@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Modal, ModalFooter } from "@/components/negocio/modal";
 import { noStampReasonText } from "@/lib/loyalty";
 import { money, wallClockInTz } from "@/lib/salon/format";
+import { hhmmTo12h } from "@/lib/time/slots";
 import { PAYMENT_LABELS } from "@/lib/salon/schemas";
 import type { SaleRowDto } from "@/lib/salon/types";
 
@@ -27,7 +28,7 @@ export function SaleDetailDialog({
 }) {
   const at = wallClockInTz(sale.createdAt, timezone);
   const rows: [string, React.ReactNode][] = [
-    ["Fecha y hora", `${at.date.split("-").reverse().join("/")} · ${at.time}`],
+    ["Fecha y hora", `${at.date.split("-").reverse().join("/")} · ${hhmmTo12h(at.time)}`],
     ["Cliente", sale.customerName],
     ["Atendió", sale.staffName],
     ["Método de pago", PAYMENT_LABELS[sale.paymentMethod]],

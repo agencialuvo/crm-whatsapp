@@ -17,7 +17,7 @@ import { durationLabel, money } from "@/lib/salon/format";
 import { loyaltyNotice } from "@/lib/loyalty";
 import type { BoardBooking, BoardDto, BoardSlot, RegisteredSaleDto } from "@/lib/salon/types";
 import { longDayLabel } from "@/lib/time/calendar";
-import { addDaysISO, overlaps, timeInTz } from "@/lib/time/slots";
+import { addDaysISO, format12h, overlaps, timeInTz } from "@/lib/time/slots";
 import { cn } from "@/lib/utils";
 import { SearchSelect } from "@/components/ui/search-select";
 import { PAGE_CONTAINER } from "@/lib/page-container";
@@ -95,12 +95,7 @@ export function BoardClient({
         setBoard(data);
         setError(null);
         setUpdatedAt(
-          new Intl.DateTimeFormat("es-MX", {
-            timeZone: timezone,
-            hour: "2-digit",
-            minute: "2-digit",
-            hour12: false,
-          }).format(new Date())
+          format12h(new Date(), timezone)
         );
       } catch (err) {
         if (ctrl.signal.aborted) return;

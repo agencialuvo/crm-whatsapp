@@ -17,6 +17,7 @@ import {
 import type { MessageDto, MessageMediaDto } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { isNearBottom, isOlderThanSeen } from "@/lib/inbox-state";
+import { hhmmTo12h } from "@/lib/time/slots";
 import { formatBytes, mediaLabel } from "./helpers";
 
 function StatusTicks({ status }: { status: MessageDto["status"] }) {
@@ -177,11 +178,8 @@ function dayLabel(iso: string): string {
 }
 
 function bubbleTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString("es-MX", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  const d = new Date(iso);
+  return hhmmTo12h(`${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`);
 }
 
 /**

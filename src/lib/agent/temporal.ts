@@ -6,6 +6,8 @@
  * salvo en la lista de huecos de la agenda (que sí trae fechas).
  */
 
+import { hhmmTo12h } from "@/lib/time/slots";
+
 type Intervalo = { start: string; end: string };
 export type HorarioSemanal = Partial<Record<string, Intervalo[]>>;
 
@@ -36,7 +38,7 @@ function intervalosValidos(valor: unknown): Intervalo[] {
   );
 }
 
-/** Día de la semana (`mon`…`sun`) y hora `HH:MM` de pared en la zona del negocio. */
+/** Día de la semana (`mon`…`sun`) y hora `HH:MM` (24 h, INTERNA: se compara con los tramos) de pared en la zona del negocio. */
 export function relojLocal(now: Date, timeZone: string): { dia: string; hora: string } {
   const partes = new Intl.DateTimeFormat("en-US", {
     timeZone,
@@ -50,12 +52,12 @@ export function relojLocal(now: Date, timeZone: string): { dia: string; hora: st
   return { dia, hora: `${leer("hour")}:${leer("minute")}` };
 }
 
-/** «lunes 09:00–14:00 y 16:00–20:00; martes cerrado; …». */
+/** «lunes 9:00 a.m.–2:00 p.m. y 4:00 p.m.–8:00 p.m.; martes cerrado; …» (12 h: es lo que el agente repite al cliente). */
 export function describirHorario(horario: HorarioSemanal): string {
   return DIAS.map(({ key, nombre }) => {
     const tramos = intervalosValidos(horario[key]);
     return tramos.length
-      ? `${nombre} ${tramos.map((t) => `${t.start}–${t.end}`).join(" y ")}`
+      ? `${nombre} ${tramos.map((t) => `${hhmmTo12h(t.start)}–${hhmmTo12h(t.end)}`).join(" y ")}`
       : `${nombre} cerrado`;
   }).join("; ");
 }
@@ -87,7 +89,7 @@ export function contextoTemporal(input: {
   }).format(now);
   const { hora } = relojLocal(now, timeZone);
   const lineas = [
-    `FECHA Y HORA ACTUAL DEL NEGOCIO: ${fecha}, ${hora} (zona horaria ${timeZone}). Úsala para entender «hoy», «mañana», «este fin de semana» o «ahora»; no supongas otra fecha.`,
+    `FECHA Y HORA ACTUAL DEL NEGOCIO: ${fecha}, ${hhmmTo12h(hora)} (zona horaria ${timeZone}). Úsala para entender «hoy», «mañana», «este fin de semana» o «ahora»; no supongas otra fecha.`,
   ];
   if (input.horario) {
     const abierto = abiertoAhora(now, timeZone, input.horario);

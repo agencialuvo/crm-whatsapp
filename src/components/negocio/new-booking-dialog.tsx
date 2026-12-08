@@ -18,6 +18,9 @@ import { overlaps } from "@/lib/time/slots";
 
 const PHONE_DIGITS = 9;
 
+/** Una hora en que se puede agendar (del motor o, mientras llega, del tablero). */
+type StartOption = { startUtc: string; time: string; free: number };
+
 /**
  * Módulo SALON — «Agendar cita» desde la agenda por sillas: cliente, hora,
  * servicio u oferta y profesional, contra el mismo tablero que se está viendo.
@@ -88,7 +91,7 @@ export function NewBookingDialog({
   /** Las franjas que cubriría una cita que empieza en `slot` y dura `minutes`. */
   const spanOf = useMemo(
     () =>
-      (slot: BoardSlot, minutes: number): BoardSlot[] | null => {
+      (slot: { startUtc: string }, minutes: number): BoardSlot[] | null => {
         const start = Date.parse(slot.startUtc);
         const end = start + Math.max(minutes, 1) * 60_000;
         const span = board.slots.filter(
@@ -100,16 +103,37 @@ export function NewBookingDialog({
     [board.slots]
   );
 
+  // Las horas en que cabe la cita las decide el MOTOR (el mismo del agente: cuadrícula + empalme tras cada cita,
+  // duración real, respiro, cupos y turnos). Mientras llegan, o si falla, se usa la vista del tablero.
+  const itemId = item?.id ?? null;
+  const itemKind = itemValue.split(":")[0];
+  const [engine, setEngine] = useState<{ key: string; starts: StartOption[] } | null>(null);
+  const engineKey = itemId ? `${board.date}|${itemKind}|${itemId}` : "";
+  useEffect(() => {
+    if (!itemId) return;
+    let alive = true;
+    const param = itemKind === "service" ? "serviceId" : "comboId";
+    apiFetch<{ starts: StartOption[] }>(
+      `/api/negocio/agenda/huecos?date=${encodeURIComponent(board.date)}&${param}=${encodeURIComponent(itemId)}`
+    )
+      .then((r) => alive && setEngine({ key: engineKey, starts: r.starts }))
+      .catch(() => alive && setEngine(null));
+    return () => {
+      alive = false;
+    };
+  }, [itemId, itemKind, board.date, board.bookings, engineKey]);
+
   // Horas en que la cita cabe entera (sin servicio elegido, las de una franja libre).
-  const bookable = useMemo(
-    () =>
-      board.slots.filter((s) => {
+  const bookable = useMemo<StartOption[]>(() => {
+    if (engine && engine.key === engineKey) return engine.starts;
+    return board.slots
+      .filter((s) => {
         if (s.past) return false;
         const span = spanOf(s, duration || 1);
         return !!span && span.every((x) => !x.blocked && x.free > 0);
-      }),
-    [board.slots, spanOf, duration]
-  );
+      })
+      .map((s) => ({ startUtc: s.startUtc, time: s.time, free: s.free }));
+  }, [engine, engineKey, board.slots, spanOf, duration]);
 
   // Si cambiar el servicio deja la hora elegida sin lugar, se pasa a la primera que cabe.
   useEffect(() => {
@@ -121,7 +145,7 @@ export function NewBookingDialog({
   // Los profesionales que sí pueden atender: dan el servicio, de turno todo el tramo y sin otra cita encima.
   const availableChairs = useMemo(() => {
     if (!slot) return [];
-    const span = spanOf(slot, duration || 1) ?? [slot];
+    const span = spanOf(slot, duration || 1) ?? [];
     const endIso = new Date(Date.parse(slot.startUtc) + Math.max(duration, 1) * 60_000).toISOString();
     const canGive = itemValue ? new Set(staffForItem(options, itemValue).map((m) => m.id)) : null;
     return board.chairs.filter(

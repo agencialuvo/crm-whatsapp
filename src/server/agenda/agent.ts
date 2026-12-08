@@ -227,8 +227,13 @@ export async function bookSlot(input: {
       staffId: input.staffId ?? null,
     });
 
+    const escrita = input.confirmation?.trim() || `¡Listo! Te agendé para ${result.label}.`;
+    // El enlace lo agrega el sistema solo si existe una reunión virtual. Si la cita no la tiene (negocio presencial
+    // o sin sala configurada), una línea «Enlace:» que haya escrito el modelo se quita: no se promete lo que no hay.
     const base =
-      input.confirmation?.trim() || `¡Listo! Te agendé para ${result.label}.`;
+      result.meetingLink || result.linkPending
+        ? escrita
+        : escrita.replace(/^\s*enlace\s*:.*$/gim, "").trim() || escrita;
     if (result.meetingLink) {
       return { ok: true, text: `${base}\nEnlace: ${result.meetingLink}` };
     }

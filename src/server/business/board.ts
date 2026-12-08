@@ -1,5 +1,4 @@
 import { asc, eq, gte, inArray, lt } from "drizzle-orm";
-import { staffCanGive } from "@/lib/salon/providers";
 import { getDb, schema } from "@/lib/db";
 import { serviceNameSql } from "@/server/business/service-label-sql";
 import { scoped } from "@/lib/db/tenant";
@@ -7,7 +6,6 @@ import type { BoardBooking, BoardDto, BoardSlot } from "@/lib/salon/types";
 import { hhmm, wallClock } from "@/lib/time/calendar";
 import {
   addDaysISO,
-  dayIsoInTz,
   overlaps,
   timeInTz,
   todayInTz,
@@ -16,10 +14,9 @@ import {
   type WeekdayKey,
 } from "@/lib/time/slots";
 import { shiftCovers, type StaffShift } from "@/lib/agenda/capacity";
-import { buildCandidateSlots } from "@/server/agenda/availability";
+import { buildCandidateSlots, explainSlot } from "@/server/agenda/availability";
 import { BookingError, createSessionBooking } from "@/server/agenda/service";
 import { getSettings } from "@/server/agenda/settings";
-import { catalogStaffMaps } from "@/server/business/catalog-staff";
 import { SalonError, isPgError, UNIQUE_VIOLATION } from "@/server/business/http";
 import { publish } from "@/server/events/bus";
 import { requestCalendarSync } from "@/server/agenda/calendar-sync/sync";
@@ -83,8 +80,11 @@ export function buildBoardSlots(input: {
   date: string;
   timezone: string;
   now: Date;
+  /** Respiro real: una cita deja libre su franja solo `bufferMinutes` después (y antes); no cambia `booked`. */
+  bufferMinutes?: number;
 }): BoardSlot[] {
   const { members, shifts, date, timezone: tz, now } = input;
+  const padMs = Math.max(0, input.bufferMinutes ?? 0) * 60_000;
   return input.candidates.map((c) => {
     const startMin = wallClock(c.startUtc, tz).minutes;
     const endClock = wallClock(c.endUtc, tz);
@@ -109,8 +109,17 @@ export function buildBoardSlots(input: {
       overlaps(c.startUtc, c.endUtc, b.startUtc, b.endUtc)
     );
     const booked = crossing.length;
+    // Con respiro, también gasta cupo la cita que queda a menos de `bufferMinutes` de la franja.
+    const touching =
+      padMs > 0
+        ? input.sessions.filter(
+            (b) =>
+              Date.parse(c.startUtc) < Date.parse(b.endUtc) + padMs &&
+              Date.parse(b.startUtc) - padMs < Date.parse(c.endUtc)
+          )
+        : crossing;
     const consumed =
-      members.length === 0 ? booked : crossing.filter((b) => !b.staffId || seats.has(b.staffId)).length;
+      members.length === 0 ? touching.length : touching.filter((b) => !b.staffId || seats.has(b.staffId)).length;
     const blocked = input.blocks.some((b) =>
       !b.staffId && overlaps(c.startUtc, c.endUtc, b.startUtc, b.endUtc)
     );
@@ -251,6 +260,7 @@ export async function getBoard(
     date,
     timezone: tz,
     now,
+    bufferMinutes: settings.bufferMinutes,
   });
 
   return {
@@ -420,93 +430,25 @@ export async function createBoardBooking(
   const settings = await getSettings(organizationId);
   // Sin duración definida, la cita ocupa la franja estándar de la agenda.
   const durationMinutes = item.durationMinutes ?? settings.slotMinutes;
-  const day = dayIsoInTz(new Date(startMs), settings.timezone);
-  const board = await getBoard(organizationId, day);
 
-  const slot = board.slots.find((s) => Date.parse(s.startUtc) === startMs);
-  if (!slot) throw new SalonError("slot_not_found", 409, "Esa hora no está en la agenda de ese día.");
-  if (slot.past) throw new SalonError("slot_past", 409, "Esa hora ya pasó.");
-
-  // Las franjas que la cita ocupa: desde la hora elegida hasta que acaba el servicio.
-  const endMs = startMs + durationMinutes * 60_000;
-  const span = board.slots.filter(
-    (s) => Date.parse(s.startUtc) < endMs && Date.parse(s.endUtc) > startMs
-  );
-  if (span.length === 0 || Date.parse(span[span.length - 1]!.endUtc) < endMs) {
-    throw new SalonError(
-      "slot_too_short",
-      409,
-      `${item.name} dura ${durationMinutes} min y no cabe: el negocio cierra antes. Elige una hora más temprana.`
-    );
-  }
-  if (span.some((s) => s.blocked)) {
-    throw new SalonError("slot_blocked", 409, "Parte de ese horario está bloqueada.");
-  }
-  // Quien no recibe citas no gasta un cupo del equipo: asignárselo a mano no depende de que queden cupos.
-  const chosen = staffId ? board.chairs.find((c) => c.id === staffId) : undefined;
-  if (!(chosen && !chosen.acceptsBookings) && span.some((s) => s.free <= 0)) {
-    throw new SalonError("slot_full", 409, "Ya no quedan cupos para toda la duración del servicio.");
-  }
-
-  const startIso = new Date(startMs).toISOString();
-  const endIso = new Date(endMs).toISOString();
-  const busyIn = (chairId: string) =>
-    board.bookings.some(
-      (b) => b.kind === "session" && b.staffId === chairId && overlaps(startIso, endIso, b.startUtc, b.endUtc)
-    );
-  // Quién da cada servicio u oferta (sin filas = todos).
-  const staffBy = await catalogStaffMaps(organizationId);
-  const providerItem = {
-    kind: input.serviceId ? ("service" as const) : ("combo" as const),
-    id: item.id,
-    staffIds: (input.serviceId ? staffBy.services : staffBy.combos).get(item.id) ?? [],
-  };
-  const worksAll = (chairId: string) => span.every((s) => s.workingStaffIds.includes(chairId));
-  // Mejora 3: ocupado en su Google Calendar en algún momento del servicio.
-  const googleBusyIn = (chairId: string) =>
-    board.bookings.some(
-      (b) => b.kind === "block" && b.staffId === chairId && overlaps(startIso, endIso, b.startUtc, b.endUtc)
-    );
-
-  if (staffId) {
-    const chair = chosen;
-    if (!chair) {
-      throw new SalonError("staff_not_found", 404, "El profesional no existe o está inactivo.");
-    }
-    if (!worksAll(chair.id)) {
-      throw new SalonError("staff_off_shift", 409, `${chair.name} no atiende durante todo ese servicio.`);
-    }
-    if (busyIn(chair.id)) throw new SalonError("staff_busy", 409, `${chair.name} ya tiene una cita en ese tramo.`);
-    if (googleBusyIn(chair.id)) {
-      throw new SalonError("staff_busy", 409, `${chair.name} está ocupado en su Google Calendar en ese tramo.`);
-    }
-    if (!staffCanGive(providerItem, { id: chair.id, active: true })) {
-      throw new SalonError("staff_not_assigned", 409, `${chair.name} no da ${item.name}.`);
-    }
-  } else if (board.chairs.length > 0) {
-    // «Cualquiera disponible»: el motor elige; aquí solo se explica con claridad si no hay nadie.
-    const someone = board.chairs.some(
-      (c) =>
-        c.acceptsBookings &&
-        worksAll(c.id) &&
-        !busyIn(c.id) &&
-        !googleBusyIn(c.id) &&
-        staffCanGive(providerItem, { id: c.id, active: true })
-    );
-    if (!someone) {
-      throw new SalonError(
-        "no_staff_free",
-        409,
-        `Nadie que dé ${item.name} está libre durante todo ese horario. Elige otra hora o asigna a alguien a mano.`
-      );
-    }
-  }
+  // Misma regla que el agente: lo decide el motor de disponibilidad (`bookableSlots`/`evaluateSlot`: horario
+  // abierto, bloqueos, profesional, cupos y respiro). Aquí solo se traduce su veredicto a un motivo concreto.
+  const rejection = await explainSlot(organizationId, startMs, {
+    durationMinutes,
+    serviceId: input.serviceId ?? null,
+    comboId: input.comboId ?? null,
+    staffId,
+    allowExcludedStaff: !!staffId,
+    itemName: item.name,
+    settings,
+  });
+  if (rejection) throw new SalonError(rejection.code, 409, rejection.message);
 
   try {
     const result = await createSessionBooking({
       organizationId,
       contactId: input.contactId,
-      startUtc: slot.startUtc,
+      startUtc: new Date(startMs).toISOString(),
       staffId,
       serviceId: input.serviceId ?? null,
       comboId: input.comboId ?? null,
@@ -520,7 +462,11 @@ export async function createBoardBooking(
     if (err instanceof BookingError) {
       if (err.code === "not_found") throw new SalonError("contact_not_found", 404, err.message);
       if (err.code === "invalid") throw new SalonError("invalid_booking", 422, err.message);
-      throw new SalonError(staffId ? "staff_busy" : "slot_taken", 409, "Ese horario acaba de ocuparse.");
+      throw new SalonError(
+        staffId ? "staff_busy" : "slot_taken",
+        409,
+        "Ese horario acaba de ocuparse: alguien más lo tomó hace un instante. Elige otra hora."
+      );
     }
     throw err;
   }

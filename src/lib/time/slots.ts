@@ -213,7 +213,45 @@ export function overlaps(
   );
 }
 
-/** Etiqueta legible en la zona del negocio: "mié 5 ago, 10:00". */
+/**
+ * FORMATO DE HORA VISIBLE (12 h): el ÚNICO lugar que decide cómo se escribe una hora para una persona.
+ *
+ * Todo texto que lee el cliente, el equipo o el agente («a las 2:40 p.m.») sale de aquí. Los `HH:mm` internos
+ * (horarios guardados, regex, cálculos, `<input type="time">`) siguen en 24 h y NO pasan por estas funciones.
+ */
+
+/** `"14:40"` → `"2:40 p.m."`; `"00:05"` → `"12:05 a.m."`; `"12:00"` → `"12:00 p.m."`. Lo que no es `HH:mm` vuelve igual. */
+export function hhmmTo12h(hhmm: string): string {
+  const m = /^(\d{1,2}):([0-5]\d)$/.exec(hhmm.trim());
+  if (!m) return hhmm;
+  const h24 = Number(m[1]);
+  if (h24 > 23) return hhmm;
+  return `${h24 % 12 || 12}:${m[2]} ${h24 < 12 ? "a.m." : "p.m."}`;
+}
+
+const WALL_HHMM = new Map<string, Intl.DateTimeFormat>();
+
+/** Hora de pared `HH:mm` (24 h) de un instante en una zona: base interna de los formateadores visibles. */
+function wallHhmm(d: Date, tz: string): string {
+  let f = WALL_HHMM.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    WALL_HHMM.set(tz, f);
+  }
+  const parts = f.formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
+  // Intl puede devolver "24" a medianoche en algunos entornos.
+  return `${String(Number(get("hour")) % 24).padStart(2, "0")}:${get("minute")}`;
+}
+
+/** La hora de un instante, en 12 h y en la zona del negocio: "2:40 p.m.". */
+export function format12h(instant: Date | string, tz: string): string {
+  const d = typeof instant === "string" ? new Date(instant) : instant;
+  if (Number.isNaN(d.getTime())) return "";
+  return hhmmTo12h(wallHhmm(d, tz));
+}
+
+/** Etiqueta legible en la zona del negocio: "mié 5 ago, 10:00 a.m.". */
 export function labelInTz(startUtc: string, tz: string): string {
   const d = new Date(startUtc);
   if (Number.isNaN(d.getTime())) return "";
@@ -222,27 +260,17 @@ export function labelInTz(startUtc: string, tz: string): string {
     weekday: "short",
     day: "numeric",
     month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
   }).formatToParts(d);
   const map: Record<string, string> = {};
   for (const p of parts) map[p.type] = p.value;
   const weekday = (map.weekday ?? "").replace(/\.$/, "");
   const month = (map.month ?? "").replace(/\.$/, "");
-  return `${weekday} ${map.day} ${month}, ${map.hour}:${map.minute}`;
+  return `${weekday} ${map.day} ${month}, ${format12h(d, tz)}`;
 }
 
-/** Solo la hora en la zona del negocio: "10:00". */
+/** Solo la hora en la zona del negocio: "10:00 a.m.". */
 export function timeInTz(startUtc: string, tz: string): string {
-  const d = new Date(startUtc);
-  if (Number.isNaN(d.getTime())) return "";
-  return new Intl.DateTimeFormat("es-MX", {
-    timeZone: tz,
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(d);
+  return format12h(startUtc, tz);
 }
 
 /**
@@ -280,7 +308,7 @@ export function dayLabelInTz(startUtc: string, tz: string, now?: Date): string {
  */
 const PARTS_FORMATS = new Map<
   string,
-  { date: Intl.DateTimeFormat; time: Intl.DateTimeFormat; weekday: Intl.DateTimeFormat }
+  { date: Intl.DateTimeFormat; weekday: Intl.DateTimeFormat }
 >();
 
 function partsFormats(tz: string) {
@@ -290,7 +318,6 @@ function partsFormats(tz: string) {
       new Intl.DateTimeFormat("es-MX", { timeZone: tz, ...opts });
     f = {
       date: mk({ day: "numeric", month: "short", year: "numeric" }),
-      time: mk({ hour: "2-digit", minute: "2-digit", hour12: false }),
       weekday: mk({ weekday: "long" }),
     };
     PARTS_FORMATS.set(tz, f);
@@ -308,7 +335,7 @@ export function partsInTz(
   const f = partsFormats(tz);
   return {
     date: f.date.format(d),
-    time: f.time.format(d),
+    time: format12h(d, tz),
     weekday: f.weekday.format(d),
   };
 }

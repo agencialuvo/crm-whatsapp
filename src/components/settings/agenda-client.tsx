@@ -245,10 +245,15 @@ export function AgendaClient() {
       <Card>
         <CardHeader>
           <CardTitle>Cómo se generan los huecos</CardTitle>
+          <CardDescription>
+            Aquí defines cada cuánto se ofrece un horario. La duración de cada cita la define su servicio u oferta
+            (Servicios → Duración): un servicio de 35 min ocupa 35 min aunque el intervalo base sea otro. Esta
+            pantalla no la reemplaza.
+          </CardDescription>
         </CardHeader>
         <CardContent className="grid grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <Label htmlFor="slot" required>Duración de la cita (min)</Label>
+            <Label htmlFor="slot" required>Intervalo base entre horarios (min)</Label>
             <Input
               id="slot"
               type="number"
@@ -257,6 +262,10 @@ export function AgendaClient() {
               value={settings.slotMinutes}
               onChange={(e) => patch({ slotMinutes: Number(e.target.value) })}
             />
+            <p className="text-xs text-text-3">
+              Cada cuántos minutos arranca un horario ofrecido. También es la duración de una cita sin servicio. No
+              cambia lo que dura cada servicio.
+            </p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="buffer" required>Respiro entre citas (min)</Label>
@@ -268,6 +277,9 @@ export function AgendaClient() {
               value={settings.bufferMinutes}
               onChange={(e) => patch({ bufferMinutes: Number(e.target.value) })}
             />
+            <p className="text-xs text-text-3">
+              Se suma al intervalo base al generar los horarios. No cambia la duración de ningún servicio.
+            </p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="notice" required>Aviso mínimo (horas)</Label>

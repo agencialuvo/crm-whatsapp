@@ -5,6 +5,7 @@ import {
   addDaysISO,
   eachDateInRange,
   expandWorkingDayToUtc,
+  format12h,
   labelInTz,
   overlaps,
   todayInTz,
@@ -19,7 +20,9 @@ export { itemDurationMinutes };
 import {
   dayLoadMinutes,
   evaluateSlot,
+  memberWorks,
   orderStaffForAssignment,
+  staffIsBusy,
   type CapacityMember,
   type CapacitySession,
   type StaffBusy,
@@ -311,6 +314,55 @@ export function bookableSlots(input: {
   return out.sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc));
 }
 
+/** Los empalmes se redondean hacia arriba a este paso, para no ofrecer horas como «9:37» por un bloqueo de Google. */
+const FOLLOW_ON_ROUND_MS = 5 * 60_000;
+
+/**
+ * PURA: candidatos «de empalme». Además de la cuadrícula (`slotMinutes + bufferMinutes`), un hueco puede empezar
+ * justo cuando termina una cita o un bloqueo que ya existe, más el respiro. Sin esto, un servicio de 35 min a las
+ * 9:00 dejaba perdidos los minutos hasta el siguiente punto de la cuadrícula (10:00 en vez de 9:35).
+ *
+ * Solo cuentan las citas y bloqueos que le importan a ESTA cita: los del negocio (sin profesional), las citas sin
+ * asignar y las de quien puede atenderla (si se pidió una persona, solo la suya). Los que ya caen en la cuadrícula
+ * no se duplican. Estos instantes son solo CANDIDATOS: `bookableSlots` les exige después la duración completa, el
+ * horario abierto, el aviso mínimo y cupo, igual que a los de la cuadrícula.
+ */
+export function followOnCandidates(input: {
+  snapshot: Pick<AgendaSnapshot, "sessions" | "blocks" | "staffBusy" | "providers">;
+  staffId?: string | null;
+  bufferMinutes: number;
+  durationMinutes: number;
+  /** Ventana en que se aceptan (ms epoch). */
+  fromMs: number;
+  toMs: number;
+  /** `startUtc` que ya existen (la cuadrícula). */
+  existing: ReadonlySet<string>;
+}): SlotUtc[] {
+  const { snapshot, staffId } = input;
+  const relevant = (id: string | null): boolean => {
+    if (id === null) return true;
+    if (staffId) return id === staffId;
+    return !snapshot.providers || snapshot.providers.length === 0 || snapshot.providers.includes(id);
+  };
+  const ends: number[] = [
+    ...snapshot.blocks.map((b) => b.endMs),
+    ...snapshot.sessions.filter((s) => relevant(s.staffId)).map((s) => s.endMs),
+    ...(snapshot.staffBusy ?? []).filter((b) => relevant(b.staffId)).map((b) => b.endMs),
+  ];
+  const buffer = Math.max(0, input.bufferMinutes) * 60_000;
+  const out: SlotUtc[] = [];
+  const seen = new Set(input.existing);
+  for (const end of ends) {
+    const startMs = Math.ceil((end + buffer) / FOLLOW_ON_ROUND_MS) * FOLLOW_ON_ROUND_MS;
+    if (startMs < input.fromMs || startMs > input.toMs) continue;
+    const startUtc = new Date(startMs).toISOString();
+    if (seen.has(startUtc)) continue;
+    seen.add(startUtc);
+    out.push({ startUtc, endUtc: new Date(startMs + input.durationMinutes * 60_000).toISOString() });
+  }
+  return out;
+}
+
 /** Duración de la cita: la pedida o, sin ella, una franja. (`bookable` ya completó la del servicio u oferta.) */
 const durationOf = (target: SlotTarget, settings: CalendarSettings): number =>
   target.durationMinutes && target.durationMinutes > 0 ? target.durationMinutes : settings.slotMinutes;
@@ -327,6 +379,11 @@ export async function resolveSlotTarget<T extends SlotTarget>(
   if (target.durationMinutes && target.durationMinutes > 0) return target;
   const minutes = await itemDurationMinutes(db, organizationId, target);
   return minutes ? { ...target, durationMinutes: minutes } : target;
+}
+
+/** Los huecos reservables CON los profesionales que los pueden tomar (para el diálogo «Agendar cita» del tablero). */
+export async function computeBookableSlots(organizationId: string, opts?: AvailabilityOpts): Promise<BookableSlot[]> {
+  return bookable(organizationId, opts);
 }
 
 export async function computeAvailability(
@@ -357,11 +414,34 @@ async function bookable(organizationId: string, opts?: AvailabilityOpts): Promis
     target,
   });
 
-  return bookableSlots({
-    candidates,
-    open: openIntervals(settings, from, to),
+  // Empalme: además de la cuadrícula, desde donde termina cada cita o bloqueo aplicable (+ respiro). La reserva
+  // (`findSlot`) pasa por aquí, así que acepta esos mismos instantes.
+  const durationMinutes = durationOf(target, settings);
+  const fromMs = zonedWallClockToUtc(from, "00:00", tz)?.getTime() ?? 0;
+  const toMs = zonedWallClockToUtc(addDaysISO(to, 1), "00:00", tz)?.getTime() ?? now.getTime() + 86_400_000 * 61;
+  const followOn = followOnCandidates({
     snapshot,
-    durationMinutes: durationOf(target, settings),
+    staffId: target.staffId ?? null,
+    bufferMinutes: settings.bufferMinutes,
+    durationMinutes,
+    fromMs,
+    toMs,
+    existing: new Set(candidates.map((c) => c.startUtc)),
+  });
+
+  // Respiro REAL: cada cita ya agendada ocupa también `bufferMinutes` antes y después, así una cita nueva
+  // nunca queda pegada a otra (ni por la cuadrícula ni por un empalme).
+  const pad = Math.max(0, settings.bufferMinutes) * 60_000;
+  const padded: AgendaSnapshot =
+    pad > 0
+      ? { ...snapshot, sessions: snapshot.sessions.map((s) => ({ ...s, startMs: s.startMs - pad, endMs: s.endMs + pad })) }
+      : snapshot;
+
+  return bookableSlots({
+    candidates: followOn.length > 0 ? [...candidates, ...followOn] : candidates,
+    open: openIntervals(settings, from, to),
+    snapshot: padded,
+    durationMinutes,
     target,
     excludeBookingId: opts?.excludeBookingId,
     now,
@@ -507,4 +587,196 @@ export function buildBusyIntervals(rows: BusyRow[], chairs: number): SlotUtc[] {
     }
   }
   return busy;
+}
+
+/** Por qué un horario NO se puede reservar, dicho para una persona. `code` es estable (lo usan las rutas y los tests). */
+export type SlotRejection = { code: string; message: string };
+
+/**
+ * PURA: el motivo concreto por el que un instante no se puede reservar, o `null` si el motor lo aceptaría.
+ * Sigue el mismo orden que `bookableSlots`/`evaluateSlot` (aviso, horario abierto, bloqueos, profesional, cupos y,
+ * al final, el respiro entre citas) para que lo que se explica sea lo que de verdad lo rechaza.
+ */
+export function diagnoseSlot(input: {
+  startMs: number;
+  durationMinutes: number;
+  open: { startMs: number; endMs: number }[];
+  snapshot: AgendaSnapshot;
+  target: SlotTarget;
+  excludeBookingId?: string | null;
+  now: Date;
+  minNoticeHours: number;
+  bufferMinutes: number;
+  timezone: string;
+  /** Nombre del servicio u oferta, para el mensaje. */
+  itemName?: string;
+  staffNames: ReadonlyMap<string, string>;
+}): SlotRejection | null {
+  const { startMs, snapshot, target, timezone: tz } = input;
+  const endMs = startMs + input.durationMinutes * 60_000;
+  const what = input.itemName ?? "La cita";
+  if (startMs < input.now.getTime()) return { code: "slot_past", message: "Esa hora ya pasó." };
+  if (startMs < input.now.getTime() + input.minNoticeHours * 3_600_000) {
+    return {
+      code: "slot_notice",
+      message: `Esa hora queda dentro del aviso mínimo para agendar (${input.minNoticeHours} h de anticipación).`,
+    };
+  }
+  const containing = input.open.find((o) => startMs >= o.startMs && startMs < o.endMs);
+  if (!containing) return { code: "slot_closed", message: "El negocio no atiende a esa hora." };
+  if (endMs > containing.endMs) {
+    return {
+      code: "slot_too_short",
+      message: `${what} dura ${input.durationMinutes} min y no cabe: el negocio cierra a las ${format12h(new Date(containing.endMs), tz)}. Elige una hora más temprana.`,
+    };
+  }
+  if (snapshot.blocks.some((b) => b.startMs < endMs && startMs < b.endMs)) {
+    return {
+      code: "slot_blocked",
+      message: "Parte de ese horario está bloqueada (un bloqueo del negocio o un evento de Google Calendar).",
+    };
+  }
+
+  const ctx = { members: snapshot.members, sessions: snapshot.sessions, timezone: tz, staffBusy: snapshot.staffBusy };
+  const query = {
+    startMs,
+    endMs,
+    providers: snapshot.providers,
+    staffId: target.staffId ?? null,
+    allowExcludedStaff: target.allowExcludedStaff,
+    excludeBookingId: input.excludeBookingId,
+  };
+  const verdict = evaluateSlot(ctx, query);
+  const crossing = snapshot.sessions.filter(
+    (s) => s.id !== input.excludeBookingId && s.startMs < endMs && startMs < s.endMs
+  );
+  const gives = (id: string) => !snapshot.providers || snapshot.providers.length === 0 || snapshot.providers.includes(id);
+
+  if (!verdict.ok) {
+    if (snapshot.members.length === 0) {
+      return target.staffId
+        ? { code: "staff_not_found", message: "El profesional no existe o está inactivo." }
+        : { code: "slot_full", message: "Ya hay una cita en ese horario: el negocio atiende una a la vez." };
+    }
+    if (target.staffId) {
+      const m = snapshot.members.find((x) => x.id === target.staffId);
+      if (!m) return { code: "staff_not_found", message: "El profesional no existe o está inactivo." };
+      const name = input.staffNames.get(m.id) ?? "El profesional";
+      if (!gives(m.id)) return { code: "staff_not_assigned", message: `${name} no da ${what}.` };
+      if (!memberWorks(m, startMs, endMs, tz)) {
+        return { code: "staff_off_shift", message: `${name} no atiende durante todo ese servicio.` };
+      }
+      if (staffIsBusy(snapshot.staffBusy, m.id, startMs, endMs)) {
+        return { code: "staff_busy", message: `${name} está ocupado en su Google Calendar en ese tramo.` };
+      }
+      if (crossing.some((s) => s.staffId === m.id)) {
+        return { code: "staff_busy", message: `${name} ya tiene una cita en ese tramo.` };
+      }
+      if (!m.acceptsBookings && !target.allowExcludedStaff) {
+        return { code: "staff_no_bookings", message: `${name} no recibe citas.` };
+      }
+      return {
+        code: "slot_full",
+        message: "Ya no quedan cupos: hay citas sin profesional asignado que ocupan ese tramo.",
+      };
+    }
+    const receiving = snapshot.members.filter((m) => m.acceptsBookings);
+    const giving = receiving.filter((m) => gives(m.id));
+    if (giving.length === 0) return { code: "no_staff_free", message: `Nadie del equipo da ${what}.` };
+    const working = giving.filter((m) => memberWorks(m, startMs, endMs, tz));
+    if (working.length === 0) {
+      return { code: "no_staff_free", message: "Nadie del equipo atiende durante todo ese horario." };
+    }
+    const calendarFree = working.filter((m) => !staffIsBusy(snapshot.staffBusy, m.id, startMs, endMs));
+    if (calendarFree.length === 0) {
+      return {
+        code: "no_staff_free",
+        message: "Quienes dan este servicio están ocupados en su Google Calendar en ese tramo.",
+      };
+    }
+    const withoutSession = calendarFree.filter((m) => !crossing.some((s) => s.staffId === m.id));
+    if (withoutSession.length === 0) {
+      return {
+        code: "no_staff_free",
+        message: `Quienes dan ${what} ya tienen una cita en ese tramo. Elige otra hora o asigna a alguien a mano.`,
+      };
+    }
+    return {
+      code: "slot_full",
+      message: "Ya no quedan cupos: hay citas sin profesional asignado que ocupan ese tramo.",
+    };
+  }
+
+  // Cabe, pero ¿deja el respiro entre citas?
+  const pad = Math.max(0, input.bufferMinutes) * 60_000;
+  if (pad > 0) {
+    const padded = evaluateSlot(
+      { ...ctx, sessions: snapshot.sessions.map((s) => ({ ...s, startMs: s.startMs - pad, endMs: s.endMs + pad })) },
+      query
+    );
+    if (!padded.ok) {
+      return {
+        code: "slot_buffer",
+        message: `Falta el respiro de ${input.bufferMinutes} min entre citas. Elige una hora que deje ese margen (por ejemplo, justo después del respiro).`,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Explica POR QUÉ no se puede reservar un instante para esta cita (o `null` si se puede). Lo usan las pantallas de
+ * quien agenda a mano: el motor sigue decidiendo, esto solo traduce su veredicto. Un instante que cumple todo pero no
+ * es ni de la cuadrícula ni un empalme se reporta como `slot_off_grid`.
+ */
+export async function explainSlot(
+  organizationId: string,
+  startMs: number,
+  opts: SlotTarget & { itemName?: string; excludeBookingId?: string; now?: Date; settings?: CalendarSettings; db?: Reader }
+): Promise<SlotRejection | null> {
+  const settings = opts.settings ?? (await getSettings(organizationId));
+  const db = opts.db ?? getDb();
+  const now = opts.now ?? new Date();
+  const tz = settings.timezone;
+  const day = todayInTz(new Date(startMs), tz);
+  const from = addDaysISO(day, -1);
+  const to = addDaysISO(day, 1);
+  const target: SlotTarget = await resolveSlotTarget(db, organizationId, opts);
+  const snapshot = await loadSnapshot(db, organizationId, {
+    fromUtc: zonedWallClockToUtc(from, "00:00", tz) ?? new Date(0),
+    toUtc: zonedWallClockToUtc(addDaysISO(to, 1), "00:00", tz) ?? new Date(startMs + 86_400_000 * 2),
+    target,
+  });
+  const names = await db
+    .select({ id: schema.staff.id, name: schema.staff.name })
+    .from(schema.staff)
+    .where(scoped(schema.staff.organizationId, organizationId));
+  const rejection = diagnoseSlot({
+    startMs,
+    durationMinutes: durationOf(target, settings),
+    open: openIntervals(settings, from, to),
+    snapshot,
+    target,
+    excludeBookingId: opts.excludeBookingId,
+    now,
+    minNoticeHours: settings.minNoticeHours,
+    bufferMinutes: settings.bufferMinutes,
+    timezone: tz,
+    itemName: opts.itemName,
+    staffNames: new Map(names.map((n) => [n.id, n.name])),
+  });
+  if (rejection) return rejection;
+  const slot = await findSlot(organizationId, new Date(startMs).toISOString(), {
+    ...target,
+    excludeBookingId: opts.excludeBookingId,
+    now,
+    settings,
+    db,
+  });
+  return slot
+    ? null
+    : {
+        code: "slot_off_grid",
+        message: `Esa hora no está entre las que ofrece la agenda (cada ${settings.slotMinutes + Math.max(0, settings.bufferMinutes)} min desde que abre, o justo al terminar otra cita más el respiro).`,
+      };
 }

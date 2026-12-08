@@ -1,5 +1,5 @@
 import { formatMoneyCents } from "@/lib/money";
-import { dayIsoInTz } from "@/lib/time/slots";
+import { dayIsoInTz, format12h } from "@/lib/time/slots";
 
 /**
  * Módulo SALON — formato para las pantallas. Puro: sin React ni BD.
@@ -67,7 +67,7 @@ export function currencySymbol(currency: string): string {
   }
 }
 
-/** Como `dateTimeLabel` pero con el año: para listas que cruzan meses o años ("31 oct 2026, 18:05"). */
+/** Como `dateTimeLabel` pero con el año: para listas que cruzan meses o años ("31 oct 2026, 6:05 p.m."). */
 export function dateTimeFullLabel(iso: string, timezone: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
@@ -76,12 +76,9 @@ export function dateTimeFullLabel(iso: string, timezone: string): string {
     day: "numeric",
     month: "short",
     year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
   }).formatToParts(d);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${get("day")} ${get("month").replace(/\.$/, "")} ${get("year")}, ${get("hour")}:${get("minute")}`;
+  return `${get("day")} ${get("month").replace(/\.$/, "")} ${get("year")}, ${format12h(d, timezone)}`;
 }
 
 /** Centavos → texto editable de un campo de monto: `2500` → "25.00". */
@@ -98,7 +95,7 @@ export function durationLabel(minutes: number | null): string {
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
-/** Fecha y hora de un instante EN LA ZONA DEL NEGOCIO: "17 oct, 14:30". */
+/** Fecha y hora de un instante EN LA ZONA DEL NEGOCIO: "17 oct, 2:30 p.m.". */
 export function dateTimeLabel(iso: string, timezone: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
@@ -106,12 +103,9 @@ export function dateTimeLabel(iso: string, timezone: string): string {
     timeZone: timezone,
     day: "numeric",
     month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
   }).formatToParts(d);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${get("day")} ${get("month").replace(/\.$/, "")}, ${get("hour")}:${get("minute")}`;
+  return `${get("day")} ${get("month").replace(/\.$/, "")}, ${format12h(d, timezone)}`;
 }
 
 export const MONTH_NAMES = [

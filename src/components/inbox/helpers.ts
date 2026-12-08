@@ -1,3 +1,5 @@
+import { hhmmTo12h } from "@/lib/time/slots";
+
 /** Utilidades de presentación de la bandeja. */
 
 export function formatTime(iso: string | null): string {
@@ -6,10 +8,7 @@ export function formatTime(iso: string | null): string {
   const now = new Date();
   const sameDay = d.toDateString() === now.toDateString();
   if (sameDay) {
-    return d.toLocaleTimeString("es-MX", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    return hhmmTo12h(`${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`);
   }
   return d.toLocaleDateString("es-MX", { day: "numeric", month: "short" });
 }
