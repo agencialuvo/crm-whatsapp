@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Bell, CheckCheck } from "lucide-react";
 import { useEvents } from "@/components/use-events";
+import { playNotificationSound } from "@/lib/notification-sound";
 import {
   NOTIFICATION_CATEGORY_LABELS,
   timeAgo,
@@ -55,7 +56,14 @@ export function NotificationBell() {
     };
   }, [load]);
 
-  useEvents({ onNotificationNew: () => void load(), onReconnect: () => void load() });
+  useEvents({
+    // Un aviso nuevo suena (si la persona no lo apagó en /notificaciones); reconectar solo refresca.
+    onNotificationNew: () => {
+      playNotificationSound();
+      void load();
+    },
+    onReconnect: () => void load(),
+  });
 
   // Cerrar: Escape o tocar fuera del panel.
   useEffect(() => {

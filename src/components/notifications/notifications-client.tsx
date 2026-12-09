@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bell, CheckCheck } from "lucide-react";
+import { Bell, BellOff, CheckCheck, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useEvents } from "@/components/use-events";
@@ -16,6 +16,12 @@ import {
   type NotificationFilter,
   type NotificationListDto,
 } from "@/lib/notifications";
+import {
+  isNotificationSoundEnabled,
+  onNotificationSoundChange,
+  playNotificationSound,
+  setNotificationSoundEnabled,
+} from "@/lib/notification-sound";
 import { PAGE_CONTAINER } from "@/lib/page-container";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +42,12 @@ export function NotificationsClient({ timezone }: { timezone: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
+  // La preferencia vive en el navegador; se lee tras montar para no desajustar el HTML del servidor.
+  const [sound, setSound] = useState(true);
+  useEffect(() => {
+    setSound(isNotificationSoundEnabled());
+    return onNotificationSoundChange(() => setSound(isNotificationSoundEnabled()));
+  }, []);
   const filterRef = useRef(filter);
   filterRef.current = filter;
 
@@ -62,7 +74,14 @@ export function NotificationsClient({ timezone }: { timezone: string }) {
   }, [filter, load]);
 
   const refresh = useCallback(() => void load(filterRef.current, true), [load]);
-  useEvents({ onNotificationNew: refresh, onReconnect: refresh });
+  useEvents({
+    // Esta pantalla no lleva la campanita, así que el aviso suena aquí (un solo sonido aunque coincidan).
+    onNotificationNew: () => {
+      playNotificationSound();
+      refresh();
+    },
+    onReconnect: refresh,
+  });
 
   async function more() {
     const res = await fetch(`/api/notificaciones?filtro=${filter}&limit=${PAGE}&offset=${items.length}`).catch(
@@ -122,10 +141,27 @@ export function NotificationsClient({ timezone }: { timezone: string }) {
             </button>
           ))}
         </nav>
-        <Button variant="outline" size="sm" onClick={() => void markAll()} disabled={unread === 0}>
-          <CheckCheck className="h-4 w-4" aria-hidden />
-          Marcar todas como leídas
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            role="switch"
+            aria-checked={sound}
+            onClick={() => {
+              const next = !sound;
+              setNotificationSoundEnabled(next);
+              // Al encenderlo suena una vez: sirve de prueba y desbloquea el audio del navegador.
+              if (next) playNotificationSound(true);
+            }}
+          >
+            {sound ? <Volume2 className="h-4 w-4" aria-hidden /> : <BellOff className="h-4 w-4" aria-hidden />}
+            Sonido: {sound ? "activado" : "desactivado"}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void markAll()} disabled={unread === 0}>
+            <CheckCheck className="h-4 w-4" aria-hidden />
+            Marcar todas como leídas
+          </Button>
+        </div>
       </div>
 
       {error ? (
