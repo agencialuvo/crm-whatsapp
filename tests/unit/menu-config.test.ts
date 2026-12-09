@@ -363,9 +363,10 @@ describe("Ajustes → Menú", () => {
     expect(negocio({}).map((l) => l.label)).toEqual(["Marca", "Plantillas", "Equipo"]);
     expect(settingsSections({}).flatMap((s) => s.links).some((l) => l.href === "/ajustes/menu")).toBe(false);
   });
-  it("con la bandera aparece en Negocio y en ninguna otra sección", () => {
-    expect(negocio({ menu: true }).map((l) => l.label)).toEqual(["Marca", "Plantillas", "Equipo", "Menú"]);
-    const otras = settingsSections({ menu: true }).filter((s) => s.title !== "Negocio").flatMap((s) => s.links);
+  it("con la bandera aparece en Sistema y en ninguna otra sección", () => {
+    const sistema = settingsSections({ menu: true }).find((s) => s.title === "Sistema")!.links;
+    expect(sistema.map((l) => l.label)).toEqual(["IA", "Menú"]);
+    const otras = settingsSections({ menu: true }).filter((s) => s.title !== "Sistema").flatMap((s) => s.links);
     expect(otras.some((l) => l.href === "/ajustes/menu")).toBe(false);
   });
   it("/ajustes/menu no es una entrada del menú lateral: no hay forma de ocultarla desde ahí", () => {

@@ -97,17 +97,17 @@ describe("entrada con SALON encendido", () => {
   });
 });
 
-describe("ajustes en tres secciones", () => {
+describe("ajustes por secciones", () => {
   const links = (s: { title: string; links: { label: string }[] }[]) =>
     Object.fromEntries(s.map((x) => [x.title, x.links.map((l) => l.label)]));
 
-  it("con todo apagado: Canales, Agente y Negocio con lo mínimo", () => {
+  it("con todo apagado: Canales, Negocio, Sistema (IA) y Cuenta con lo mínimo", () => {
     const sections = settingsSections({});
-    expect(sections.map((s) => s.title)).toEqual(["Canales", "Agente", "Negocio", "Cuenta"]);
+    expect(sections.map((s) => s.title)).toEqual(["Canales", "Negocio", "Sistema", "Cuenta"]);
     expect(links(sections)).toEqual({
       Canales: ["WhatsApp"],
-      Agente: ["IA"],
       Negocio: ["Marca", "Plantillas", "Equipo"],
+      Sistema: ["IA"],
       Cuenta: ["Mi perfil", "Seguridad", "Cambiar contraseña"],
     });
   });
@@ -116,8 +116,8 @@ describe("ajustes en tres secciones", () => {
     // 023: con un canal social, "Estado" abre la sección.
     expect(links(settingsSections({ messenger: true }))).toEqual({
       Canales: ["Estado", "WhatsApp", "Messenger"],
-      Agente: ["IA"],
       Negocio: ["Marca", "Plantillas", "Equipo"],
+      Sistema: ["IA"],
       Cuenta: ["Mi perfil", "Seguridad", "Cambiar contraseña"],
     });
     expect(links(settingsSections({ instagram: true })).Canales).toEqual([
@@ -130,25 +130,38 @@ describe("ajustes en tres secciones", () => {
     ).toEqual(["Estado", "WhatsApp", "Instagram", "Messenger", "TikTok"]);
     expect(links(settingsSections({ agenda: true }))).toEqual({
       Canales: ["WhatsApp"],
-      Agente: ["IA", "Agenda"],
-      Negocio: ["Marca", "Plantillas", "Equipo"],
+      Negocio: ["Marca", "Plantillas", "Equipo", "Agenda"],
+      Sistema: ["IA"],
       Cuenta: ["Mi perfil", "Seguridad", "Cambiar contraseña"],
     });
     expect(links(settingsSections({ atribucion: true }))).toEqual({
       Canales: ["WhatsApp"],
-      Agente: ["IA"],
       Negocio: ["Marca", "Plantillas", "Equipo", "Anuncios"],
+      Sistema: ["IA"],
       Cuenta: ["Mi perfil", "Seguridad", "Cambiar contraseña"],
     });
   });
 
-  it("Marketing existe solo con SALON, entre Negocio y Cuenta, con campaña de cumpleaños y tarjeta", () => {
-    expect(settingsSections({}).map((s) => s.title)).not.toContain("Marketing");
+  it("Fidelización existe solo con SALON, entre Negocio y Sistema, con campaña de cumpleaños y tarjeta", () => {
+    expect(settingsSections({}).map((s) => s.title)).not.toContain("Fidelización");
     const sections = settingsSections({ salon: true });
-    expect(sections.map((s) => s.title)).toEqual(["Canales", "Agente", "Negocio", "Marketing", "Cuenta"]);
-    expect(links(sections).Marketing).toEqual(["Campaña de cumpleaños", "Tarjeta de fidelización"]);
-    // La fidelización ya no cuelga de Negocio.
+    expect(sections.map((s) => s.title)).toEqual(["Canales", "Negocio", "Fidelización", "Sistema", "Cuenta"]);
+    expect(links(sections).Fidelización).toEqual(["Campaña de cumpleaños", "Tarjeta de fidelización"]);
     expect(links(sections).Negocio).toEqual(["Marca", "Plantillas", "Equipo"]);
+  });
+
+  it("«IA» sale del menú cuando el consumo lo gestionan las Monedas, y no deja secciones vacías", () => {
+    const sections = settingsSections({ ia: false });
+    expect(sections.map((s) => s.title)).toEqual(["Canales", "Negocio", "Cuenta"]);
+    expect(sections.flatMap((s) => s.links).some((l) => l.href === "/ajustes/ia")).toBe(false);
+    const con = settingsSections({ ia: false, menu: true, suscripcion: true, monedas: true });
+    expect(links(con).Sistema).toEqual(["Menú", "Suscripción", "Monedas"]);
+  });
+
+  it("Agenda vive en Negocio, justo después de Equipo, y ya no existe la sección Agente", () => {
+    const sections = settingsSections({ agenda: true });
+    expect(sections.map((s) => s.title)).not.toContain("Agente");
+    expect(links(sections).Negocio!.slice(2, 4)).toEqual(["Equipo", "Agenda"]);
   });
 
   it("con todo encendido, cada pantalla de Ajustes tiene exactamente un enlace", () => {

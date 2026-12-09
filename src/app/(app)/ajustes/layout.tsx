@@ -43,6 +43,7 @@ export default async function SettingsLayout({
           sector={sector}
           menu={!!session && canConfigure(session.role)}
           suscripcion={billingEnabled()}
+          ia={!creditsEnabled()}
           monedas={creditsEnabled() && !!session && canConfigure(session.role)}
         />
         <div id={SETTINGS_SCROLL_ID} className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">

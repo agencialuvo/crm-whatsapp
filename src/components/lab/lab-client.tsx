@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   FlaskConical,
+  ListChecks,
   Megaphone,
   MessagesSquare,
   Play,
@@ -292,6 +293,9 @@ function Header({
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        <Link href="/guia-de-inicio" className={buttonVariants({ variant: "outline" })}>
+          <ListChecks className="h-4 w-4" /> Guía de inicio
+        </Link>
         {analisisActivo && (
           <Link href="/laboratorio/analisis" className={buttonVariants({ variant: "outline" })}>
             <MessagesSquare className="h-4 w-4" /> Analizar conversaciones

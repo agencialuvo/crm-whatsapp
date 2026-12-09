@@ -1,6 +1,7 @@
 import {
   Award,
   Banknote,
+  Bot,
   Bell,
   BookOpen,
   Briefcase,
@@ -80,6 +81,7 @@ export const ICON_CATALOG = {
   settings: Settings,
   listChecks: ListChecks,
   sparkles: Sparkles,
+  bot: Bot,
   flaskConical: FlaskConical,
   chartColumn: ChartColumn,
   userRound: UserRound,
@@ -142,6 +144,7 @@ export const ICON_LABELS: Record<IconKey, string> = {
   settings: "Engranaje",
   listChecks: "Lista de pasos",
   sparkles: "Destellos",
+  bot: "Robot",
   flaskConical: "Laboratorio",
   chartColumn: "Gráfico",
   userRound: "Persona",

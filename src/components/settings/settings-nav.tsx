@@ -9,7 +9,7 @@ import { settingsSections } from "@/lib/nav";
 import { goToSettingsAnchor } from "@/lib/settings-scroll";
 
 /**
- * #87 — Ajustes en tres secciones (Canales, Agente, Negocio). Qué enlaces
+ * #87 — Ajustes por secciones (Canales, Negocio, Fidelización, Sistema, Cuenta). Qué enlaces
  * existen lo decide el servidor y baja por prop: este es un componente de
  * cliente y no puede leer variables de entorno.
  *
@@ -33,7 +33,10 @@ export function SettingsNav({
   suscripcion = false,
   menu = false,
   monedas = false,
+  ia = true,
 }: {
+  /** «IA»: se oculta con el consumo gestionado por Monedas. */
+  ia?: boolean;
   /** «Monedas»: con `CREDITS` encendida y solo para quien configura el negocio. */
   monedas?: boolean;
   /** «Menú»: personalizar el menú lateral (solo quien configura el negocio). */
@@ -48,7 +51,7 @@ export function SettingsNav({
   tiktok?: boolean;
 }) {
   const pathname = usePathname();
-  const sections = settingsSections({ agenda, atribucion, instagram, messenger, tiktok, salon, sector, suscripcion, menu, monedas });
+  const sections = settingsSections({ agenda, atribucion, instagram, messenger, tiktok, salon, sector, suscripcion, menu, monedas, ia });
   // Los enlaces con ancla (`/ajustes/perfil#seguridad`) comparten pantalla: cuál está
   // activo lo dice el `#` de la dirección, que Next no avisa al navegar con pushState.
   const [hash, setHash] = useState("");

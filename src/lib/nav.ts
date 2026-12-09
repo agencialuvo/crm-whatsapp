@@ -81,7 +81,7 @@ export const NAV_ITEM_CATALOG: Record<NavItemKey, CatalogEntry> = {
   medios: { href: "/medios", label: "Medios", iconKey: "images" },
   automatizaciones: { href: "/automatizaciones", label: "Automatizaciones", iconKey: "zap" },
   guia: { href: "/guia-de-inicio", label: "Guía de inicio", iconKey: "listChecks" },
-  agente: { href: "/agente", label: "Agente", iconKey: "sparkles" },
+  agente: { href: "/agente", label: "Agente", iconKey: "bot" },
   laboratorio: { href: "/laboratorio", label: "Laboratorio", iconKey: "flaskConical" },
   resultados: { href: "/resultados", label: "Resultados", iconKey: "chartColumn" },
   notificaciones: { href: "/notificaciones", label: "Notificaciones", iconKey: "bell" },
@@ -184,12 +184,8 @@ export function appNavGroups({
     return markLocked([...groups, { key: "sistema", title: SYSTEM_TITLE, items: sistema, bottom: true }], activeModules);
   }
 
-  const agente: NavItem[] = [];
-  // Un miembro del equipo no puede hacer ninguno de los pasos de la guía.
-  if (canConfigure(role)) {
-    agente.push(navItem("guia"));
-  }
-  agente.push(navItem("agente"), navItem("laboratorio"));
+  // La guía de inicio ya no va en el menú: es un botón dentro del Laboratorio (`/guia-de-inicio` sigue activa).
+  const agente: NavItem[] = [navItem("agente"), navItem("laboratorio")];
   groups.push({ key: "agente", title: NAV_GROUP_TITLES.agente, items: agente });
   // 019 — Se mide al final: primero se atiende y se organiza.
   groups.push({ key: "resultados", title: NAV_GROUP_TITLES.resultados, items: [navItem("resultados")] });
@@ -245,8 +241,8 @@ export type SettingsSection = {
 };
 
 /**
- * Ajustes en tres secciones: por dónde entran los mensajes, qué hace el agente
- * con ellos y lo que es del negocio. Una pestaña por canal no escala; una
+ * Ajustes por secciones, en este orden: Canales (por dónde entran los mensajes), Negocio, Fidelización
+ * (opcional), Sistema (menú, suscripción, monedas) y Cuenta. Una pestaña por canal no escala; una
  * sección por canal, sí: cada canal nuevo cae en "Canales" sin tocar el resto.
  *
  * Instagram no tiene pantalla propia todavía: sus credenciales se guardan
@@ -264,7 +260,10 @@ export function settingsSections({
   suscripcion = false,
   menu = false,
   monedas = false,
+  ia = true,
 }: {
+  /** «IA» (proveedor, modelo y llave): se oculta cuando el consumo se gestiona con Monedas (`CREDITS`). */
+  ia?: boolean;
   /** Monedas — «Mis monedas»: existe con `CREDITS` encendida y solo para quien configura el negocio. */
   monedas?: boolean;
   /** Bloque 3 — «Menú» (personalizar el menú lateral) solo para quien puede configurar el negocio. */
@@ -273,7 +272,7 @@ export function settingsSections({
   suscripcion?: boolean;
   /** «Tipo de negocio» existe solo si la organización tiene perfil de sector (módulo SaaS). */
   sector?: boolean;
-  /** 031 — «Marketing» (campaña de cumpleaños y tarjeta de fidelización) existe solo con la bandera SALON. */
+  /** 031 — «Fidelización» (campaña de cumpleaños y tarjeta de fidelización) existe solo con la bandera SALON. */
   salon?: boolean;
   agenda?: boolean;
   /** 016 — "Anuncios" existe solo con la bandera ATRIBUCION. */
@@ -296,34 +295,37 @@ export function settingsSections({
   if (messenger) canales.push({ href: "/ajustes/messenger", label: "Messenger" });
   if (tiktok) canales.push({ href: "/ajustes/tiktok", label: "TikTok" });
 
-  // #85 — el proveedor de IA se configura aquí; el entorno queda de respaldo.
-  const agente: SettingsLink[] = [{ href: "/ajustes/ia", label: "IA" }];
-  if (agenda) agente.push({ href: "/ajustes/calendario", label: "Agenda" });
-
   const negocio: SettingsLink[] = [
     { href: "/ajustes/marca", label: "Marca" },
     { href: "/ajustes/plantillas", label: "Plantillas" },
     { href: "/ajustes/equipo", label: "Equipo" },
   ];
+  // La agenda (horarios, huecos y conexión con el calendario) es parte del negocio, junto al equipo que la atiende.
+  if (agenda) negocio.push({ href: "/ajustes/calendario", label: "Agenda" });
   if (atribucion) negocio.push({ href: "/ajustes/anuncios", label: "Anuncios" });
   if (sector) negocio.push({ href: "/ajustes/sector", label: "Tipo de negocio" });
-  if (menu) negocio.push({ href: "/ajustes/menu", label: "Menú" });
-  if (suscripcion) negocio.push({ href: "/ajustes/suscripcion", label: "Suscripción" });
-  if (monedas) negocio.push({ href: "/ajustes/monedas", label: "Monedas" });
 
-  // Marketing (retención y recompra): solo con el módulo del salón, igual que la fidelización que ya tenía.
-  const marketing: SettingsLink[] = salon
+  // Fidelización (retención y recompra): herramientas opcionales, solo con el módulo del salón.
+  const fidelizacion: SettingsLink[] = salon
     ? [
         { href: "/ajustes/cumpleanos", label: "Campaña de cumpleaños" },
         { href: "/ajustes/fidelizacion", label: "Tarjeta de fidelización" },
       ]
     : [];
 
+  // Sistema: cómo se ve, se paga y se consume la plataforma. «IA» (proveedor, modelo y llave) solo existe si la
+  // instancia NO gestiona el consumo con Monedas (`ia`): ahí la IA la pone la plataforma y se cobra en Monedas.
+  const sistema: SettingsLink[] = [];
+  if (ia) sistema.push({ href: "/ajustes/ia", label: "IA" });
+  if (menu) sistema.push({ href: "/ajustes/menu", label: "Menú" });
+  if (suscripcion) sistema.push({ href: "/ajustes/suscripcion", label: "Suscripción" });
+  if (monedas) sistema.push({ href: "/ajustes/monedas", label: "Monedas" });
+
   return [
     { title: "Canales", links: canales },
-    { title: "Agente", links: agente },
     { title: "Negocio", links: negocio },
-    ...(marketing.length > 0 ? [{ title: "Marketing", links: marketing }] : []),
+    ...(fidelizacion.length > 0 ? [{ title: "Fidelización", links: fidelizacion }] : []),
+    ...(sistema.length > 0 ? [{ title: "Sistema", links: sistema }] : []),
     // Lo personal de quien inició sesión, no de la organización: lo ve cualquier rol.
     {
       title: "Cuenta",

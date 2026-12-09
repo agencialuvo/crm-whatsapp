@@ -341,10 +341,10 @@ describe("Ajustes → Monedas", () => {
   };
 
   for (const nav of ["on", "off"]) {
-    it(`NEXT_PUBLIC_NAV_V2=${nav}: la pestaña «Monedas» aparece en Negocio solo si se pide`, async () => {
+    it(`NEXT_PUBLIC_NAV_V2=${nav}: la pestaña «Monedas» aparece en Sistema solo si se pide`, async () => {
       vi.stubEnv("NEXT_PUBLIC_NAV_V2", nav);
       const con = await sections(true);
-      expect(con.find((l) => l.href === "/ajustes/monedas")).toMatchObject({ section: "Negocio", label: "Monedas" });
+      expect(con.find((l) => l.href === "/ajustes/monedas")).toMatchObject({ section: "Sistema", label: "Monedas" });
       expect((await sections(false)).find((l) => l.href === "/ajustes/monedas")).toBeUndefined();
       // Las secciones de Ajustes no dependen del menú principal: NAV_V2 no cambia nada aquí.
       expect(con.some((l) => l.href === "/ajustes/whatsapp")).toBe(true);
@@ -353,6 +353,7 @@ describe("Ajustes → Monedas", () => {
 
   it("el layout de Ajustes la ofrece solo con CREDITS encendida y a quien configura; la página repite esas reglas", () => {
     const layout = read("src/app/(app)/ajustes/layout.tsx");
+    expect(layout).toContain("ia={!creditsEnabled()}");
     expect(layout).toMatch(/monedas=\{creditsEnabled\(\) && !!session && canConfigure\(session\.role\)\}/);
     const page = read("src/app/(app)/ajustes/monedas/page.tsx");
     expect(page).toContain("if (!creditsEnabled()) notFound();");
