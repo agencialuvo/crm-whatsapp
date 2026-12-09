@@ -1,6 +1,6 @@
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
-import { waitReplyConfigSchema, type EdgeHandle, type ReplyIntent } from "@/lib/automation";
+import { REPLY_INTENTS, waitReplyConfigSchema, type EdgeHandle, type ReplyIntent } from "@/lib/automation";
 import { confirmBooking } from "@/server/agenda/service";
 import { automationsEnabled } from "@/server/automation/flag";
 import { classifyReplyIntent, type IntentResult } from "@/server/automation/intent";
@@ -12,7 +12,7 @@ import * as queue from "@/server/automation/queue";
  * La ingesta de mensajes llama a `onInboundReply` tras guardar el mensaje. Si el contacto no tiene ninguna
  * ejecución esperando respuesta, no hace nada (una consulta indexada: ni LLM ni nada más). Si la tiene:
  * 1. Solo el TEXTO cuenta: un sticker, reacción, imagen o audio sin texto no reanuda la espera.
- * 2. Se clasifica la intención (reglas exactas → LLM → `other`).
+ * 2. Se clasifica la intención: un botón con id de intención la fija sin LLM; si no, reglas exactas → LLM → `other`.
  * 3. Se resuelve la espera por el asa de esa intención con `resolveReplyWait`, que toma el candado del `run`:
  *    si el temporizador se le adelantó (o la ejecución se canceló), no hace nada.
  * 4. Si la intención fue «confirmó» y la ejecución viene de una cita, se confirma con `confirmBooking`, la misma
@@ -28,7 +28,22 @@ export type ReplyEvent = {
   /** El texto del mensaje, o `null` si no trae (sticker, reacción…). */
   text: string | null;
   messageId?: string | null;
+  /**
+   * Paso 4 botones: el `id` del botón que tocó el cliente (`button_reply.id`), si la respuesta vino de uno. El texto
+   * (el rótulo) sigue siendo lo que se guarda y lo que ven la baja y el agente; el id solo sirve para resolver la espera.
+   */
+  buttonId?: string | null;
 };
+
+/**
+ * Convención del Paso 4: un botón cuyo `id` es exactamente una intención (`confirmed`, `declined`, `reschedule`,
+ * `other`) resuelve la espera por esa asa sin LLM ni reglas de texto. Cualquier otro id (o ninguno) devuelve `null` y
+ * la respuesta cae a la clasificación del texto, como siempre.
+ */
+export function intentFromButtonId(buttonId: string | null | undefined): ReplyIntent | null {
+  const id = typeof buttonId === "string" ? buttonId.trim().toLowerCase() : "";
+  return (REPLY_INTENTS as readonly string[]).includes(id) ? (id as ReplyIntent) : null;
+}
 
 type WaitingRun = { id: string; flowId: string; currentStepId: string | null };
 
@@ -81,7 +96,10 @@ export async function onInboundReply(event: ReplyEvent, deps: ReplyDeps = dbRepl
     const runs = await deps.waitingRuns(event.organizationId, event.contactId);
     if (runs.length === 0) return 0; // D6: nadie espera → ni LLM ni nada
 
-    const result = await deps.classify(text, event.organizationId);
+    const byButton = intentFromButtonId(event.buttonId);
+    const result: IntentResult = byButton
+      ? { intent: byButton, source: "button", confidence: 1 }
+      : await deps.classify(text, event.organizationId);
     const handle: ReplyIntent = result.intent;
     let resumed = 0;
 
@@ -113,6 +131,7 @@ export async function onInboundReply(event: ReplyEvent, deps: ReplyDeps = dbRepl
               source: result.source,
               ...(result.confidence !== undefined ? { confidence: result.confidence } : {}),
               ...(event.messageId ? { messageId: event.messageId } : {}),
+              ...(byButton && event.buttonId ? { buttonId: event.buttonId.trim() } : {}),
             },
           })
           .catch((e) => console.error("[automatizaciones] no se pudo registrar la respuesta:", e));

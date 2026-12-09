@@ -17,7 +17,7 @@ import { REPLY_INTENTS, type ReplyIntent } from "@/lib/automation";
 export type IntentResult = {
   intent: ReplyIntent;
   /** De dónde salió la intención (para el historial): una regla exacta, el LLM o el respaldo `other`. */
-  source: "rules" | "llm" | "fallback";
+  source: "rules" | "llm" | "fallback" | "button";
   confidence?: number;
 };
 

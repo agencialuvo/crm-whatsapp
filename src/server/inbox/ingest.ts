@@ -72,6 +72,16 @@ export function contenidoEntrante(
   return { type: msg.type, text: msg.text?.body ?? null };
 }
 
+/**
+ * Paso 4 botones — el `id` del botón que tocó el cliente (`button_reply.id` o el `payload` del botón de plantilla),
+ * o null si no vino de un botón. No cambia el texto guardado: solo viaja a `onInboundReply` para resolver una espera.
+ */
+export function botonIdEntrante(msg: WebhookMessage): string | null {
+  if (msg.type === "button") return limpio(msg.button?.payload);
+  if (msg.type === "interactive") return limpio(msg.interactive?.button_reply?.id);
+  return null;
+}
+
 function limpio(valor: unknown): string | null {
   return typeof valor === "string" && valor.trim() ? valor.trim() : null;
 }
@@ -312,6 +322,7 @@ export async function processMessagesValue(value: WebhookValue): Promise<void> {
       waMessageId: msg.id,
       type: contenido.type,
       text: contenido.text,
+      buttonId: botonIdEntrante(msg),
       timestamp: msg.timestamp,
       media: mediaInputFrom(msg),
       // 018: normalizado aquí, en el adaptador del canal; la ingesta no sabe
@@ -454,6 +465,8 @@ export async function ingestInboundMessage(input: {
   waMessageId: string;
   type: string;
   text: string | null;
+  /** Paso 4 botones: id del botón tocado; solo lo usa la espera de respuesta. */
+  buttonId?: string | null;
   timestamp: string;
   media?: MediaInput | null;
   /** 014: hilo en la plataforma de origen (Zernio); null en WhatsApp. */
@@ -569,6 +582,7 @@ export async function ingestInboundMessage(input: {
     contactId: contact.id,
     text: input.text,
     messageId: message.id,
+    buttonId: input.buttonId ?? null,
   });
 
   await maybeRunAgentTurn(conversation.id, organizationId, message.id);
