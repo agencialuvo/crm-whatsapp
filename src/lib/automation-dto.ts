@@ -6,6 +6,7 @@ import {
   type SendWindow,
   type WaitLateAction,
 } from "@/lib/automation";
+import { summarizeButtons } from "@/lib/whatsapp-buttons-ui";
 import { FLOW_TRIGGER_TYPES, type FlowTriggerType } from "@/lib/automation-schemas";
 import { EXPIRY_REMINDER_DEFAULT_DAYS } from "@/lib/loyalty-expiry";
 import { matchesQuery } from "@/lib/search";
@@ -692,6 +693,7 @@ export function describeStep(
     const parts = [
       content ? `«${clip(content, 140)}»` : null,
       typeof c.templateId === "string" ? `Plantilla: ${tpl ? tpl.name : "ya no existe"}` : null,
+      summarizeButtons(c),
     ].filter((p): p is string => p !== null);
     return { title: name ?? stepLabel(step.stepType), detail: parts.join(" · ") || null };
   }

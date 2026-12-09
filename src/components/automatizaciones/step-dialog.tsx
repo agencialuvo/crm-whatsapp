@@ -34,6 +34,17 @@ import {
   WAIT_LATE_ACTIONS,
 } from "@/lib/automation";
 import { Switch } from "@/components/ui/switch";
+import { WA_BUTTONS_MAX, WA_BUTTON_BODY_MAX, WA_BUTTON_ID_MAX, WA_BUTTON_LABEL_MAX } from "@/lib/whatsapp-buttons";
+import {
+  BUTTON_PRESETS,
+  CUSTOM_PRESET,
+  applyPreset,
+  buttonsFromConfig,
+  nextButtonDraft,
+  presetOf,
+  validateButtonDrafts,
+  type ButtonDraft,
+} from "@/lib/whatsapp-buttons-ui";
 import {
   CodeJsFields,
   RuleBody,
@@ -211,6 +222,8 @@ export function StepDialog({
   const [variables, setVariables] = useState<string[]>(
     Array.isArray(c.variables) ? c.variables.filter((v): v is string => typeof v === "string") : []
   );
+  const [buttons, setButtons] = useState<ButtonDraft[]>(() => buttonsFromConfig(c.buttons));
+  const [buttonsCleared, setButtonsCleared] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -238,6 +251,12 @@ export function StepDialog({
 
   function pickTemplate(id: string) {
     setTemplateId(id);
+    // Una plantilla no lleva botones libres: se limpian, con aviso, en vez de dejarlos configurados sin efecto.
+    if (id && buttons.length > 0) {
+      setButtons([]);
+      setButtonsCleared(true);
+    }
+    if (!id) setButtonsCleared(false);
     // Elegir plantilla también resuelve «falta mensaje o plantilla».
     clear("content", "templateId", "variables");
     const t = templates.find((x) => x.id === id);
@@ -369,6 +388,9 @@ export function StepDialog({
     return {
       ...(name.trim() && { name: name.trim() }),
       ...(content.trim() && { content: content.trim() }),
+      ...(!templateId && buttons.length > 0 && {
+        buttons: buttons.map((b) => ({ id: b.id.trim(), label: b.label.trim() })),
+      }),
       ...(templateId && { templateId }),
       ...(templateId && variableCount > 0 && { variables: variables.slice(0, variableCount).map((v) => v.trim()) }),
     };
@@ -393,6 +415,13 @@ export function StepDialog({
       for (const [rel, message] of Object.entries(ruleFormErrors({ ...adv, type: ruleType }))) found[withPrefix("rule", rel)] = message;
     }
 
+    if (stepType === "send_whatsapp" && !templateId) {
+      validateButtonDrafts(buttons).forEach((e, i) => {
+        if (e.id) found[`button.${i}.id`] = e.id;
+        if (e.label) found[`button.${i}.label`] = e.label;
+      });
+    }
+
     const parsed = stepCreateSchema.safeParse({
       stepType,
       config,
@@ -408,7 +437,9 @@ export function StepDialog({
         const caseAt = issue.path[1] === "cases" && typeof issue.path[2] === "number" ? issue.path[2] : null;
         const advancedRule = stepType === "condition" && isAdvancedRuleType(ruleType) && issue.path[1] === "rule";
         const key =
-          caseAt !== null
+          stepType === "send_whatsapp" && issue.path[1] === "buttons"
+            ? "buttons"
+            : caseAt !== null
             ? issue.path[3] === "rule"
               ? withPrefix(`case.${caseAt}`, relativeRuleKey(issue.path.slice(4)))
               : `case.${caseAt}${typeof issue.path[3] === "string" ? `.${issue.path[3]}` : ""}`
@@ -1137,6 +1168,7 @@ export function StepDialog({
                 rows={4}
                 maxLength={4096}
                 placeholder="¡Hola {{name}}! Hoy es tu día…"
+                aria-describedby="step-content-count"
                 aria-invalid={!!errors.content}
                 disabled={busy}
                 onChange={(e) => {
@@ -1144,6 +1176,15 @@ export function StepDialog({
                   clear("content");
                 }}
               />
+              {buttons.length > 0 && !templateId && (
+                <p
+                  id="step-content-count"
+                  className={`text-xs ${content.trim().length > WA_BUTTON_BODY_MAX ? "font-semibold text-danger-text" : "text-text-3"}`}
+                >
+                  {content.trim().length}/{WA_BUTTON_BODY_MAX} caracteres (con botones el mensaje admite hasta{" "}
+                  {WA_BUTTON_BODY_MAX}; las variables pueden alargarlo al enviarse)
+                </p>
+              )}
             </Field>
 
             <Field
@@ -1182,6 +1223,115 @@ export function StepDialog({
                 <p className="mb-1 font-semibold">Texto de la plantilla</p>
                 <p className="whitespace-pre-wrap">{chosen.body}</p>
               </div>
+            )}
+
+            {buttonsCleared && templateId && (
+              <p role="status" className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-xs text-warning-text">
+                Se quitaron los botones: una plantilla no admite botones libres. Quita la plantilla para volver a usarlos.
+              </p>
+            )}
+
+            {!templateId && (
+              <fieldset className="space-y-3 rounded-md border bg-subtle px-3 py-3" disabled={busy}>
+                <legend className="px-1 text-sm font-medium">Botones de respuesta (opcional)</legend>
+                <p className="text-xs text-text-3">
+                  Hasta {WA_BUTTONS_MAX} botones que el cliente toca para contestar. Solo salen con la ventana de atención de
+                  24 horas abierta. Si eliges «Confirmar», «Rechazar», «Reagendar» u «Otro», un paso de «Esperar respuesta»
+                  posterior los entiende sin adivinar.
+                </p>
+                {buttons.map((b, i) => {
+                  const live = validateButtonDrafts(buttons)[i] ?? {};
+                  const preset = presetOf(b.id);
+                  // El error en vivo solo se pinta si es de duplicado o de largo; «vacío» espera al guardado.
+                  const showId = errors[`button.${i}.id`] ?? (b.id.trim() ? live.id : undefined);
+                  const showLabel = errors[`button.${i}.label`] ?? (b.label.trim() ? live.label : undefined);
+                  return (
+                    <div key={i} className="space-y-2 rounded-md border bg-surface px-3 py-2">
+                      <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-start">
+                        <Field label={`Botón ${i + 1}: texto`} htmlFor={`step-btn-label-${i}`} error={showLabel}>
+                          <Input
+                            id={`step-btn-label-${i}`}
+                            value={b.label}
+                            maxLength={WA_BUTTON_LABEL_MAX + 10}
+                            autoComplete="off"
+                            aria-invalid={!!showLabel}
+                            onChange={(e) => {
+                              const label = e.target.value;
+                              clear(`button.${i}.label`, "buttons");
+                              setButtons((prev) => prev.map((x, j) => (j === i ? { ...x, label } : x)));
+                            }}
+                          />
+                          <p
+                            className={`text-xs ${b.label.trim().length > WA_BUTTON_LABEL_MAX ? "font-semibold text-danger-text" : "text-text-3"}`}
+                          >
+                            {b.label.trim().length}/{WA_BUTTON_LABEL_MAX}
+                          </p>
+                        </Field>
+                        <Field label="Intención" htmlFor={`step-btn-preset-${i}`} error={showId}>
+                          <select
+                            id={`step-btn-preset-${i}`}
+                            className="h-10 w-full rounded-md border bg-surface px-2 text-sm"
+                            value={preset}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              clear(`button.${i}.id`, `button.${i}.label`, "buttons");
+                              setButtons((prev) => prev.map((x, j) => (j === i ? applyPreset(x, value) : x)));
+                            }}
+                          >
+                            {BUTTON_PRESETS.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                            <option value={CUSTOM_PRESET}>Identificador propio…</option>
+                          </select>
+                          {preset === CUSTOM_PRESET && (
+                            <Input
+                              aria-label={`Identificador del botón ${i + 1}`}
+                              className="mt-2"
+                              value={b.id}
+                              maxLength={WA_BUTTON_ID_MAX}
+                              placeholder="mi_boton"
+                              autoComplete="off"
+                              onChange={(e) => {
+                                const id = e.target.value;
+                                clear(`button.${i}.id`, "buttons");
+                                setButtons((prev) => prev.map((x, j) => (j === i ? { ...x, id } : x)));
+                              }}
+                            />
+                          )}
+                        </Field>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`Quitar botón ${i + 1}`}
+                          onClick={() => {
+                            clear("buttons");
+                            setButtons((prev) => prev.filter((_, j) => j !== i));
+                          }}
+                        >
+                          Quitar
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {errors.buttons && (
+                  <p role="alert" className="text-xs text-danger-text">
+                    {errors.buttons}
+                  </p>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={buttons.length >= WA_BUTTONS_MAX}
+                  onClick={() => setButtons((prev) => [...prev, nextButtonDraft(prev)])}
+                >
+                  {buttons.length >= WA_BUTTONS_MAX ? `Máximo ${WA_BUTTONS_MAX} botones` : "Agregar botón"}
+                </Button>
+              </fieldset>
             )}
 
             {chosen && variableCount > 0 && (
