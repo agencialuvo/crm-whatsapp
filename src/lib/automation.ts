@@ -2,6 +2,7 @@ import { z } from "zod";
 import { type DateVarsContext, formatDateEs, isValidISODate, resolveDateVar } from "@/lib/automation-dates";
 import type { RepurchaseRunContext } from "@/lib/salon/repurchase-reminder";
 import { addDaysISO, dayIsoInTz, zonedWallClockToUtc } from "@/lib/time/slots";
+import { WA_BUTTON_BODY_MAX, whatsappButtonsSchema } from "@/lib/whatsapp-buttons";
 
 /**
  * Motor de automatizaciones — reglas puras (sin base de datos ni red).
@@ -42,9 +43,30 @@ export const sendWhatsappConfigSchema = z
     templateId: z.string().trim().min(1).optional(),
     /** Valores de {{1}}, {{2}}… de la plantilla; admiten `{{name}}`. */
     variables: z.array(z.string().max(1024)).max(20).optional(),
+    /**
+     * Botones de respuesta rápida (1 a 3) que acompañan al texto. Es un mensaje interactivo libre: solo sale dentro
+     * de la ventana de 24 h, exige `content` y no se combina con `templateId` (los botones de una plantilla se
+     * definen al crearla en Meta). Ausente = el mensaje de siempre.
+     */
+    buttons: whatsappButtonsSchema.optional(),
   })
   .refine((c) => !!(c.content || c.templateId), {
     message: "El paso necesita un mensaje o una plantilla",
+  })
+  .superRefine((c, ctx) => {
+    if (!c.buttons) return;
+    if (c.templateId) {
+      ctx.addIssue({ code: "custom", path: ["buttons"], message: "Los botones no se combinan con una plantilla: usa solo el mensaje" });
+    }
+    if (!c.content) {
+      ctx.addIssue({ code: "custom", path: ["buttons"], message: "Los botones necesitan un mensaje de texto" });
+    } else if (c.content.length > WA_BUTTON_BODY_MAX) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["content"],
+        message: `Con botones el mensaje admite hasta ${WA_BUTTON_BODY_MAX} caracteres`,
+      });
+    }
   });
 export type SendWhatsappConfig = z.infer<typeof sendWhatsappConfigSchema>;
 
