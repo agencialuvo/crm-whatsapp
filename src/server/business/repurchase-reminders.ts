@@ -307,7 +307,7 @@ export async function launchRepurchaseReminders(
   // Ninguna plantilla puede salir con un valor vacío (Meta la rechaza entera): se avisa ANTES de enviar.
   if (deps.templateGaps) {
     const sample = buildRepurchaseRunContext({ status: "due", daysSince: 30, cycleDays: 25, cycleSource: "own", lastVisit: "2026-01-01" });
-    const gaps = await deps.templateGaps(input.organizationId, flow.id, (raw) => renderVars(raw, { name: "Cliente", repurchase: sample }));
+    const gaps = await deps.templateGaps(input.organizationId, flow.id, (raw) => renderVars(raw, { name: "Cliente", repurchase: sample, dates: { today: (input.now ?? deps.now()).toISOString().slice(0, 10) } }));
     if (gaps.length > 0) {
       throw new AutomationError(
         "missing_variable",

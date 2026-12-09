@@ -6,12 +6,14 @@ import { SearchSelect, type SearchSelectOption } from "@/components/ui/search-se
 import { AdTriggerPicker } from "@/components/automatizaciones/ad-trigger-picker";
 import { Field } from "@/components/negocio/fields";
 import { BIRTHDAY_DEFAULT_HOUR, adScopeOf, loyaltyHitoWarning, loyaltyMilestoneLabel, parseAdReferralConfig } from "@/lib/automation";
+import { EXPIRY_REMINDER_DEFAULT_DAYS } from "@/lib/loyalty-expiry";
 import { useLoyaltyMilestones } from "@/components/automatizaciones/use-loyalty-milestones";
 import {
   BIRTHDAY_OFFSETS,
   CREATABLE_TRIGGERS,
   TRIGGER_HINTS,
   hourLabel,
+  isLoyaltyRewardTrigger,
   offsetOf,
   offsetOptionLabel,
   triggerLabel,
@@ -54,7 +56,7 @@ export function TriggerInspector({
   const hour = typeof cfg.hour === "number" ? cfg.hour : BIRTHDAY_DEFAULT_HOUR;
 
   // «Premio de fidelidad»: los hitos reales del programa (null = no cargaron: queda el campo numérico).
-  const milestones = useLoyaltyMilestones(triggerType === "loyalty_reward_unlocked");
+  const milestones = useLoyaltyMilestones(isLoyaltyRewardTrigger(triggerType));
   const premio = typeof cfg.stamps === "number" ? cfg.stamps : null;
   const milestoneOptions = useMemo<SearchSelectOption[]>(() => {
     if (!milestones) return [];
@@ -130,7 +132,29 @@ export function TriggerInspector({
         </Field>
       )}
 
-      {triggerType === "loyalty_reward_unlocked" && (
+      {triggerType === "loyalty_reward_expiring" && (
+        <Field
+          label="Avisar (días antes de que venza)"
+          htmlFor="trg-days-before"
+          hint={`Vacío: ${EXPIRY_REMINDER_DEFAULT_DAYS} días. Un premio sin vigencia no vence ni avisa.`}
+        >
+          <Input
+            id="trg-days-before"
+            inputMode="numeric"
+            maxLength={2}
+            placeholder={String(EXPIRY_REMINDER_DEFAULT_DAYS)}
+            value={typeof cfg.daysBefore === "number" ? String(cfg.daysBefore) : ""}
+            onChange={(e) => {
+              const digits = e.target.value.replace(/\D/g, "");
+              const { daysBefore: _omit, ...rest } = cfg as Record<string, unknown>;
+              const next = { ...rest, ...(digits ? { daysBefore: Number(digits) } : {}) };
+              onChangeConfig(Object.keys(next).length > 0 ? next : null);
+            }}
+          />
+        </Field>
+      )}
+
+      {isLoyaltyRewardTrigger(triggerType) && (
         <Field
           label="Premio (sellos)"
           htmlFor="trg-stamps"
@@ -140,7 +164,11 @@ export function TriggerInspector({
             <SearchSelect
               id="trg-stamps"
               value={premio ? String(premio) : ""}
-              onChange={(v) => onChangeConfig(v ? { stamps: Number(v) } : null)}
+              onChange={(v) => {
+                const { stamps: _omit, ...rest } = cfg as Record<string, unknown>;
+                const next = { ...rest, ...(v ? { stamps: Number(v) } : {}) };
+                onChangeConfig(Object.keys(next).length > 0 ? next : null);
+              }}
               options={milestoneOptions}
               emptyLabel="Cualquier premio"
               searchPlaceholder="Buscar premio…"
@@ -155,7 +183,9 @@ export function TriggerInspector({
               value={typeof cfg.stamps === "number" ? String(cfg.stamps) : ""}
               onChange={(e) => {
                 const digits = e.target.value.replace(/\D/g, "");
-                onChangeConfig(digits ? { stamps: Number(digits) } : null);
+                const { stamps: _omit, ...rest } = cfg as Record<string, unknown>;
+                const next = { ...rest, ...(digits ? { stamps: Number(digits) } : {}) };
+                onChangeConfig(Object.keys(next).length > 0 ? next : null);
               }}
             />
           )}

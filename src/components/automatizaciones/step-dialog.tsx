@@ -16,6 +16,7 @@ import {
   REPLY_BRANCHES,
   WAIT_LATE_LABELS,
   conditionRuleOptions,
+  isAdvancedRuleType,
   nextPositionY,
   stepNamePlaceholder,
   offsetMinutesOf,
@@ -33,7 +34,24 @@ import {
   WAIT_LATE_ACTIONS,
 } from "@/lib/automation";
 import { Switch } from "@/components/ui/switch";
-import { CodeJsFields, SetVarFields, SwitchFields, VarEqualsFields, casesFromConfig, casesToConfig, caseErrors, type CaseForm } from "@/components/automatizaciones/step-extras";
+import {
+  CodeJsFields,
+  RuleBody,
+  SetVarFields,
+  SwitchFields,
+  VarEqualsFields,
+  casesFromConfig,
+  casesToConfig,
+  caseErrors,
+  relativeRuleKey,
+  ruleFormErrors,
+  ruleFormFromRule,
+  ruleFromForm,
+  withPrefix,
+  withRuleType,
+  type CaseForm,
+  type RuleForm,
+} from "@/components/automatizaciones/step-extras";
 import { DEFAULT_CODE_JS, stepTypeChoices } from "@/lib/automation-canvas";
 import { tagColorClass } from "@/lib/tags";
 import { avisoDeMedioEnPaso, etiquetaDeOpcion, seOfreceEnPaso } from "@/lib/medios-estado";
@@ -172,6 +190,8 @@ export function StepDialog({
   const [varValue, setVarValue] = useState(typeof c.value === "string" ? c.value : "");
   const [code, setCode] = useState(typeof c.code === "string" ? c.code : DEFAULT_CODE_JS);
   const [cases, setCases] = useState<CaseForm[]>(() => casesFromConfig(c.cases));
+  // Reglas avanzadas (combinaciones Y / O, beneficio usado, comparaciones, estado de premios): un solo formulario compartido con el Switch.
+  const [adv, setAdv] = useState<RuleForm>(() => ruleFormFromRule(rule));
   const [ifTrue, setIfTrue] = useState<string>(typeof c.ifTrue === "string" ? c.ifTrue : "continue");
   const [ifFalse, setIfFalse] = useState<string>(typeof c.ifFalse === "string" ? c.ifFalse : "stop");
   // Esperar respuesta: tiempo límite (cantidad + unidad), qué hacer en cada caso y si confirma la cita.
@@ -310,7 +330,9 @@ export function StepDialog({
       return {
         ...(name.trim() && { name: name.trim() }),
         rule:
-          ruleType === "var_equals"
+          isAdvancedRuleType(ruleType)
+            ? ruleFromForm({ ...adv, type: ruleType })
+            : ruleType === "var_equals"
             ? { type: ruleType, key: ruleVarKey.trim(), value: ruleVarValue }
             : ruleType === "booking_confirmed" ||
                 ruleType === "has_upcoming_booking" ||
@@ -367,6 +389,9 @@ export function StepDialog({
     if (stepType === "condition" && ruleType === "var_equals" && !ruleVarKey.trim()) found.varKey = "Escribe el nombre de la variable";
     if (stepType === "set_var" && !varKey.trim()) found.key = "Escribe el nombre de la variable";
     if (stepType === "switch") Object.assign(found, caseErrors(cases));
+    if (stepType === "condition" && isAdvancedRuleType(ruleType)) {
+      for (const [rel, message] of Object.entries(ruleFormErrors({ ...adv, type: ruleType }))) found[withPrefix("rule", rel)] = message;
+    }
 
     const parsed = stepCreateSchema.safeParse({
       stepType,
@@ -381,10 +406,15 @@ export function StepDialog({
         const last = issue.path[issue.path.length - 1];
         // Un error de un caso del Switch se pinta bajo ese caso (`case.<n>[.campo]`); los del conjunto, bajo la lista.
         const caseAt = issue.path[1] === "cases" && typeof issue.path[2] === "number" ? issue.path[2] : null;
+        const advancedRule = stepType === "condition" && isAdvancedRuleType(ruleType) && issue.path[1] === "rule";
         const key =
           caseAt !== null
-            ? `case.${caseAt}${typeof issue.path[3] === "string" && issue.path[3] !== "rule" ? `.${issue.path[3]}` : issue.path[4] ? `.${String(issue.path[4])}` : ""}`
-            : issue.path.length <= 1 || last === "config"
+            ? issue.path[3] === "rule"
+              ? withPrefix(`case.${caseAt}`, relativeRuleKey(issue.path.slice(4)))
+              : `case.${caseAt}${typeof issue.path[3] === "string" ? `.${issue.path[3]}` : ""}`
+            : advancedRule
+              ? withPrefix("rule", relativeRuleKey(issue.path.slice(2)))
+              : issue.path.length <= 1 || last === "config"
               ? "content"
               : String(last);
         if (!(key in found)) found[key] = issue.message;
@@ -579,6 +609,8 @@ export function StepDialog({
                 value={ruleType}
                 onChange={(v) => {
                   setRuleType(v);
+                  setAdv((a) => withRuleType(a, v));
+                  setErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== "rule" && !k.startsWith("rule."))));
                   clear("tagId", "stageId", "days", "visits", "stamps", "min", "max");
                 }}
                 options={ruleOptions}
@@ -634,6 +666,23 @@ export function StepDialog({
                 }}
                 onValue={setRuleVarValue}
                 error={errors.varKey}
+                disabled={busy}
+              />
+            )}
+            {isAdvancedRuleType(ruleType) && (
+              <RuleBody
+                id="step-rule-adv"
+                form={{ ...adv, type: ruleType }}
+                onChange={(next) => {
+                  setAdv(next);
+                  setErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== "rule" && !k.startsWith("rule."))));
+                }}
+                tagOptions={tagOptions}
+                stageOptions={stageOptions}
+                isBookingFlow={isBookingFlow}
+                errors={errors}
+                errPrefix="rule"
+                who=""
                 disabled={busy}
               />
             )}

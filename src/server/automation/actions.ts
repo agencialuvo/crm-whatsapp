@@ -1,11 +1,13 @@
 import { asc, eq, gt, isNotNull } from "drizzle-orm";
 import { birthdaysDueOn, calendarDaysBetween, type ConditionFacts } from "@/lib/automation";
 import { stampsToNextMilestone as stampsToNext } from "@/lib/loyalty";
-import { todayInTz } from "@/lib/time/slots";
+import { parseRewardUnlocks, rewardStatusOf } from "@/lib/loyalty-expiry";
+import { todayInTz, zonedWallClockToUtc } from "@/lib/time/slots";
 import { businessTimezone } from "@/server/analytics/period";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { loadContactVisitDays } from "@/server/business/visits";
+import { type BenefitKind, benefitUsedBetween, birthdayUsedInYear } from "@/server/loyalty/actions";
 import { moveLeadToStage } from "@/server/leads/stage-history";
 import { assignTag, TagError, tagIdsOfContact, unassignTag } from "@/server/tags/store";
 
@@ -72,15 +74,47 @@ export async function moveContactToStage(
   return { status: res.changed ? "moved" : "unchanged", toStageId: stageId, fromStageId: lead.stageId };
 }
 
+/** ¿Aprovechó ya cada beneficio este mes y este año (en la zona del negocio)? */
+async function loadBenefitUsage(
+  organizationId: string,
+  contactId: string,
+  today: string,
+  timezone: string
+): Promise<NonNullable<ConditionFacts["benefitUsed"]>> {
+  const db = getDb();
+  const year = Number(today.slice(0, 4));
+  const monthStart = zonedWallClockToUtc(`${today.slice(0, 7)}-01`, "00:00", timezone);
+  const yearStart = zonedWallClockToUtc(`${year}-01-01`, "00:00", timezone);
+  const nextYear = zonedWallClockToUtc(`${year + 1}-01-01`, "00:00", timezone);
+  const farFuture = new Date(Date.now() + 366 * 86_400_000);
+  const none = { month: false, year: false };
+  if (!monthStart || !yearStart || !nextYear) return { loyalty_reward: none, birthday: none };
+  const used = (benefit: BenefitKind, from: Date, to: Date) => benefitUsedBetween(db, organizationId, contactId, benefit, from, to);
+  const [rewardMonth, rewardYear, birthdayMonth, birthdayYear] = await Promise.all([
+    used("loyalty_reward", monthStart, farFuture),
+    used("loyalty_reward", yearStart, nextYear),
+    used("birthday", monthStart, farFuture),
+    // El descuento de cumpleaños es de una vez por año: se mira con la MISMA regla con que Caja lo concede.
+    birthdayUsedInYear(db, organizationId, contactId, year),
+  ]);
+  return { loyalty_reward: { month: rewardMonth, year: rewardYear }, birthday: { month: birthdayMonth, year: birthdayYear } };
+}
+
 /**
  * Los datos que una condición necesita del contacto, de AHORA (no de cuando arrancó el flujo): sus etiquetas y su
  * etapa y, para las jugadas de cumpleaños, asistencia y fidelización, si tiene una cita próxima, hace cuántos días vino
  * por última vez (días de calendario del negocio; visita = venta cobrada o cita realizada), cuántos sellos tiene y si hoy cumple años (en la zona horaria del negocio).
  */
+export type ContactFactsOptions = {
+  /** Calcula también `benefitUsed` (dos consultas más): solo si alguna regla del paso lo pide. */
+  benefits?: boolean;
+};
+
 export async function contactFacts(
   organizationId: string,
   contactId: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  opts: ContactFactsOptions = {}
 ): Promise<
   Pick<
     ConditionFacts,
@@ -94,6 +128,9 @@ export async function contactFacts(
     | "stamps"
     | "stampsToNextMilestone"
     | "birthdayToday"
+    | "today"
+    | "rewardStatus"
+    | "benefitUsed"
   >
 > {
   const db = getDb();
@@ -113,7 +150,7 @@ export async function contactFacts(
     // Alguna cita futura ya confirmada (no tiene por qué ser la más cercana).
     db.select({ id: b.id }).from(b).where(real(eq(b.status, "agendada"), gt(b.scheduledAt, now), isNotNull(b.confirmedAt))).limit(1),
     db
-      .select({ stamps: card.currentStamps })
+      .select({ stamps: card.currentStamps, unlocks: card.rewardUnlocks })
       .from(card)
       .where(scoped(card.organizationId, organizationId, eq(card.contactId, contactId)))
       .limit(1),
@@ -136,7 +173,18 @@ export async function contactFacts(
   // Visitas: la definición única del negocio (venta cobrada o cita realizada, día local, sin Laboratorio), la misma del Panel.
   const visitDays = await loadContactVisitDays(organizationId, contactId, timezone, now);
   const lastVisitDay = visitDays.length ? visitDays[visitDays.length - 1]!.day : null;
+  const stampsNow = stampsRow[0]?.stamps ?? 0;
+  // Premios alcanzados hoy y si siguen vigentes (la vigencia se compara por DÍA del negocio, ver `lib/loyalty-expiry.ts`).
+  const milestones = program[0]?.milestones ?? [];
+  const reward = rewardStatusOf({
+    reachedStamps: milestones.filter((m) => m.stamps <= stampsNow).map((m) => m.stamps),
+    unlocks: parseRewardUnlocks(stampsRow[0]?.unlocks),
+    today,
+  });
   return {
+    today,
+    rewardStatus: reward.status,
+    ...(opts.benefits ? { benefitUsed: await loadBenefitUsage(organizationId, contactId, today, timezone) } : {}),
     tagIds,
     stageId: lead[0]?.stageId ?? null,
     hasUpcomingBooking: upcoming.length > 0,

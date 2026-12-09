@@ -7,6 +7,7 @@ import {
   type WaitLateAction,
 } from "@/lib/automation";
 import { FLOW_TRIGGER_TYPES, type FlowTriggerType } from "@/lib/automation-schemas";
+import { EXPIRY_REMINDER_DEFAULT_DAYS } from "@/lib/loyalty-expiry";
 import { matchesQuery } from "@/lib/search";
 import { nodeTitle, pathLabel, type PickerNode } from "@/lib/ad-picker";
 import { adScopeOf, parseAdReferralConfig, type AdReferralConfig } from "@/lib/automation";
@@ -75,6 +76,8 @@ export const TRIGGER_LABELS: Record<string, string> = {
   ad_referral: "Llegó de un anuncio",
   loyalty_reward_unlocked: "Premio de fidelidad",
   loyalty_stamp_earned: "Sello ganado",
+  loyalty_reward_redeemed: "Premio canjeado",
+  loyalty_reward_expiring: "Premio por vencer",
 };
 
 /**
@@ -106,6 +109,10 @@ export const TRIGGER_HINTS: Record<(typeof CREATABLE_TRIGGERS)[number], string> 
     "Se activa cuando un cliente completa los sellos de un premio de su tarjeta de fidelidad. Puedes acotarlo a un premio.",
   loyalty_stamp_earned:
     "Se activa con CADA sello que gana un cliente en Caja, llegue o no a un premio. Puedes acotarlo a un número exacto de sellos o a «N o más», y usar {{sellos}}, {{faltan}} y {{proximo_premio}} en los mensajes.",
+  loyalty_reward_redeemed:
+    "Se activa cuando un cliente canjea un premio de su tarjeta (en Caja o a mano). Una vez por canje; si la venta del canje se anula, lo que quedaba pendiente se cancela. Puedes acotarlo a un premio y usar {{premio}} y {{descuento}} en los mensajes. Ideal para agradecer o invitar a volver.",
+  loyalty_reward_expiring:
+    "Avisa unos días antes de que venza un premio con vigencia (la defines por premio en Ajustes → Fidelización). Una vez por premio, nunca el mismo día en que se ganó, y no avisa si ya se canjeó. Usa {{premio}}, {{vence}} y {{dias_para_vencer}} en los mensajes.",
 };
 
 export const triggerLabel = (type: string): string => TRIGGER_LABELS[type] ?? type;
@@ -216,6 +223,15 @@ export function describeTrigger(
     case "loyalty_reward_unlocked": {
       const stamps = config?.stamps;
       return typeof stamps === "number" ? `Cuando un cliente completa el premio de ${stamps} sellos` : "Cuando un cliente desbloquea un premio de fidelidad";
+    }
+    case "loyalty_reward_redeemed": {
+      const stamps = config?.stamps;
+      return typeof stamps === "number" ? `Cuando un cliente canjea el premio de ${stamps} sellos` : "Cuando un cliente canjea un premio de fidelidad";
+    }
+    case "loyalty_reward_expiring": {
+      const d = typeof config?.daysBefore === "number" ? config.daysBefore : EXPIRY_REMINDER_DEFAULT_DAYS;
+      const stamps = config?.stamps;
+      return `${d} ${d === 1 ? "día" : "días"} antes de que venza ${typeof stamps === "number" ? `el premio de ${stamps} sellos` : "un premio de fidelidad"}`;
     }
     default:
       return triggerLabel(type);
@@ -372,6 +388,39 @@ export const CONDITION_RULE_LABELS: Record<ConditionRuleType, string> = {
   loyalty_milestone_is: "El premio que activó el flujo es el del sello X",
   birthday_today: "Hoy es su cumpleaños",
   var_equals: "Una variable del flujo vale…",
+  benefit_used: "Ya aprovechó un beneficio este mes o este año",
+  var_compare: "Una variable del flujo se compara con un valor o una fecha",
+  metric_compare: "Un dato del contacto se compara con un número",
+  reward_status: "Estado de sus premios (vigente, vencido…)",
+  all_of: "Se cumplen todas estas reglas (Y)",
+  any_of: "Se cumple al menos una de estas reglas (O)",
+};
+
+/** Cómo se leen los operadores de comparación, en el selector y en el resumen. */
+export const OP_LABELS: Record<string, string> = {
+  eq: "es igual a",
+  neq: "es distinto de",
+  gt: "es mayor que",
+  gte: "es mayor o igual que",
+  lt: "es menor que",
+  lte: "es menor o igual que",
+};
+export const METRIC_LABELS: Record<string, string> = {
+  stamps: "Sus sellos",
+  visits: "Sus visitas",
+  days_since_last_visit: "Los días desde su última visita",
+  days_to_next_booking: "Los días hasta su próxima cita",
+  stamps_remaining: "Los sellos que le faltan para su próximo premio",
+};
+export const BENEFIT_LABELS: Record<string, string> = {
+  loyalty_reward: "Un premio de su tarjeta",
+  birthday: "El descuento de cumpleaños",
+};
+export const PERIOD_LABELS: Record<string, string> = { month: "Este mes", year: "Este año" };
+export const REWARD_STATUS_LABELS: Record<string, string> = {
+  none: "No tiene ningún premio alcanzado",
+  valid: "Tiene un premio vigente",
+  expired: "Sus premios están vencidos",
 };
 
 /**
@@ -392,19 +441,41 @@ export const CONDITION_RULE_GROUPS: { label: string; rules: readonly ConditionRu
       "booking_confirmed",
     ],
   },
-  { label: "Fidelización", rules: ["stamps_gte", "stamps_between", "stamps_remaining_lte", "loyalty_milestone_is"] },
-  { label: "Contacto", rules: ["tag_has", "tag_missing", "stage_is", "birthday_today"] },
-  { label: "Datos del flujo", rules: ["var_equals"] },
+  {
+    label: "Fidelización",
+    rules: ["stamps_gte", "stamps_between", "stamps_remaining_lte", "loyalty_milestone_is", "reward_status", "benefit_used"],
+  },
+  { label: "Contacto", rules: ["tag_has", "tag_missing", "stage_is", "birthday_today", "metric_compare"] },
+  { label: "Datos del flujo", rules: ["var_equals", "var_compare"] },
+  { label: "Combinar reglas", rules: ["all_of", "any_of"] },
 ];
+
+/** Las reglas que se editan con el formulario compartido nuevo (combinaciones, beneficio usado, comparaciones, premios). */
+export const ADVANCED_RULE_TYPES = ["benefit_used", "var_compare", "metric_compare", "reward_status", "all_of", "any_of"] as const;
+export const isAdvancedRuleType = (t: string): boolean => (ADVANCED_RULE_TYPES as readonly string[]).includes(t);
+
+/** Los disparadores que se acotan a un premio del programa (`stamps`): desbloqueado, canjeado y por vencer. */
+export const isLoyaltyRewardTrigger = (t: string | null | undefined): boolean =>
+  t === "loyalty_reward_unlocked" || t === "loyalty_reward_redeemed" || t === "loyalty_reward_expiring";
+
+/** Las combinaciones Y / O: llevan de 2 a 8 reglas simples (nunca otra combinación). */
+export const COMPOUND_RULE_TYPES = ["all_of", "any_of"] as const;
+export const isCompoundRuleType = (t: string): t is (typeof COMPOUND_RULE_TYPES)[number] => t === "all_of" || t === "any_of";
 
 /**
  * Las opciones del selector de regla, agrupadas. `booking_confirmed` solo se ofrece en un flujo que empieza con una cita
  * (`isBookingFlow`), salvo que sea la regla que ya tiene el bloque (`keep`): una configuración existente se conserva.
+ * `leafOnly` quita las combinaciones (las reglas DENTRO de una combinación no se anidan).
  */
-export function conditionRuleOptions(isBookingFlow: boolean, keep?: string): { value: ConditionRuleType; label: string; group: string }[] {
+export function conditionRuleOptions(
+  isBookingFlow: boolean,
+  keep?: string,
+  opts: { leafOnly?: boolean } = {}
+): { value: ConditionRuleType; label: string; group: string }[] {
   return CONDITION_RULE_GROUPS.flatMap((g) =>
     g.rules
       .filter((r) => isBookingFlow || r !== "booking_confirmed" || r === keep)
+      .filter((r) => !opts.leafOnly || !isCompoundRuleType(r))
       .map((r) => ({ value: r, label: CONDITION_RULE_LABELS[r], group: g.label }))
   );
 }
@@ -505,6 +576,30 @@ export function describeRule(rule: ConditionRule | Record<string, unknown> | nul
     case "var_equals": {
       const v = r as { key?: string; value?: string };
       return v.key ? `La variable «${v.key}» vale «${v.value ?? ""}»` : "Variable del flujo (sin configurar)";
+    }
+    case "all_of":
+    case "any_of": {
+      const list = (rule as { rules?: unknown }).rules;
+      if (!Array.isArray(list) || list.length === 0) return "Combinación de reglas (sin configurar)";
+      const parts = list.map((x) => describeRule(x as Record<string, unknown>, refs));
+      return `${r.type === "all_of" ? "Se cumplen todas" : "Se cumple al menos una"}: ${parts.join(r.type === "all_of" ? " y " : " o ")}`;
+    }
+    case "benefit_used": {
+      const b = r as { benefit?: string; period?: string };
+      const what = b.benefit === "birthday" ? "el descuento de cumpleaños" : "un premio de su tarjeta";
+      return `Ya aprovechó ${what} ${b.period === "month" ? "este mes" : "este año"}`;
+    }
+    case "var_compare": {
+      const v = r as { key?: string; op?: string; value?: string };
+      return v.key ? `La variable «${v.key}» ${OP_LABELS[v.op ?? ""] ?? "vale"} «${v.value ?? ""}»` : "Comparar una variable (sin configurar)";
+    }
+    case "metric_compare": {
+      const m = r as { metric?: string; op?: string; value?: number };
+      return m.metric ? `${METRIC_LABELS[m.metric] ?? m.metric} ${OP_LABELS[m.op ?? ""] ?? "es"} ${m.value ?? ""}` : "Comparar un dato del contacto (sin configurar)";
+    }
+    case "reward_status": {
+      const st = (r as { status?: string }).status;
+      return st === "valid" ? "Tiene un premio vigente" : st === "expired" ? "Sus premios están vencidos" : "No tiene ningún premio alcanzado";
     }
     default:
       return "Condición sin configurar";

@@ -17,8 +17,12 @@ import {
   type BirthdayCampaignInput,
   type LoyaltySettingsInput,
 } from "@/lib/loyalty";
+import { parseRewardUnlocks, withoutUnlocked, withUnlocked } from "@/lib/loyalty-expiry";
 import { normalizeMx } from "@/lib/meta/client";
-import { onLoyaltyRewardUnlocked, onLoyaltyStampEarned } from "@/server/automation/triggers";
+import { todayInTz } from "@/lib/time/slots";
+import { businessTimezone } from "@/server/analytics/period";
+import { cancelRunsByDedupeKey, loyaltyRedeemKeys, loyaltyTransactionKeys } from "@/server/automation/cancel-by-key";
+import { onLoyaltyRewardRedeemed, onLoyaltyRewardUnlocked, onLoyaltyStampEarned } from "@/server/automation/triggers";
 import { SalonError } from "@/server/business/http";
 
 /**
@@ -192,6 +196,53 @@ export async function birthdayUsedInYear(
     )
     .limit(1);
   return !!byTx;
+}
+
+/** Marca que `reverseSaleRedemption` añade a las notas de un canje anulado: ese canje no cuenta como beneficio usado. */
+export const REDEMPTION_VOIDED_MARK = " [anulado]";
+
+export type BenefitKind = "loyalty_reward" | "birthday";
+
+/**
+ * ¿Aprovechó el cliente ese beneficio entre `from` (incluido) y `to` (excluido)?
+ * - `loyalty_reward`: canjeó un premio de la tarjeta (un canje de una venta anulada no cuenta).
+ * - `birthday`: una venta con el descuento de cumpleaños aplicado.
+ * Los límites los pone quien llama (el mes o el año en la zona del negocio). Todo por `scoped()`.
+ */
+export async function benefitUsedBetween(
+  db: DbExecutor,
+  organizationId: string,
+  contactId: string,
+  benefit: BenefitKind,
+  from: Date,
+  to: Date
+): Promise<boolean> {
+  if (benefit === "birthday") {
+    const sale = schema.serviceSale;
+    const [row] = await db
+      .select({ id: sale.id })
+      .from(sale)
+      .where(scoped(sale.organizationId, organizationId, eq(sale.contactId, contactId), eq(sale.birthdayDiscount, true), gte(sale.createdAt, from), lt(sale.createdAt, to)))
+      .limit(1);
+    return !!row;
+  }
+  const [row] = await db
+    .select({ id: txT.id })
+    .from(txT)
+    .innerJoin(cardT, eq(cardT.id, txT.cardId))
+    .where(
+      scoped(
+        txT.organizationId,
+        organizationId,
+        eq(cardT.contactId, contactId),
+        eq(txT.type, "redeemed"),
+        gte(txT.createdAt, from),
+        lt(txT.createdAt, to),
+        sql`coalesce(${txT.notes}, '') not like ${"%" + REDEMPTION_VOIDED_MARK.trim() + "%"}`
+      )
+    )
+    .limit(1);
+  return !!row;
 }
 
 /**
@@ -507,12 +558,23 @@ export async function registerLoyaltyTransaction(
       .returning();
     if (!transaction) throw new SalonError("loyalty_tx_failed", 409, "No se pudo registrar el movimiento");
 
+    let finalCard: CustomerLoyaltyCard = updated;
     const progress = milestoneProgress(milestones, updated.currentStamps);
     // Desbloqueado = hito cruzado hacia arriba por esta transacción (un canje solo resta).
     const before = updated.currentStamps - delta;
     const unlocked = delta > 0 ? milestones.filter((m) => m.stamps > before && m.stamps <= updated.currentStamps) : [];
+
+    // Vigencia: al desbloquear se anota cuándo y hasta qué día vale (en la zona del negocio); al canjear se quita el registro.
+    // El UPDATE de sellos de arriba ya tomó el candado de la fila, así que leer-y-escribir aquí no pierde nada.
+    if (unlocked.length > 0 || redeemedMilestone) {
+      let unlocks = parseRewardUnlocks(finalCard.rewardUnlocks);
+      if (unlocked.length > 0) unlocks = withUnlocked(unlocks, unlocked, now, todayInTz(now, await businessTimezone(organizationId)));
+      if (redeemedMilestone) unlocks = withoutUnlocked(unlocks, redeemedMilestone.stamps);
+      const [withUnlocks] = await tx.update(cardT).set({ rewardUnlocks: unlocks }).where(mine).returning();
+      if (withUnlocks) finalCard = withUnlocks;
+    }
     return {
-      card: updated,
+      card: finalCard,
       transaction,
       rewardReady: progress.best !== null,
       rewardJustUnlocked: unlocked.length > 0,
@@ -531,6 +593,21 @@ export async function registerLoyaltyTransaction(
  * ella—: ningún mensaje puede salir por un sello que luego se deshace. Nunca lanza.
  */
 export async function announceLoyaltyUnlock(r: RegisterLoyaltyTransactionResult): Promise<void> {
+  // Un canje avisa a los flujos `loyalty_reward_redeemed` (Caja y a mano pasan por aquí; la regularización no, a propósito).
+  if (r.transaction.type === "redeemed" && r.redeemed) {
+    try {
+      await onLoyaltyRewardRedeemed({
+        organizationId: r.card.organizationId,
+        contactId: r.card.contactId,
+        transactionId: r.transaction.id,
+        currentStamps: r.card.currentStamps,
+        redeemed: r.redeemed,
+      });
+    } catch (err) {
+      console.error("[loyalty] no se pudo avisar a las automatizaciones del canje", err);
+    }
+    return;
+  }
   // Cada sello ganado (`earned`) avisa a los flujos `loyalty_stamp_earned`, cruce o no un premio. Solo el sello de una venta:
   // un ajuste manual o un canje no «ganan» un sello, y la constancia de cumpleaños no suma. Va antes que el premio para que
   // «¡Un sello más!» salga antes que «¡Ganaste tu premio!» cuando el mismo sello cruza un hito.
@@ -557,6 +634,9 @@ export async function announceLoyaltyUnlock(r: RegisterLoyaltyTransactionResult)
       transactionId: r.transaction.id,
       currentStamps: r.card.currentStamps,
       unlocked: r.unlocked,
+      expiresOnByStamps: Object.fromEntries(
+        Object.entries(parseRewardUnlocks(r.card.rewardUnlocks)).map(([k, v]) => [Number(k), v.expiresOn])
+      ),
     });
   } catch (err) {
     console.error("[loyalty] no se pudo avisar a las automatizaciones del premio", err);
@@ -752,11 +832,13 @@ export async function reverseSaleRedemption(
   saleId: string
 ): Promise<void> {
   const [redeemed] = await tx
-    .select({ cardId: txT.cardId, stampsChange: txT.stampsChange })
+    .select({ id: txT.id, cardId: txT.cardId, stampsChange: txT.stampsChange })
     .from(txT)
     .where(scoped(txT.organizationId, organizationId, eq(txT.saleId, saleId), eq(txT.type, "redeemed")))
     .limit(1);
   if (!redeemed) return;
+  // El mensaje de «canjeaste tu premio» que quedaba por salir ya no tiene de qué hablar: se cancela en la misma transacción.
+  await cancelRunsByDedupeKey(tx, organizationId, "sale_redemption_reversed", loyaltyRedeemKeys(redeemed.id));
   const back = Math.abs(redeemed.stampsChange);
   await tx
     .update(cardT)
@@ -775,6 +857,11 @@ export async function reverseSaleRedemption(
     stampsChange: back,
     notes: "Venta anulada: se devuelven los sellos del canje",
   });
+  // El canje original se conserva en el historial, pero ya no cuenta como «beneficio usado» (ver `benefitUsedBetween`).
+  await tx
+    .update(txT)
+    .set({ notes: sql`coalesce(${txT.notes}, '') || ${REDEMPTION_VOIDED_MARK}` })
+    .where(scoped(txT.organizationId, organizationId, eq(txT.saleId, saleId), eq(txT.type, "redeemed")));
 }
 
 /**
@@ -788,11 +875,13 @@ export async function reverseSaleStamp(
   saleId: string
 ): Promise<void> {
   const [earned] = await tx
-    .select({ cardId: txT.cardId })
+    .select({ id: txT.id, cardId: txT.cardId })
     .from(txT)
     .where(scoped(txT.organizationId, organizationId, eq(txT.saleId, saleId), eq(txT.type, "earned")))
     .limit(1);
   if (!earned) return;
+  // El mensaje del sello (o del premio) que quedaba por salir ya no tiene de qué hablar: se cancela en la misma transacción.
+  await cancelRunsByDedupeKey(tx, organizationId, "sale_stamp_reversed", loyaltyTransactionKeys(earned.id));
   // Ese sello ya no es de esta venta: se desvincula para no revertirlo dos veces ni darlo por vigente.
   await tx
     .update(txT)

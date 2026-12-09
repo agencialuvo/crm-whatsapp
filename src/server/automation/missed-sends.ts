@@ -280,6 +280,7 @@ async function build(organizationId: string, opts: { flowId?: string; now: Date 
     const render = (raw: string) =>
       renderVars(raw, {
         name: contact.name,
+        dates: { today },
         servicio,
         vars: readVars(context),
         loyalty: readLoyaltyContext(context),

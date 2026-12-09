@@ -6,6 +6,8 @@ import * as queue from "@/server/automation/queue";
 import { applyTag, contactFacts, moveContactToStage } from "@/server/automation/actions";
 import { runFailureAlerts } from "@/server/automation/failure-alerts";
 import { runBirthdayTrigger } from "@/server/automation/triggers";
+import { runExpiryReminders } from "@/server/automation/expiry-reminders";
+import { reconcileRedemptions } from "@/server/automation/loyalty-reconcile";
 import { runBirthdayMonitor } from "@/server/business/birthday-monitor";
 import { runRepurchaseAuto } from "@/server/business/repurchase-reminders";
 import { sweepExpenseRecurrences } from "@/server/business/expense-recurrence";
@@ -146,6 +148,12 @@ export async function tickTriggers(now: Date = new Date()): Promise<void> {
     if (run.enqueued > 0) {
       console.log(`[automatizaciones] cumpleaños: ${run.enqueued} saludo(s) en cola`);
     }
+    // Premios con vigencia que están por vencer: un aviso por premio y vencimiento (idempotente por llave).
+    const expiring = await runExpiryReminders(now);
+    if (expiring.enqueued > 0) console.log(`[automatizaciones] vencimiento de premios: ${expiring.enqueued} aviso(s) en cola`);
+    // Canjes cuyo aviso pudo perderse entre el commit y la emisión (idempotente por la llave del evento).
+    const reconciled = await reconcileRedemptions(now);
+    if (reconciled.enqueued > 0) console.log(`[automatizaciones] canjes reconciliados: ${reconciled.enqueued} en cola`);
     // Envíos que fallaron en cualquier flujo: un aviso por flujo y día en la campanita.
     const failed = await runFailureAlerts(now);
     if (failed.alerts > 0) console.log(`[automatizaciones] ${failed.alerts} aviso(s) de envíos fallidos`);

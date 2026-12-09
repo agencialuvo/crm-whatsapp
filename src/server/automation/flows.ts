@@ -25,6 +25,8 @@ import { resolveOption } from "@/server/automation/ad-options";
 import { AutomationError } from "@/server/automation/http";
 import { syncEdges } from "@/server/automation/graph";
 import { existingTagIds } from "@/server/tags/store";
+import { activeFlowLimitOf, canActivateFlow, flowLimitMessage } from "@/lib/plan-limits";
+import { getOrganizationContext } from "@/server/business/organization-context";
 
 /**
  * Automatizaciones — gestión de flujos y pasos (lo que usan las rutas de `/api/automations`).
@@ -345,6 +347,18 @@ export async function updateFlow(organizationId: string, id: string, patch: Flow
     // Encender un flujo vacío no hace nada y confunde: se pide al menos un paso.
     if (patch.active && !flow.active && (await countSteps(organizationId, id)) === 0) {
       throw new AutomationError("flow_without_steps", 409, "Agrega al menos un paso antes de encender el flujo");
+    }
+    // Límite del plan: cuántos flujos pueden estar encendidos a la vez (sin límite si el plan no lo fija).
+    if (patch.active && !flow.active) {
+      const limit = activeFlowLimitOf((await getOrganizationContext(organizationId))?.plan.features);
+      if (limit !== null) {
+        const f = schema.automationFlow;
+        const [{ n } = { n: 0 }] = await getDb()
+          .select({ n: sql<number>`count(*)::int` })
+          .from(f)
+          .where(scoped(f.organizationId, organizationId, eq(f.active, true)));
+        if (!canActivateFlow(limit, n)) throw new AutomationError("plan_flow_limit", 409, flowLimitMessage(limit));
+      }
     }
     // Ni plantillas sin aprobar ni variables que saldrían vacías: WhatsApp rechazaría el envío cliente por cliente.
     if (patch.active && !flow.active) {

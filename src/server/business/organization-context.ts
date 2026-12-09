@@ -13,6 +13,7 @@ export type OrganizationContext = {
     features: {
       maxStaff?: number;
       maxMonthlyAiTurns?: number;
+      maxActiveFlows?: number;
       channels: ("whatsapp" | "instagram" | "messenger" | "tiktok")[];
       modules: ("agenda" | "salon" | "atribucion" | "loyalty" | "finances")[];
     };

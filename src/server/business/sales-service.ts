@@ -33,6 +33,7 @@ import { SalonError, isPgError, UNIQUE_VIOLATION } from "@/server/business/http"
 import { catalogStaffMaps, staffGivesItem } from "@/server/business/catalog-staff";
 import { groupedServiceIdSql, serviceNameSql } from "@/server/business/service-label-sql";
 import { serviceDisplayName } from "@/lib/salon/service-label";
+import { cancelRunsForSale } from "@/server/automation/cancel-by-key";
 import { onBookingCompleted, onSaleCompleted } from "@/server/automation/triggers";
 import { publish } from "@/server/events/bus";
 import { advanceLeadForContact } from "@/server/leads/auto-stage";
@@ -332,6 +333,8 @@ export async function registerServiceSale(
 
   // Premios que el sello de esta venta desbloquea: se avisan a las automatizaciones DESPUÉS del commit.
   let unlockedByStamp: RegisterLoyaltyTransactionResult | null = null;
+  // El canje de un premio en esta venta: se avisa a los flujos `loyalty_reward_redeemed` tras el commit.
+  let redeemedInSale: RegisterLoyaltyTransactionResult | null = null;
   // La cita que ESTE cobro pasó a «realizada» (null si no había cita o ya no estaba agendada): se avisa tras el commit.
   let completedBooking: { id: string; contactId: string | null; scheduledAt: Date } | null = null;
   const result = await db.transaction(async (tx) => {
@@ -605,6 +608,7 @@ export async function registerServiceSale(
         milestoneStamps: input.redeemMilestoneStamps,
         items: lines,
       });
+      redeemedInSale = redeemed;
       loyalty = {
         type: "redeemed",
         currentStamps: redeemed.card.currentStamps,
@@ -683,6 +687,7 @@ export async function registerServiceSale(
 
   // Ya con la venta confirmada: un premio desbloqueado por su sello puede arrancar un flujo (`loyalty_reward_unlocked`).
   if (unlockedByStamp) await announceLoyaltyUnlock(unlockedByStamp);
+  if (redeemedInSale) await announceLoyaltyUnlock(redeemedInSale);
 
   // Automatizaciones (nunca lanzan, todas tras el commit): la cita que este cobro cerró arranca «Cita realizada» y la venta
   // arranca «Venta cobrada», con o sin tarjeta de fidelidad. Cada una tiene su llave de idempotencia (por cita / por venta).
@@ -1243,7 +1248,12 @@ export async function updateSale(
       nextCustomerName,
       nextAt
     );
-    if (JSON.stringify(beforeSnap) === JSON.stringify(afterSnap)) return { id, changed: false };
+    // El snapshot compara el NOMBRE del cliente: dos contactos con el mismo nombre se verían iguales. El cambio de
+    // cliente se decide por el id.
+    const contactChanged = nextContactId !== current.contactId;
+    if (!contactChanged && JSON.stringify(beforeSnap) === JSON.stringify(afterSnap)) {
+      return { id, changed: false };
+    }
 
     const [actor] = await tx
       .select({ name: schema.user.name, email: schema.user.email })
@@ -1311,6 +1321,11 @@ export async function updateSale(
         if (r.transaction.type === "earned" || r.rewardJustUnlocked) unlockedByEdit.push(r);
       },
     });
+    // Cambió el cliente: la ejecución de «venta cobrada» del cliente ANTERIOR ya no corresponde (el nuevo no la recibe
+    // por una edición: el motor solo dispara al cobrar).
+    if (current.contactId && current.contactId !== nextContactId) {
+      await cancelRunsForSale(tx, organizationId, id, "sale_contact_changed", { contactId: current.contactId });
+    }
     await tx.insert(schema.serviceSaleEdit).values({
       id: newId("serviceSaleEdit"),
       organizationId,
@@ -1345,6 +1360,8 @@ export async function deleteSale(organizationId: string, id: string): Promise<vo
     // Su sello de fidelidad se retira en la misma transacción (antes de borrar la venta).
     await reverseSaleStamp(tx, organizationId, id);
     await reverseSaleRedemption(tx, organizationId, id);
+    // La venta deja de existir: lo que nació de ella y seguía pendiente (p. ej. un «gracias» tras una espera) no sale.
+    await cancelRunsForSale(tx, organizationId, id, "sale_voided");
     const rows = await tx
       .delete(schema.serviceSale)
       .where(

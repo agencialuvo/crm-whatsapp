@@ -202,7 +202,7 @@ export async function launchBirthdayRescue(
   // Caja; si el descuento no está encendido, se avisa ANTES de enviar en vez de fallar cliente por cliente.
   if (deps.templateGaps) {
     const sample = buildBirthdayRunContext({ today, birthdayDay: Number(today.slice(8, 10)), benefit, percent });
-    const gaps = await deps.templateGaps(input.organizationId, flow.id, (raw) => renderVars(raw, { name: "Cliente", birthday: sample }));
+    const gaps = await deps.templateGaps(input.organizationId, flow.id, (raw) => renderVars(raw, { name: "Cliente", birthday: sample, dates: { today } }));
     if (gaps.length > 0) {
       const usesDiscount = gaps.some((g) => g.gaps.some((x) => x.source && /descuento/i.test(x.source)));
       throw new AutomationError(

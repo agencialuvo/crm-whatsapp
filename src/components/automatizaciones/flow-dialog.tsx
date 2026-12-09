@@ -8,6 +8,7 @@ import { apiFetch, describeError } from "@/components/negocio/api";
 import { Field } from "@/components/negocio/fields";
 import { Modal, ModalFooter } from "@/components/negocio/modal";
 import { BIRTHDAY_DEFAULT_HOUR, adScopeOf, loyaltyHitoWarning, loyaltyMilestoneLabel, parseAdReferralConfig, type AdReferralConfig } from "@/lib/automation";
+import { EXPIRY_REMINDER_DEFAULT_DAYS } from "@/lib/loyalty-expiry";
 import { useLoyaltyMilestones } from "@/components/automatizaciones/use-loyalty-milestones";
 import { AdTriggerPicker } from "@/components/automatizaciones/ad-trigger-picker";
 import {
@@ -21,6 +22,7 @@ import {
   BIRTHDAY_OFFSETS,
   TRIGGER_HINTS,
   hourLabel,
+  isLoyaltyRewardTrigger,
   offsetOf,
   offsetOptionLabel,
   triggerLabel,
@@ -75,6 +77,8 @@ export function FlowDialog({
   const [tagId, setTagId] = useState(typeof flow?.triggerConfig?.tagId === "string" ? flow.triggerConfig.tagId : "");
   const [stamps, setStamps] = useState(typeof flow?.triggerConfig?.stamps === "number" ? String(flow.triggerConfig.stamps) : "");
   // `loyalty_stamp_earned`: «N o más» (el exacto usa `stamps`, igual que el premio).
+  // `loyalty_reward_expiring`: cuántos días antes del vencimiento avisa (vacío = 3).
+  const [daysBefore, setDaysBefore] = useState(typeof flow?.triggerConfig?.daysBefore === "number" ? String(flow.triggerConfig.daysBefore) : "");
   const [minStamps, setMinStamps] = useState(typeof flow?.triggerConfig?.minStamps === "number" ? String(flow.triggerConfig.minStamps) : "");
   // 047 — A qué anuncio reacciona: cualquiera, uno, un conjunto o una campaña (solo IDs; los nombres salen del catálogo).
   const [adCfg, setAdCfg] = useState<AdReferralConfig>(() => parseAdReferralConfig(flow?.triggerConfig ?? null));
@@ -102,7 +106,7 @@ export function FlowDialog({
   const tagOptions = useMemo<SearchSelectOption[]>(() => tags.map((t) => ({ value: t.id, label: t.name })), [tags]);
 
   // «Premio de fidelidad»: los hitos reales del programa (null = no se pudieron cargar: queda el campo numérico de siempre).
-  const milestones = useLoyaltyMilestones(triggerType === "loyalty_reward_unlocked");
+  const milestones = useLoyaltyMilestones(isLoyaltyRewardTrigger(triggerType));
   const milestoneOptions = useMemo<SearchSelectOption[]>(() => {
     if (!milestones) return [];
     const opts = milestones.map((m) => ({ value: String(m.stamps), label: loyaltyMilestoneLabel(m) }));
@@ -118,7 +122,10 @@ export function FlowDialog({
     if (triggerType === "stage_changed" && stageId) return { toStageId: stageId };
     if (triggerType === "ad_referral" && adScopeOf(adCfg).level !== "any") return { ...adCfg };
     if (triggerType === "tag_added" && tagId) return { tagId };
-    if (triggerType === "loyalty_reward_unlocked" && stamps.trim()) return { stamps: Number(stamps) };
+    if ((triggerType === "loyalty_reward_unlocked" || triggerType === "loyalty_reward_redeemed") && stamps.trim()) return { stamps: Number(stamps) };
+    if (triggerType === "loyalty_reward_expiring" && (stamps.trim() || daysBefore.trim())) {
+      return { ...(stamps.trim() && { stamps: Number(stamps) }), ...(daysBefore.trim() && { daysBefore: Number(daysBefore) }) };
+    }
     if (triggerType === "loyalty_stamp_earned" && (stamps.trim() || minStamps.trim())) {
       return { ...(stamps.trim() && { stamps: Number(stamps) }), ...(minStamps.trim() && { minStamps: Number(minStamps) }) };
     }
@@ -378,7 +385,29 @@ export function FlowDialog({
           </div>
         )}
 
-        {triggerType === "loyalty_reward_unlocked" && (
+        {triggerType === "loyalty_reward_expiring" && (
+          <Field
+            label="Avisar (días antes de que venza)"
+            htmlFor="flow-days-before"
+            error={errors.triggerConfig}
+            hint={`Vacío: ${EXPIRY_REMINDER_DEFAULT_DAYS} días. La vigencia de cada premio se define en Ajustes → Fidelización; un premio sin vigencia no vence ni avisa.`}
+          >
+            <Input
+              id="flow-days-before"
+              inputMode="numeric"
+              value={daysBefore}
+              maxLength={2}
+              placeholder={String(EXPIRY_REMINDER_DEFAULT_DAYS)}
+              disabled={busy}
+              onChange={(e) => {
+                setDaysBefore(e.target.value.replace(/\D/g, ""));
+                clear("triggerConfig");
+              }}
+            />
+          </Field>
+        )}
+
+        {isLoyaltyRewardTrigger(triggerType) && (
           <Field
             label="Premio (sellos)"
             htmlFor="flow-stamps"

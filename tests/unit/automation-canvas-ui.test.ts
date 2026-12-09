@@ -50,6 +50,8 @@ describe("la paleta", () => {
       "Venta cobrada",
       "Sello ganado",
       "Premio de fidelidad",
+      "Premio por vencer",
+      "Premio canjeado",
       "Cumpleaños",
       "Manual",
     ]);

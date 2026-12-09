@@ -35,13 +35,15 @@ import {
   waitReplyConfigSchema,
   waitUntilConfigSchema,
   type ConditionFacts,
+  ruleNeedsBenefits,
+  ruleNeedsRunContext,
   type EdgeHandle,
   type NodeResult,
   type SendDecision,
 } from "@/lib/automation";
 import { AUTOMATION_RATE_LIMIT, decideRateLimit, rateLimitHoldExpired } from "@/lib/automation-compliance";
 import { allowsOpenChat } from "@/lib/automation-reach";
-import { dayLabelInTz, timeInTz } from "@/lib/time/slots";
+import { dayLabelInTz, timeInTz, todayInTz } from "@/lib/time/slots";
 import type { CodeRunResult } from "@/server/automation/sandbox";
 import { isWindowOpen } from "@/server/inbox/window";
 
@@ -188,7 +190,7 @@ export type Deps = {
    * Etiquetas y etapa de hoy del contacto: lo que lee una condición. Los datos de cita, visita, sellos y cumpleaños
    * son opcionales (quien no los trae, los da por «no»).
    */
-  contactFacts(organizationId: string, contactId: string): Promise<Pick<ConditionFacts, "tagIds" | "stageId"> & Partial<ConditionFacts>>;
+  contactFacts(organizationId: string, contactId: string, now?: Date, opts?: { benefits?: boolean }): Promise<Pick<ConditionFacts, "tagIds" | "stageId"> & Partial<ConditionFacts>>;
   /** `add_tag` / `remove_tag`: idempotente. */
   applyTag(organizationId: string, contactId: string, tagId: string, mode: "add" | "remove"): Promise<TagActionResult>;
   /** `set_stage`: por la puerta del embudo, sin disparar flujos de cambio de etapa (anti-bucle). */
@@ -483,7 +485,7 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
       else if (target.isTest) result = "sandbox"; // el Laboratorio nunca se toca
       else {
         const ctx = row.runId && deps.runContext ? await deps.runContext(row.organizationId, row.runId) : {};
-        const note = cfg.data.note ? renderVars(cfg.data.note, { name: target.contactName, vars: readVars(ctx), loyalty: readLoyaltyContext(ctx), sale: readSaleContext(ctx), birthday: readBirthdayContext(ctx), repurchase: readRepurchaseContext(ctx) }) : "";
+        const note = cfg.data.note ? renderVars(cfg.data.note, { name: target.contactName, dates: { today: todayInTz(now, await deps.timezone(row.organizationId)) }, vars: readVars(ctx), loyalty: readLoyaltyContext(ctx), sale: readSaleContext(ctx), birthday: readBirthdayContext(ctx), repurchase: readRepurchaseContext(ctx) }) : "";
         result = (await deps.handoff({ organizationId: row.organizationId, conversationId: target.conversationId, ...(note ? { note } : {}) })).status;
       }
       await deps.writeLog({
@@ -530,9 +532,10 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
       const cfg = conditionConfigSchema.safeParse(step.config);
       if (!cfg.success) return await fail("invalid_step_config", { detail: cfg.error.issues[0]?.message });
       // Datos de ahora, no de cuando se disparó el flujo: la confirmación o una etiqueta pudo llegar mientras esperaba.
-      const facts = await deps.contactFacts(row.organizationId, row.contactId);
+      // «Ya aprovechó el beneficio» es una consulta aparte: solo se hace si la regla (o su combinación) lo pide.
+      const facts = await deps.contactFacts(row.organizationId, row.contactId, undefined, { benefits: ruleNeedsBenefits(cfg.data.rule) });
       // Las variables y el premio del disparo solo se leen si la regla los usa (una consulta menos en el caso común).
-      const usesCtx = cfg.data.rule.type === "var_equals" || cfg.data.rule.type === "loyalty_milestone_is";
+      const usesCtx = ruleNeedsRunContext(cfg.data.rule);
       const ctx = usesCtx && row.runId && deps.runContext ? await deps.runContext(row.organizationId, row.runId) : {};
       const outcome = evaluateCondition(cfg.data.rule, {
         ...facts,
@@ -558,8 +561,8 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
     if (step.stepType === "switch") {
       const cfg = switchConfigSchema.safeParse(step.config);
       if (!cfg.success) return await fail("invalid_step_config", { detail: cfg.error.issues[0]?.message });
-      const facts = await deps.contactFacts(row.organizationId, row.contactId);
-      const usesCtx = cfg.data.cases.some((k) => k.rule.type === "var_equals" || k.rule.type === "loyalty_milestone_is");
+      const facts = await deps.contactFacts(row.organizationId, row.contactId, undefined, { benefits: cfg.data.cases.some((k) => ruleNeedsBenefits(k.rule)) });
+      const usesCtx = cfg.data.cases.some((k) => ruleNeedsRunContext(k.rule));
       const ctx = usesCtx && row.runId && deps.runContext ? await deps.runContext(row.organizationId, row.runId) : {};
       const picked = evaluateSwitch(cfg.data.cases, {
         ...facts,
@@ -589,10 +592,11 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
       const ctx = await deps.runContext(row.organizationId, row.runId);
       const current = readVars(ctx);
       const target = await deps.loadTarget(row.organizationId, row.contactId);
-      const tz = booking ? await deps.timezone(row.organizationId) : null;
+      const tz = await deps.timezone(row.organizationId);
       const bookingAt = booking?.scheduledAt.toISOString();
       const value = renderVars(cfg.data.value, {
         name: target?.contactName ?? null,
+        dates: { today: todayInTz(now, tz) },
         servicio: typeof ctx.serviceName === "string" ? ctx.serviceName : typeof ctx.comboName === "string" ? ctx.comboName : null,
         fecha: bookingAt && tz ? dayLabelInTz(bookingAt, tz, now) : null,
         hora: bookingAt && tz ? timeInTz(bookingAt, tz) : null,
@@ -782,7 +786,8 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
     }
 
     // En un flujo de cita, el mensaje puede decir cuándo es: {{fecha}} y {{hora}} en la zona del negocio.
-    const tz = booking ? await deps.timezone(row.organizationId) : null;
+    // La zona del negocio también calcula `{{hoy}}`, `{{fin_de_mes}}` y `{{fecha_mas_N}}` (con o sin cita).
+    const tz = await deps.timezone(row.organizationId);
     const bookingIso = booking?.scheduledAt.toISOString();
     // Una ejecución que nació de un anuncio sabe qué servicio u oferta lo trajo: `{{servicio}}`.
     const ctx = row.runId && deps.runContext ? await deps.runContext(row.organizationId, row.runId) : {};
@@ -801,6 +806,7 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
       // Recordatorio de recompra: `{{dias_sin_venir}}`, `{{ciclo}}`, `{{ultima_visita}}`.
       repurchase: readRepurchaseContext(ctx),
       name: target.contactName,
+      dates: { today: todayInTz(now, tz) },
       fecha: bookingIso && tz ? dayLabelInTz(bookingIso, tz, now) : null,
       hora: bookingIso && tz ? timeInTz(bookingIso, tz) : null,
     };

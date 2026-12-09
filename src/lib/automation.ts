@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type DateVarsContext, formatDateEs, isValidISODate, resolveDateVar } from "@/lib/automation-dates";
 import type { RepurchaseRunContext } from "@/lib/salon/repurchase-reminder";
 import { addDaysISO, dayIsoInTz, zonedWallClockToUtc } from "@/lib/time/slots";
 
@@ -284,6 +285,13 @@ export const CONDITION_RULE_TYPES = [
   "loyalty_milestone_is",
   "birthday_today",
   "var_equals",
+  // Reglas avanzadas: comparaciones, beneficios usados, vigencia y combinaciones Y / O.
+  "benefit_used",
+  "var_compare",
+  "metric_compare",
+  "reward_status",
+  "all_of",
+  "any_of",
 ] as const;
 export type ConditionRuleType = (typeof CONDITION_RULE_TYPES)[number];
 
@@ -381,7 +389,7 @@ export const CONDITION_MAX_STAMPS = 1000;
 /** Tope de visitas acumuladas que una regla puede pedir. */
 export const CONDITION_MAX_VISITS = 10_000;
 
-export const conditionRuleSchema = z.discriminatedUnion("type", [
+const leafRuleOptions = [
   z.object({ type: z.literal("tag_has"), tagId: entityId }),
   z.object({ type: z.literal("tag_missing"), tagId: entityId }),
   z.object({ type: z.literal("booking_confirmed") }),
@@ -414,11 +422,58 @@ export const conditionRuleSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("birthday_today") }),
   /** Paso 3: una variable de la ejecución (`context.vars`, escrita por «Establecer variable» o «Código JS») vale `value`. */
   z.object({ type: z.literal("var_equals"), key: varKeySchema(), value: z.string().trim().max(500) }),
-]).superRefine((r, ctx) => {
-  if (r.type === "stamps_between" && r.min > r.max) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["max"], message: "El máximo debe ser igual o mayor que el mínimo" });
+] as const;
+
+const between = (r: { type: string; min?: number; max?: number }, ctx: z.RefinementCtx, path: (string | number)[] = []) => {
+  if (r.type === "stamps_between" && (r.min ?? 0) > (r.max ?? 0)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, "max"], message: "El máximo debe ser igual o mayor que el mínimo" });
   }
-});
+};
+
+/* ─── Reglas avanzadas (Paso 2): comparaciones, beneficios usados, vigencia y combinaciones Y / O ─── */
+
+/** Operadores de comparación de `var_compare` y `metric_compare`. */
+export const COMPARE_OPS = ["eq", "neq", "gt", "gte", "lt", "lte"] as const;
+export type CompareOp = (typeof COMPARE_OPS)[number];
+/** Datos del contacto que `metric_compare` sabe comparar. */
+export const COMPARE_METRICS = ["stamps", "visits", "days_since_last_visit", "days_to_next_booking", "stamps_remaining"] as const;
+export type CompareMetric = (typeof COMPARE_METRICS)[number];
+/** Beneficios que `benefit_used` sabe mirar y periodos (en la zona del negocio). */
+export const BENEFIT_KINDS = ["loyalty_reward", "birthday"] as const;
+export const BENEFIT_PERIODS = ["month", "year"] as const;
+/** Estados de los premios de la tarjeta (ver `rewardStatusOf`). */
+export const REWARD_STATUSES = ["none", "valid", "expired"] as const;
+/** Tope de reglas dentro de un `all_of` / `any_of`. Una sola capa: una combinación no contiene otras combinaciones. */
+export const COMPOUND_MAX_RULES = 8;
+
+const advancedLeafOptions = [
+  /** El cliente YA aprovechó ese beneficio (premio de la tarjeta o descuento de cumpleaños) este mes o este año. Con el «No»: aún lo tiene disponible. */
+  z.object({ type: z.literal("benefit_used"), benefit: z.enum(BENEFIT_KINDS), period: z.enum(BENEFIT_PERIODS) }),
+  /**
+   * Compara una variable del flujo (`context.vars`) con un valor: números contra números, fechas `AAAA-MM-DD` contra fechas, y
+   * texto solo con `eq`/`neq`. El valor puede ser `hoy`, `hoy+7` o `hoy-3` (días del calendario del negocio).
+   */
+  z.object({ type: z.literal("var_compare"), key: varKeySchema(), op: z.enum(COMPARE_OPS), value: z.string().trim().min(1).max(60) }),
+  /** Compara un dato del contacto (sellos, visitas, días sin venir…) con un número. Sin ese dato (p. ej. nunca vino), no se cumple. */
+  z.object({
+    type: z.literal("metric_compare"),
+    metric: z.enum(COMPARE_METRICS),
+    op: z.enum(COMPARE_OPS),
+    value: z.number().int().min(0).max(CONDITION_MAX_VISITS),
+  }),
+  /** El estado de los premios de su tarjeta hoy: sin premio alcanzado, con alguno vigente o con todos vencidos. */
+  z.object({ type: z.literal("reward_status"), status: z.enum(REWARD_STATUSES) }),
+] as const;
+
+const leafRuleSchema = z.discriminatedUnion("type", [...leafRuleOptions, ...advancedLeafOptions]).superRefine((r, ctx) => between(r as never, ctx));
+
+/** Y: se cumplen TODAS. O: se cumple AL MENOS UNA. */
+const allOfSchema = z.object({ type: z.literal("all_of"), rules: z.array(leafRuleSchema).min(2, "Agrega al menos dos reglas").max(COMPOUND_MAX_RULES) });
+const anyOfSchema = z.object({ type: z.literal("any_of"), rules: z.array(leafRuleSchema).min(2, "Agrega al menos dos reglas").max(COMPOUND_MAX_RULES) });
+
+export const conditionRuleSchema = z
+  .discriminatedUnion("type", [...leafRuleOptions, ...advancedLeafOptions, allOfSchema, anyOfSchema])
+  .superRefine((r, ctx) => between(r as never, ctx));
 export type ConditionRule = z.infer<typeof conditionRuleSchema>;
 
 /* ─── Switch (Paso 3): varias salidas, un solo camino ─── */
@@ -551,6 +606,12 @@ export type ConditionFacts = {
   birthdayToday?: boolean;
   /** Paso 3: las variables de la ejecución (`context.vars`). */
   vars?: RunVars;
+  /** Hoy (`AAAA-MM-DD`) en la zona del negocio: lo que resuelve `hoy`, `hoy+N` en `var_compare`. */
+  today?: string;
+  /** Estado de los premios de su tarjeta hoy (ver `rewardStatusOf`). */
+  rewardStatus?: "none" | "valid" | "expired";
+  /** ¿Aprovechó ya el beneficio este mes / este año? Solo se calcula si el flujo lo pide (`ruleNeedsBenefits`). */
+  benefitUsed?: Record<"loyalty_reward" | "birthday", { month: boolean; year: boolean }>;
 };
 
 /** El resultado de evaluar una regla: verdadero o falso. */
@@ -641,9 +702,82 @@ export function compileLinearEdges(steps: readonly GraphStepInput[]): CompiledEd
   return edges;
 }
 
-/** Evalúa una regla con los datos de ahora. Pura: sin base de datos. */
+/** Las reglas simples de una regla (una combinación `all_of`/`any_of` las trae dentro; una simple es ella misma). */
+export function flattenRule(rule: ConditionRule): Exclude<ConditionRule, { type: "all_of" | "any_of" }>[] {
+  return rule.type === "all_of" || rule.type === "any_of" ? [...rule.rules] : [rule];
+}
+
+/** ¿La regla (o alguna de su combinación) necesita las variables o el premio del disparo? */
+export function ruleNeedsRunContext(rule: ConditionRule): boolean {
+  return flattenRule(rule).some((r) => r.type === "var_equals" || r.type === "var_compare" || r.type === "loyalty_milestone_is");
+}
+
+/** ¿Necesita saber si ya aprovechó un beneficio? (consulta aparte: no se hace si ninguna regla lo pide). */
+export function ruleNeedsBenefits(rule: ConditionRule): boolean {
+  return flattenRule(rule).some((r) => r.type === "benefit_used");
+}
+
+const compareNumbers = (op: CompareOp, a: number, b: number) =>
+  op === "eq" ? a === b : op === "neq" ? a !== b : op === "gt" ? a > b : op === "gte" ? a >= b : op === "lt" ? a < b : a <= b;
+
+/** `hoy`, `hoy+7`, `hoy-3` → la fecha (`AAAA-MM-DD`) con el «hoy» del negocio; cualquier otro texto se devuelve igual. */
+export function resolveRelativeDate(value: string, today: string | undefined): string | null {
+  const m = /^hoy(?:\s*([+-])\s*(\d{1,4}))?$/i.exec(value.trim());
+  if (!m) return value.trim();
+  if (!today || !isValidISODate(today)) return null;
+  return m[1] ? addDaysISO(today, (m[1] === "-" ? -1 : 1) * Number(m[2])) : today;
+}
+
+/**
+ * `var_compare`: ambos lados números → comparación numérica; ambos fechas `AAAA-MM-DD` → por fecha; si no, solo `eq`/`neq` como
+ * texto (ordenar texto no tiene sentido y no se cumple). Una variable sin definir solo cumple `neq`.
+ */
+function compareVar(rule: Extract<ConditionRule, { type: "var_compare" }>, facts: ConditionFacts): boolean {
+  const have = facts.vars?.[rule.key];
+  if (have === undefined) return rule.op === "neq";
+  const left = String(have).trim();
+  const right = resolveRelativeDate(rule.value, facts.today);
+  if (right === null) return false;
+  const isNum = (t: string) => t !== "" && Number.isFinite(Number(t));
+  if (isNum(left) && isNum(right)) return compareNumbers(rule.op, Number(left), Number(right));
+  if (isValidISODate(left) && isValidISODate(right)) return compareNumbers(rule.op, Date.parse(left), Date.parse(right));
+  if (rule.op === "eq") return left === right;
+  if (rule.op === "neq") return left !== right;
+  return false;
+}
+
+function metricOf(metric: CompareMetric, facts: ConditionFacts): number | null {
+  switch (metric) {
+    case "stamps":
+      return facts.stamps ?? 0;
+    case "visits":
+      return facts.visitCount ?? 0;
+    case "days_since_last_visit":
+      return typeof facts.daysSinceLastVisit === "number" ? facts.daysSinceLastVisit : null;
+    case "days_to_next_booking":
+      return typeof facts.daysToNextBooking === "number" ? facts.daysToNextBooking : null;
+    case "stamps_remaining":
+      return typeof facts.stampsToNextMilestone === "number" ? facts.stampsToNextMilestone : null;
+  }
+}
+
+/** Evalúa una regla con los datos de ahora. Pura: sin base de datos. Una combinación evalúa sus reglas en orden y corta en cuanto decide. */
 export function evaluateCondition(rule: ConditionRule, facts: ConditionFacts): ConditionOutcome {
   switch (rule.type) {
+    case "all_of":
+      return { result: rule.rules.every((r) => evaluateCondition(r, facts).result) };
+    case "any_of":
+      return { result: rule.rules.some((r) => evaluateCondition(r, facts).result) };
+    case "benefit_used":
+      return { result: !!facts.benefitUsed?.[rule.benefit]?.[rule.period] };
+    case "var_compare":
+      return { result: compareVar(rule, facts) };
+    case "metric_compare": {
+      const n = metricOf(rule.metric, facts);
+      return { result: n !== null && compareNumbers(rule.op, n, rule.value) };
+    }
+    case "reward_status":
+      return { result: (facts.rewardStatus ?? "none") === rule.status };
     case "tag_has":
       return { result: facts.tagIds.includes(rule.tagId) };
     case "tag_missing":
@@ -774,12 +908,21 @@ export function renderVars(
     birthday?: BirthdayRunContext | null;
     /** `context.repurchase` del recordatorio de recompra (ver `readRepurchaseContext`); sin él, esas variables salen vacías. */
     repurchase?: RepurchaseRunContext | null;
+    /** «Hoy» en la zona del negocio: habilita `{{hoy}}`, `{{fin_de_mes}}` y `{{fecha_mas_N}}` (ver `automation-dates.ts`). */
+    dates?: DateVarsContext | null;
   }
 ): string {
   return text
     .replace(/\{\{\s*([A-Za-z][A-Za-z0-9_.-]*)\s*\}\}/g, (match, raw: string) => {
       const key = raw.toLowerCase();
       if (key === "name" || key === "nombre") return vars.name?.trim() || "";
+      // Fechas dinámicas (sin depender de `code_js`): calculadas con el «hoy» del negocio, nunca con el reloj del servidor.
+      if (key === "cierre_mes") {
+        // El rescate de cumpleaños trae su propio cierre; fuera de él, el fin del mes en curso.
+        return vars.birthday?.monthEnd?.trim() || resolveDateVar("fin_de_mes", vars.dates) || "";
+      }
+      const dated = resolveDateVar(key, vars.dates);
+      if (dated !== null) return key === "fin_de_mes" && !dated ? vars.birthday?.monthEnd?.trim() || "" : dated;
       if (key === "fecha") return vars.fecha?.trim() || "";
       if (key === "hora") return vars.hora?.trim() || "";
       if (key === "servicio") return vars.servicio?.trim() || "";
@@ -788,7 +931,6 @@ export function renderVars(
       if (key === "monto") return vars.sale ? formatSaleAmount(vars.sale.amountCents) : "";
       // Rescate de cumpleaños: el beneficio y el plazo, para recordar la promoción sin felicitar fuera de fecha.
       if (key === "beneficio") return vars.birthday?.benefit?.trim() || "";
-      if (key === "cierre_mes") return vars.birthday?.monthEnd?.trim() || "";
       if (key === "cumple") return vars.birthday?.birthday?.trim() || "";
       if (key === "dias_restantes") return vars.birthday ? String(vars.birthday.daysLeft) : "";
       if (key === "plazo") {
@@ -801,6 +943,17 @@ export function renderVars(
       if (key === "ciclo") return vars.repurchase ? String(Math.round(vars.repurchase.cycleDays)) : "";
       if (key === "ultima_visita") return vars.repurchase?.lastVisitLabel?.trim() || "";
       if (key === "premio") return vars.loyalty?.title?.trim() || "";
+      // Vigencia del premio: hasta qué día vale («24 de diciembre»), en ISO (para comparar) y cuántos días le quedan. Vacías si no vence.
+      if (key === "vence" || key === "vigencia_hasta") {
+        const on = vars.loyalty?.expiresOn;
+        return on && vars.dates?.today ? formatDateEs(on, vars.dates.today) : "";
+      }
+      if (key === "vence_iso") return vars.loyalty?.expiresOn ?? "";
+      if (key === "dias_para_vencer") {
+        const on = vars.loyalty?.expiresOn;
+        const today = vars.dates?.today;
+        return on && today && isValidISODate(today) ? String(calendarDaysBetween(today, on)) : "";
+      }
       // El % del premio de fidelidad; en un rescate de cumpleaños, el % de cumpleaños configurado en Caja (nunca un número fijo).
       if (key === "descuento") {
         if (vars.loyalty?.discountPercentage != null) return String(vars.loyalty.discountPercentage);
@@ -932,6 +1085,8 @@ export type LoyaltyRunContext = {
   stampsToNext?: number | null;
   /** `loyalty_stamp_earned`: el título de su próximo premio. */
   nextTitle?: string | null;
+  /** `loyalty_reward_unlocked`: el último día en que vale el premio (`AAAA-MM-DD`, zona del negocio); `null`/ausente = no vence. */
+  expiresOn?: string | null;
 };
 
 /** `context.loyalty` de una ejecución, o `null` si no nació de un premio de fidelidad. Ignora lo que no tenga la forma esperada. */
@@ -947,6 +1102,7 @@ export function readLoyaltyContext(ctx: Record<string, unknown> | null | undefin
     currentStamps: int(o.currentStamps),
     stampsAdded: int(o.stampsAdded),
     stampsToNext: int(o.stampsToNext),
+    expiresOn: typeof o.expiresOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.expiresOn) ? o.expiresOn : null,
     nextTitle: o.nextMilestone && typeof o.nextMilestone === "object" && typeof (o.nextMilestone as { title?: unknown }).title === "string" ? (o.nextMilestone as { title: string }).title : null,
   };
   return out.milestoneStamps === null && out.title === null && out.currentStamps === null ? null : out;
@@ -1025,6 +1181,8 @@ export const flowTriggerConfigSchema = z.object({
   stamps: z.number().int().min(1).max(CONDITION_MAX_STAMPS).nullish(),
   /** `loyalty_stamp_earned`: solo al llegar a esos sellos o más. */
   minStamps: z.number().int().min(1).max(CONDITION_MAX_STAMPS).nullish(),
+  /** `loyalty_reward_expiring`: cuántos días antes del vencimiento avisa (ausente = 3). */
+  daysBefore: z.number().int().min(1).max(90).optional(),
   hour: z.number().int().min(0).max(23).optional(),
   daysOffset: daysOffsetSchema.optional(),
 });
@@ -1046,7 +1204,7 @@ export function tagFlowMatches(config: FlowTriggerConfig, tagId: string): boolea
   return !config.tagId || config.tagId === tagId;
 }
 
-/** ¿Este flujo `loyalty_reward_unlocked` reacciona al hito de `stamps` sellos? Sin hito configurado, a cualquiera. */
+/** ¿Este flujo `loyalty_reward_unlocked`, `loyalty_reward_redeemed` o `loyalty_reward_expiring` reacciona al hito de `stamps` sellos? Sin hito configurado, a cualquiera. */
 export function loyaltyFlowMatches(config: FlowTriggerConfig, stamps: number): boolean {
   return !config.stamps || config.stamps === stamps;
 }
@@ -1113,6 +1271,13 @@ export const tagAddedDedupeKey = (tagId: string, assignedAt: Date) => `tag_added
 export const loyaltyRewardDedupeKey = (transactionId: string, stamps: number) => `loyalty_reward:${transactionId}:${stamps}`;
 /** Un sello ganado: una vez por movimiento de sellos (`loyalty_transaction.id`; un movimiento suma un solo sello). */
 export const loyaltyStampDedupeKey = (transactionId: string) => `loyalty_stamp:${transactionId}`;
+/** Un canje: una ejecución por movimiento de canje (`loyalty_transaction.id`) y por flujo. */
+export const loyaltyRedeemDedupeKey = (transactionId: string) => `loyalty_redeem:${transactionId}`;
+/**
+ * Aviso de vencimiento: una vez por premio (sellos del hito) y por vencimiento. Si el premio se vuelve a ganar, su vencimiento es
+ * otro y el aviso vuelve a salir; si el mismo vencimiento se evalúa mil veces, sale una sola.
+ */
+export const loyaltyExpiringDedupeKey = (stamps: number, expiresOn: string) => `loyalty_expiring:${stamps}:${expiresOn}`;
 /** Un disparo manual: el `batchId` lo genera la pantalla al abrir el diálogo, así el doble clic no lo repite. */
 export const manualDedupeKey = (batchId: string) => `manual:${batchId}`;
 

@@ -1,5 +1,6 @@
 import {
   ArrowRightLeft,
+  BadgeCheck,
   Cake,
   CalendarCheck,
   CalendarCheck2,
@@ -10,6 +11,7 @@ import {
   CircleStop,
   Gift,
   Headset,
+  Hourglass,
   Play,
   Clock,
   Eraser,
@@ -59,6 +61,8 @@ export const ICONS: Record<IconName, LucideIcon> = {
   Variable,
   Braces,
   Split,
+  BadgeCheck,
+  Hourglass,
 };
 
 /**

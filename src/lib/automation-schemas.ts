@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EXPIRY_REMINDER_MAX_DAYS } from "@/lib/loyalty-expiry";
 import {
   CONDITION_MAX_STAMPS,
   addTagConfigSchema,
@@ -43,6 +44,10 @@ export const FLOW_TRIGGER_TYPES = [
   "loyalty_reward_unlocked",
   // Cada sello que se suma a la tarjeta (cruce o no un premio): `stamps` = exactamente N; `minStamps` = N o más.
   "loyalty_stamp_earned",
+  // Un cliente canjea un premio (en Caja o a mano). Se avisa tras el commit; anular la venta cancela lo pendiente.
+  "loyalty_reward_redeemed",
+  // Aviso previo: un premio con vigencia vence dentro de N días (lo dispara un barrido, una vez por premio).
+  "loyalty_reward_expiring",
 ] as const;
 export type FlowTriggerType = (typeof FLOW_TRIGGER_TYPES)[number];
 
@@ -98,6 +103,14 @@ export const TRIGGER_CONFIG_SCHEMAS = {
       message: "Con una cantidad exacta menor que el mínimo el flujo nunca se activaría",
       path: ["minStamps"],
     }),
+  loyalty_reward_redeemed: z.object({ stamps: z.number().int().min(1).max(CONDITION_MAX_STAMPS).nullish() }).strict(),
+  // `daysBefore`: cuántos días antes del vencimiento avisa (por defecto 3); `stamps`: solo ese premio.
+  loyalty_reward_expiring: z
+    .object({
+      daysBefore: z.number().int().min(1).max(EXPIRY_REMINDER_MAX_DAYS).optional(),
+      stamps: z.number().int().min(1).max(CONDITION_MAX_STAMPS).nullish(),
+    })
+    .strict(),
   booking_created: z.object({}).strict(),
   booking_confirmed: z.object({}).strict(),
   booking_no_show: z.object({}).strict(),

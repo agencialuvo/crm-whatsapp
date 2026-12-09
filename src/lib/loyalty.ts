@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { REWARD_EXPIRY_MAX_DAYS } from "@/lib/loyalty-expiry";
 
 /** Contratos de la API de fidelización (compartidos cliente/servidor). */
 
@@ -131,6 +132,14 @@ export const loyaltyMilestoneSchema = z
       .transform((v) => v ?? undefined),
     /** Servicios donde se canjea el premio (descuento o servicio gratis); vacío = cualquiera. */
     serviceIds: serviceIdListSchema.optional(),
+    /** Vigencia opcional: días que vale el premio desde que se desbloquea. Vacío = no vence. */
+    expiresInDays: z
+      .number({ invalid_type_error: "Escribe los días de vigencia" })
+      .int("Debe ser un número entero")
+      .min(1, "Mínimo 1 día")
+      .max(REWARD_EXPIRY_MAX_DAYS, `Máximo ${REWARD_EXPIRY_MAX_DAYS} días`)
+      .nullish()
+      .transform((v) => v ?? undefined),
   })
   .superRefine((v, ctx) => {
     if (v.rewardType === "percentage_discount" && v.discountPercentage == null) {
@@ -152,6 +161,7 @@ export const loyaltyMilestoneSchema = z
     ...(canRestrictServices(v.rewardType) && restrictedServices(v).length > 0
       ? { serviceIds: restrictedServices(v) }
       : {}),
+    ...(v.expiresInDays != null ? { expiresInDays: v.expiresInDays } : {}),
   }));
 export type LoyaltyMilestoneDto = z.output<typeof loyaltyMilestoneSchema>;
 

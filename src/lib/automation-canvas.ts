@@ -89,7 +89,9 @@ export type IconName =
   | "Flag"
   | "Variable"
   | "Braces"
-  | "Split";
+  | "Split"
+  | "BadgeCheck"
+  | "Hourglass";
 
 export type BlockMeta = { group: string; tone: NodeTone; icon: IconName };
 
@@ -107,6 +109,8 @@ export const TRIGGER_META: Record<(typeof CREATABLE_TRIGGERS)[number], BlockMeta
   tag_added: { group: "Contactos y pipeline", tone: "trigger", icon: "Tag" },
   loyalty_reward_unlocked: { group: "Fidelización", tone: "trigger", icon: "Gift" },
   loyalty_stamp_earned: { group: "Fidelización", tone: "trigger", icon: "Stamp" },
+  loyalty_reward_redeemed: { group: "Fidelización", tone: "trigger", icon: "BadgeCheck" },
+  loyalty_reward_expiring: { group: "Fidelización", tone: "trigger", icon: "Hourglass" },
   manual: { group: "Manual", tone: "trigger", icon: "Play" },
 };
 
@@ -327,6 +331,8 @@ const TRIGGER_ITEMS: Record<(typeof CREATABLE_TRIGGERS)[number], { label: string
   tag_added: { label: "Etiqueta asignada", hint: "Cuando se le asigna una etiqueta a un contacto" },
   loyalty_reward_unlocked: { label: "Premio de fidelidad", hint: "Cuando un cliente completa los sellos de un premio" },
   loyalty_stamp_earned: { label: "Sello ganado", hint: "Con cada sello que suma un cliente, llegue o no a un premio" },
+  loyalty_reward_redeemed: { label: "Premio canjeado", hint: "Cuando un cliente canjea un premio de su tarjeta" },
+  loyalty_reward_expiring: { label: "Premio por vencer", hint: "Unos días antes de que venza un premio con vigencia" },
   manual: { label: "Manual", hint: "Lo inicias tú, para un contacto" },
 };
 
@@ -346,6 +352,8 @@ const TRIGGER_ORDER: (keyof typeof TRIGGER_ITEMS)[] = [
   "sale_completed",
   "loyalty_stamp_earned",
   "loyalty_reward_unlocked",
+  "loyalty_reward_expiring",
+  "loyalty_reward_redeemed",
   "birthday",
   "manual",
 ];

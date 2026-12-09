@@ -50,6 +50,9 @@ describe("disparadores", () => {
       "tag_added",
       "loyalty_reward_unlocked",
       "loyalty_stamp_earned",
+      // Paso 3: el canje y el aviso previo al vencimiento.
+      "loyalty_reward_redeemed",
+      "loyalty_reward_expiring",
     ]);
   });
   it("etiquetas en español, y un tipo desconocido se muestra tal cual", () => {

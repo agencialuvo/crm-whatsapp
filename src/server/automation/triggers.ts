@@ -10,6 +10,7 @@ import {
   birthdaysDueOn,
   leadCreatedDedupeKey,
   loyaltyFlowMatches,
+  loyaltyRedeemDedupeKey,
   loyaltyRewardDedupeKey,
   loyaltyStampDedupeKey,
   parseTriggerConfig,
@@ -256,6 +257,8 @@ export type LoyaltyUnlockInput = {
   transactionId: string;
   currentStamps: number;
   unlocked: readonly LoyaltyMilestone[];
+  /** Hasta qué día vale cada premio recién desbloqueado (`AAAA-MM-DD`), por sellos del hito; sin entrada = no vence. */
+  expiresOnByStamps?: Readonly<Record<number, string | null | undefined>>;
 };
 
 /**
@@ -287,6 +290,7 @@ export async function onLoyaltyRewardUnlocked(
               ...(m.discountPercentage !== undefined ? { discountPercentage: m.discountPercentage } : {}),
               currentStamps: input.currentStamps,
               transactionId: input.transactionId,
+              ...(input.expiresOnByStamps?.[m.stamps] ? { expiresOn: input.expiresOnByStamps[m.stamps] } : {}),
             },
           },
           matches: (f) => loyaltyFlowMatches(parseTriggerConfig(f.triggerConfig), m.stamps),
@@ -299,6 +303,63 @@ export async function onLoyaltyRewardUnlocked(
     }
   }
   return started;
+}
+
+/** Un premio canjeado: lo que se sabe del canje (viaja en `context.loyalty`, la misma forma que el premio desbloqueado). */
+export type LoyaltyRedeemInput = {
+  organizationId: string;
+  contactId: string;
+  /** El movimiento de canje (`loyalty_transaction.id`): la llave de idempotencia y lo que cancela anular la venta. */
+  transactionId: string;
+  /** Sellos de la tarjeta DESPUÉS de canjear. */
+  currentStamps: number;
+  redeemed: Pick<LoyaltyMilestone, "stamps" | "title" | "rewardType" | "discountPercentage">;
+  /** Solo la reconciliación: un flujo creado DESPUÉS del canje no reacciona a un canje que ya había pasado. */
+  onlyFlowsCreatedAtOrBefore?: Date;
+};
+
+/**
+ * Un cliente canjeó un premio (en Caja o a mano). DEBE llamarse DESPUÉS del commit del canje: ningún mensaje sale por un canje
+ * que luego se deshace (y si la venta se anula después, `reverseSaleRedemption` cancela lo que quedaba pendiente con la llave
+ * `loyalty_redeem:<movimiento>`). Arranca cada flujo `loyalty_reward_redeemed` activo (acotado por `stamps`), una vez por canje,
+ * con el hito en `context.loyalty` (`{{premio}}`, `{{descuento}}`, `{{sellos}}`; `{{vence}}` sale vacío: ya se entregó). Nunca lanza.
+ */
+export async function onLoyaltyRewardRedeemed(
+  input: LoyaltyRedeemInput,
+  store: TriggerStore = dbTriggerStore,
+  enabled: () => boolean = automationsEnabled,
+  now: () => Date = () => new Date()
+): Promise<number> {
+  if (!enabled()) return 0;
+  const m = input.redeemed;
+  try {
+    return await emitAutomationEvent(
+      {
+        organizationId: input.organizationId,
+        trigger: "loyalty_reward_redeemed",
+        contactId: input.contactId,
+        dedupeKey: loyaltyRedeemDedupeKey(input.transactionId),
+        context: {
+          loyalty: {
+            milestoneStamps: m.stamps,
+            title: m.title,
+            rewardType: m.rewardType,
+            ...(m.discountPercentage !== undefined ? { discountPercentage: m.discountPercentage } : {}),
+            currentStamps: input.currentStamps,
+            transactionId: input.transactionId,
+          },
+        },
+        matches: (f) =>
+          loyaltyFlowMatches(parseTriggerConfig(f.triggerConfig), m.stamps) &&
+          (!input.onlyFlowsCreatedAtOrBefore || (!!f.createdAt && f.createdAt <= input.onlyFlowsCreatedAtOrBefore)),
+      },
+      store,
+      now
+    );
+  } catch (err) {
+    console.error("[automatizaciones] el disparador de canje de fidelidad falló:", err);
+    return 0;
+  }
 }
 
 /** Un sello ganado: lo que se sabe de la tarjeta tras sumarlo (viaja en el `context` de la ejecución). */

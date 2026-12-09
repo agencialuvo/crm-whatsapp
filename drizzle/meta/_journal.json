@@ -813,6 +813,13 @@
       "when": 1796790661714,
       "tag": "0115_member_disabled",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1796835995636,
+      "tag": "0116_loyalty_reward_expiry",
+      "breakpoints": true
     }
   ]
 }

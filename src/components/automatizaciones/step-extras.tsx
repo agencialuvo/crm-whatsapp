@@ -6,8 +6,16 @@ import { Input } from "@/components/ui/input";
 import { SearchSelect, type SearchSelectOption } from "@/components/ui/search-select";
 import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/negocio/fields";
-import { conditionRuleOptions } from "@/lib/automation-dto";
-import { CODE_JS_MAX_CHARS, SWITCH_MAX_CASES } from "@/lib/automation";
+import {
+  BENEFIT_LABELS,
+  METRIC_LABELS,
+  OP_LABELS,
+  PERIOD_LABELS,
+  REWARD_STATUS_LABELS,
+  conditionRuleOptions,
+  isCompoundRuleType,
+} from "@/lib/automation-dto";
+import { CODE_JS_MAX_CHARS, COMPOUND_MAX_RULES, SWITCH_MAX_CASES } from "@/lib/automation";
 import { newCaseId } from "@/lib/automation-canvas";
 
 /**
@@ -158,12 +166,10 @@ export function CodeJsFields({
   );
 }
 
-/* ─── Switch ─── */
+/* ─── Switch y reglas de Condición: el formulario de UNA regla (simple o combinación Y / O) ─── */
 
-/** Un caso tal como se edita: todo texto (los números se validan al armar la configuración). */
-export type CaseForm = {
-  id: string;
-  label: string;
+/** Una regla simple tal como se edita: todo texto (los números se validan al armar la configuración). */
+export type LeafForm = {
   type: string;
   tagId: string;
   stageId: string;
@@ -174,14 +180,29 @@ export type CaseForm = {
   /** `stamps_between`: el rango (ambos incluidos). */
   min: string;
   max: string;
+  /** `var_equals` y `var_compare`: la variable y el valor. */
   varKey: string;
   varValue: string;
+  /** `benefit_used`: qué beneficio y en qué periodo. */
+  benefit: string;
+  period: string;
+  /** `var_compare` y `metric_compare`: el operador. */
+  op: string;
+  /** `metric_compare`: el dato del contacto y el número. */
+  metric: string;
+  num: string;
+  /** `reward_status`. */
+  status: string;
 };
 
-const emptyCase = (existing: readonly string[], n: number): CaseForm => ({
-  id: newCaseId(existing),
-  label: `Caso ${n}`,
-  type: "tag_has",
+/** Una regla del formulario: simple, o una combinación (`all_of` / `any_of`) con sus reglas simples en `subs`. */
+export type RuleForm = LeafForm & { subs: LeafForm[] };
+
+/** Un caso del Switch: su id, su nombre y su regla. */
+export type CaseForm = RuleForm & { id: string; label: string };
+
+export const emptyLeaf = (type = "tag_has"): LeafForm => ({
+  type,
   tagId: "",
   stageId: "",
   days: "30",
@@ -191,7 +212,65 @@ const emptyCase = (existing: readonly string[], n: number): CaseForm => ({
   max: "4",
   varKey: "",
   varValue: "",
+  benefit: "loyalty_reward",
+  period: "month",
+  op: "gte",
+  metric: "visits",
+  num: "1",
+  status: "valid",
 });
+
+export const emptyRuleForm = (type = "tag_has"): RuleForm => withRuleType({ ...emptyLeaf(type), subs: [] }, type);
+
+/** Cambia el tipo de la regla; una combinación arranca con dos reglas simples para que ya sea válida de forma. */
+export function withRuleType(f: RuleForm, type: string): RuleForm {
+  const subs = isCompoundRuleType(type) && f.subs.length < 2 ? [emptyLeaf("tag_has"), emptyLeaf("visits_gte")] : f.subs;
+  return { ...f, type, subs };
+}
+
+const emptyCase = (existing: readonly string[], n: number): CaseForm => ({
+  ...emptyRuleForm(),
+  id: newCaseId(existing),
+  label: `Caso ${n}`,
+});
+
+const str = (v: unknown, d: string) => (typeof v === "string" ? v : d);
+const numStr = (v: unknown, d: string) => (typeof v === "number" ? String(v) : d);
+
+/** La configuración de una regla simple → el formulario. */
+export function leafFromRule(rule: Record<string, unknown> | null | undefined): LeafForm {
+  const r = rule ?? {};
+  const d = emptyLeaf(str(r.type, "tag_has"));
+  return {
+    type: d.type,
+    tagId: str(r.tagId, d.tagId),
+    stageId: str(r.stageId, d.stageId),
+    days: numStr(r.days, d.days),
+    visits: numStr(r.visits, d.visits),
+    stamps: numStr(r.stamps, d.stamps),
+    min: numStr(r.min, d.min),
+    max: numStr(r.max, d.max),
+    varKey: str(r.key, d.varKey),
+    varValue: str(r.value, d.varValue),
+    benefit: str(r.benefit, d.benefit),
+    period: str(r.period, d.period),
+    op: str(r.op, d.op),
+    metric: str(r.metric, d.metric),
+    // `metric_compare` guarda `value` como número; `var_compare`, como texto: cada uno va a su campo.
+    num: r.type === "metric_compare" ? numStr(r.value, d.num) : d.num,
+    status: str(r.status, d.status),
+  };
+}
+/** La configuración de una regla (simple o combinación) → el formulario. */
+export function ruleFormFromRule(rule: Record<string, unknown> | null | undefined): RuleForm {
+  const subsRaw = (rule as { rules?: unknown } | null | undefined)?.rules;
+  const subs = Array.isArray(subsRaw)
+    ? subsRaw
+        .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
+        .map((x) => leafFromRule(x))
+    : [];
+  return { ...leafFromRule(rule), subs };
+}
 
 /** Los casos guardados en la configuración → el formulario. */
 export function casesFromConfig(raw: unknown): CaseForm[] {
@@ -199,28 +278,14 @@ export function casesFromConfig(raw: unknown): CaseForm[] {
   const ids: string[] = [];
   return raw.map((k, i) => {
     const o = (k ?? {}) as { id?: unknown; label?: unknown; rule?: Record<string, unknown> | null };
-    const rule = o.rule ?? {};
     const id = typeof o.id === "string" && o.id && !ids.includes(o.id) ? o.id : newCaseId(ids);
     ids.push(id);
-    return {
-      id,
-      label: typeof o.label === "string" ? o.label : `Caso ${i + 1}`,
-      type: typeof rule.type === "string" ? rule.type : "tag_has",
-      tagId: typeof rule.tagId === "string" ? rule.tagId : "",
-      stageId: typeof rule.stageId === "string" ? rule.stageId : "",
-      days: typeof rule.days === "number" ? String(rule.days) : "30",
-      visits: typeof rule.visits === "number" ? String(rule.visits) : "5",
-      stamps: typeof rule.stamps === "number" ? String(rule.stamps) : "5",
-      min: typeof rule.min === "number" ? String(rule.min) : "1",
-      max: typeof rule.max === "number" ? String(rule.max) : "4",
-      varKey: typeof rule.key === "string" ? rule.key : "",
-      varValue: typeof rule.value === "string" ? rule.value : "",
-    };
+    return { ...ruleFormFromRule(o.rule), id, label: typeof o.label === "string" ? o.label : `Caso ${i + 1}` };
   });
 }
 
-/** La regla de un caso como la espera el esquema. */
-export function ruleFromCase(k: CaseForm): Record<string, unknown> {
+/** Una regla simple del formulario tal como la espera el esquema. */
+export function leafToRule(k: LeafForm): Record<string, unknown> {
   switch (k.type) {
     case "booking_confirmed":
     case "has_upcoming_booking":
@@ -243,24 +308,385 @@ export function ruleFromCase(k: CaseForm): Record<string, unknown> {
       return { type: k.type, min: toNumber(k.min), max: toNumber(k.max) };
     case "var_equals":
       return { type: k.type, key: k.varKey.trim(), value: k.varValue };
+    case "var_compare":
+      return { type: k.type, key: k.varKey.trim(), op: k.op, value: k.varValue.trim() };
+    case "metric_compare":
+      return { type: k.type, metric: k.metric, op: k.op, value: toNumber(k.num) };
+    case "benefit_used":
+      return { type: k.type, benefit: k.benefit, period: k.period };
+    case "reward_status":
+      return { type: k.type, status: k.status };
     default:
       return { type: k.type, tagId: k.tagId };
   }
 }
 
-export const casesToConfig = (cases: readonly CaseForm[]): Record<string, unknown>[] =>
-  cases.map((k) => ({ id: k.id, label: k.label.trim(), rule: ruleFromCase(k) }));
+/** La regla del formulario (simple o combinación) tal como la espera el esquema. */
+export function ruleFromForm(k: RuleForm): Record<string, unknown> {
+  if (isCompoundRuleType(k.type)) return { type: k.type, rules: k.subs.map(leafToRule) };
+  return leafToRule(k);
+}
+export const ruleFromCase = ruleFromForm;
 
-/** Los errores que el formulario puede comprobar antes del esquema (mensajes más claros que los de Zod). */
+export const casesToConfig = (cases: readonly CaseForm[]): Record<string, unknown>[] =>
+  cases.map((k) => ({ id: k.id, label: k.label.trim(), rule: ruleFromForm(k) }));
+
+/** El primer problema de una regla simple que el formulario puede ver antes del esquema (mensajes más claros que los de Zod). */
+function leafIssue(k: LeafForm): { key: "" | "max" | "value"; message: string } | null {
+  if ((k.type === "tag_has" || k.type === "tag_missing") && !k.tagId) return { key: "", message: "Elige una etiqueta" };
+  if (k.type === "stage_is" && !k.stageId) return { key: "", message: "Elige una etapa" };
+  if ((k.type === "var_equals" || k.type === "var_compare") && !k.varKey.trim()) return { key: "", message: "Escribe el nombre de la variable" };
+  if (k.type === "var_compare" && !k.varValue.trim()) return { key: "value", message: "Escribe con qué comparar (un número, una fecha o «hoy+7»)" };
+  if (k.type === "metric_compare" && !Number.isInteger(toNumber(k.num))) return { key: "value", message: "Escribe un número entero" };
+  if (k.type === "stamps_between" && toNumber(k.min) > toNumber(k.max)) return { key: "max", message: "El máximo debe ser igual o mayor que el mínimo" };
+  return null;
+}
+
+/**
+ * Los problemas de una regla, con llaves RELATIVAS: `""` (la regla), `max`/`value` (un campo), `rules` (la combinación
+ * necesita al menos dos) y `sub.<j>[.campo]` (la regla simple j de una combinación).
+ */
+export function ruleFormErrors(f: RuleForm): Record<string, string> {
+  const found: Record<string, string> = {};
+  if (isCompoundRuleType(f.type)) {
+    if (f.subs.length < 2) found.rules = "Agrega al menos dos reglas";
+    f.subs.forEach((s, j) => {
+      const issue = leafIssue(s);
+      if (issue) found[`sub.${j}${issue.key ? `.${issue.key}` : ""}`] = issue.message;
+    });
+    return found;
+  }
+  const issue = leafIssue(f);
+  if (issue) found[issue.key] = issue.message;
+  return found;
+}
+
+/** Une una llave relativa a su prefijo (`case.2`, `rule`). */
+export const withPrefix = (prefix: string, rel: string) => (rel ? `${prefix}.${rel}` : prefix);
+
+/**
+ * La llave relativa de un error de Zod dentro de una regla: `rest` es la ruta DESPUÉS de `rule`
+ * (`[]` → la regla; `["days"]` → `days`; `["rules"]` → `rules`; `["rules", 1, "key"]` → `sub.1.key`).
+ */
+export function relativeRuleKey(rest: readonly (string | number)[]): string {
+  if (rest[0] === "rules") {
+    if (typeof rest[1] !== "number") return "rules";
+    return typeof rest[2] === "string" ? `sub.${rest[1]}.${rest[2]}` : `sub.${rest[1]}`;
+  }
+  return typeof rest[0] === "string" ? rest[0] : "";
+}
+
+/** Los errores de los casos del Switch: `case.<i>` + la llave relativa. */
 export function caseErrors(cases: readonly CaseForm[]): Record<string, string> {
   const found: Record<string, string> = {};
   cases.forEach((k, i) => {
-    if ((k.type === "tag_has" || k.type === "tag_missing") && !k.tagId) found[`case.${i}`] = "Elige una etiqueta";
-    else if (k.type === "stage_is" && !k.stageId) found[`case.${i}`] = "Elige una etapa";
-    else if (k.type === "var_equals" && !k.varKey.trim()) found[`case.${i}`] = "Escribe el nombre de la variable";
-    else if (k.type === "stamps_between" && toNumber(k.min) > toNumber(k.max)) found[`case.${i}.max`] = "El máximo debe ser igual o mayor que el mínimo";
+    for (const [rel, message] of Object.entries(ruleFormErrors(k))) found[withPrefix(`case.${i}`, rel)] = message;
   });
   return found;
+}
+
+const OP_OPTIONS: SearchSelectOption[] = Object.entries(OP_LABELS).map(([value, label]) => ({ value, label }));
+const METRIC_OPTIONS: SearchSelectOption[] = Object.entries(METRIC_LABELS).map(([value, label]) => ({ value, label }));
+const BENEFIT_OPTIONS: SearchSelectOption[] = Object.entries(BENEFIT_LABELS).map(([value, label]) => ({ value, label }));
+const PERIOD_OPTIONS: SearchSelectOption[] = Object.entries(PERIOD_LABELS).map(([value, label]) => ({ value, label }));
+const STATUS_OPTIONS: SearchSelectOption[] = Object.entries(REWARD_STATUS_LABELS).map(([value, label]) => ({ value, label }));
+
+type LeafBodyProps = {
+  id: string;
+  k: LeafForm;
+  patch: (p: Partial<LeafForm>) => void;
+  tagOptions: SearchSelectOption[];
+  stageOptions: SearchSelectOption[];
+  /** El error de la regla (`""`) o de uno de sus campos (`days`, `max`, `value`…). */
+  err: (key: string) => string | undefined;
+  /** Para los lectores de pantalla: « del caso 2», « de la regla 1». */
+  who: string;
+  disabled?: boolean;
+};
+
+const digits = (v: string) => v.replace(/\D/g, "");
+
+/** Los campos de UNA regla simple, según su tipo. */
+function LeafBody({ id, k, patch, tagOptions, stageOptions, err, who, disabled }: LeafBodyProps) {
+  return (
+    <>
+      {(k.type === "tag_has" || k.type === "tag_missing") && (
+        <Field label="Etiqueta" required htmlFor={`${id}-tag`} error={err("")}>
+          <SearchSelect
+            id={`${id}-tag`}
+            value={k.tagId}
+            onChange={(v) => patch({ tagId: v })}
+            options={tagOptions}
+            placeholder="Elige una etiqueta"
+            searchPlaceholder="Buscar etiqueta…"
+            ariaLabel={`Etiqueta${who}`}
+            invalid={!!err("")}
+            disabled={disabled}
+          />
+        </Field>
+      )}
+      {k.type === "stage_is" && (
+        <Field label="Etapa" required htmlFor={`${id}-stage`} error={err("")}>
+          <SearchSelect
+            id={`${id}-stage`}
+            value={k.stageId}
+            onChange={(v) => patch({ stageId: v })}
+            options={stageOptions}
+            placeholder="Elige una etapa"
+            searchPlaceholder="Buscar etapa…"
+            ariaLabel={`Etapa${who}`}
+            invalid={!!err("")}
+            disabled={disabled}
+          />
+        </Field>
+      )}
+      {(k.type === "visited_within_days" || k.type === "upcoming_booking_days_lte" || k.type === "inactive_for_days_gte") && (
+        <Field
+          label={k.type === "visited_within_days" ? "En los últimos (días)" : k.type === "upcoming_booking_days_lte" ? "Dentro de (días) o menos" : "Sin venir desde hace (días) o más"}
+          required
+          htmlFor={`${id}-days`}
+          error={err("days")}
+        >
+          <Input id={`${id}-days`} inputMode="numeric" value={k.days} maxLength={4} disabled={disabled} onChange={(e) => patch({ days: digits(e.target.value) })} />
+        </Field>
+      )}
+      {k.type === "visits_gte" && (
+        <Field label="Visitas mínimas" required htmlFor={`${id}-visits`} error={err("visits")}>
+          <Input id={`${id}-visits`} inputMode="numeric" value={k.visits} maxLength={5} disabled={disabled} onChange={(e) => patch({ visits: digits(e.target.value) })} />
+        </Field>
+      )}
+      {k.type === "stamps_gte" && (
+        <Field label="Sellos mínimos" required htmlFor={`${id}-stamps`} error={err("stamps")}>
+          <Input id={`${id}-stamps`} inputMode="numeric" value={k.stamps} maxLength={4} disabled={disabled} onChange={(e) => patch({ stamps: digits(e.target.value) })} />
+        </Field>
+      )}
+      {k.type === "stamps_remaining_lte" && (
+        <Field label="Le faltan como máximo (sellos)" required htmlFor={`${id}-stamps`} error={err("stamps")}>
+          <Input id={`${id}-stamps`} inputMode="numeric" value={k.stamps} maxLength={4} disabled={disabled} onChange={(e) => patch({ stamps: digits(e.target.value) })} />
+        </Field>
+      )}
+      {k.type === "loyalty_milestone_is" && (
+        <Field label="Sellos del premio del disparo" required htmlFor={`${id}-stamps`} error={err("stamps")}>
+          <Input id={`${id}-stamps`} inputMode="numeric" value={k.stamps} maxLength={4} disabled={disabled} onChange={(e) => patch({ stamps: digits(e.target.value) })} />
+        </Field>
+      )}
+      {k.type === "stamps_between" && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Desde (sellos)" required htmlFor={`${id}-min`} error={err("min")}>
+            <Input id={`${id}-min`} inputMode="numeric" value={k.min} maxLength={4} disabled={disabled} onChange={(e) => patch({ min: digits(e.target.value) })} />
+          </Field>
+          <Field label="Hasta (sellos)" required htmlFor={`${id}-max`} error={err("max")}>
+            <Input id={`${id}-max`} inputMode="numeric" value={k.max} maxLength={4} disabled={disabled} onChange={(e) => patch({ max: digits(e.target.value) })} />
+          </Field>
+        </div>
+      )}
+      {k.type === "var_equals" && (
+        <VarEqualsFields
+          idPrefix={id}
+          varKey={k.varKey}
+          varValue={k.varValue}
+          onKey={(v) => patch({ varKey: v })}
+          onValue={(v) => patch({ varValue: v })}
+          error={err("")}
+          disabled={disabled}
+        />
+      )}
+      {k.type === "var_compare" && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Variable" required htmlFor={`${id}-key`} error={err("")} hint="La que dejó «Establecer variable» o «Código JavaScript».">
+              <Input
+                id={`${id}-key`}
+                value={k.varKey}
+                maxLength={32}
+                placeholder="puntos"
+                autoComplete="off"
+                aria-invalid={!!err("")}
+                disabled={disabled}
+                onChange={(e) => patch({ varKey: e.target.value.toLowerCase() })}
+              />
+            </Field>
+            <Field label="Se compara así" required htmlFor={`${id}-op`}>
+              <SearchSelect id={`${id}-op`} value={k.op} onChange={(v) => patch({ op: v })} options={OP_OPTIONS} searchPlaceholder="Buscar…" ariaLabel={`Operador${who}`} disabled={disabled} />
+            </Field>
+            <Field label="Con" required htmlFor={`${id}-value`} error={err("value")}>
+              <Input
+                id={`${id}-value`}
+                value={k.varValue}
+                maxLength={60}
+                placeholder="10, hoy+7, 2026-12-31"
+                autoComplete="off"
+                aria-invalid={!!err("value")}
+                disabled={disabled}
+                onChange={(e) => patch({ varValue: e.target.value })}
+              />
+            </Field>
+          </div>
+          <p className="rounded-md border bg-subtle px-3 py-2 text-xs text-text-2">
+            Los números se comparan como números (10 es mayor que 9) y las fechas <strong>AAAA-MM-DD</strong> como fechas. Para
+            fechas puedes escribir <strong>hoy</strong>, <strong>hoy+7</strong> (dentro de 7 días) u <strong>hoy-3</strong> (hace 3
+            días), según el día de tu negocio. Con texto solo sirven «es igual a» y «es distinto de». Si la variable no está definida,
+            solo se cumple «es distinto de».
+          </p>
+        </>
+      )}
+      {k.type === "metric_compare" && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Dato del contacto" required htmlFor={`${id}-metric`}>
+              <SearchSelect id={`${id}-metric`} value={k.metric} onChange={(v) => patch({ metric: v })} options={METRIC_OPTIONS} searchPlaceholder="Buscar dato…" ariaLabel={`Dato${who}`} disabled={disabled} />
+            </Field>
+            <Field label="Se compara así" required htmlFor={`${id}-op`}>
+              <SearchSelect id={`${id}-op`} value={k.op} onChange={(v) => patch({ op: v })} options={OP_OPTIONS} searchPlaceholder="Buscar…" ariaLabel={`Operador${who}`} disabled={disabled} />
+            </Field>
+            <Field label="Con el número" required htmlFor={`${id}-num`} error={err("value")}>
+              <Input id={`${id}-num`} inputMode="numeric" value={k.num} maxLength={5} aria-invalid={!!err("value")} disabled={disabled} onChange={(e) => patch({ num: digits(e.target.value) })} />
+            </Field>
+          </div>
+          <p className="rounded-md border bg-subtle px-3 py-2 text-xs text-text-2">
+            Si el contacto no tiene ese dato (por ejemplo, nunca vino o no tiene una cita próxima), la regla no se cumple.
+          </p>
+        </>
+      )}
+      {k.type === "benefit_used" && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Beneficio" required htmlFor={`${id}-benefit`}>
+              <SearchSelect id={`${id}-benefit`} value={k.benefit} onChange={(v) => patch({ benefit: v })} options={BENEFIT_OPTIONS} searchPlaceholder="Buscar…" ariaLabel={`Beneficio${who}`} disabled={disabled} />
+            </Field>
+            <Field label="Periodo" required htmlFor={`${id}-period`}>
+              <SearchSelect id={`${id}-period`} value={k.period} onChange={(v) => patch({ period: v })} options={PERIOD_OPTIONS} searchPlaceholder="Buscar…" ariaLabel={`Periodo${who}`} disabled={disabled} />
+            </Field>
+          </div>
+          <p className="rounded-md border bg-subtle px-3 py-2 text-xs text-text-2">
+            Se cumple si el contacto <strong>ya lo aprovechó</strong> en ese periodo (mes o año de tu negocio). Con la salida «No»:
+            todavía lo tiene disponible. Un canje de una venta anulada no cuenta.
+          </p>
+        </>
+      )}
+      {k.type === "reward_status" && (
+        <>
+          <Field label="Sus premios" required htmlFor={`${id}-status`}>
+            <SearchSelect id={`${id}-status`} value={k.status} onChange={(v) => patch({ status: v })} options={STATUS_OPTIONS} searchPlaceholder="Buscar…" ariaLabel={`Estado de los premios${who}`} disabled={disabled} />
+          </Field>
+          <p className="rounded-md border bg-subtle px-3 py-2 text-xs text-text-2">
+            «Vigente»: tiene un premio alcanzado y sin vencer (o sin plazo). «Vencido»: todos los que alcanzó ya pasaron su plazo. El
+            plazo se define por premio en Ajustes → Fidelización.
+          </p>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * El cuerpo de una regla: sus campos si es simple, o la lista de reglas simples si es una combinación (`all_of` / `any_of`,
+ * de 2 a 8, sin anidar otras). Lo usan los casos del Switch y la Condición (para las reglas avanzadas). `errPrefix` es la
+ * llave del error de la regla en `errors` (`case.2`, `rule`).
+ */
+export function RuleBody({
+  id,
+  form,
+  onChange,
+  tagOptions,
+  stageOptions,
+  isBookingFlow,
+  errors,
+  errPrefix,
+  who,
+  disabled,
+}: {
+  id: string;
+  form: RuleForm;
+  onChange: (next: RuleForm) => void;
+  tagOptions: SearchSelectOption[];
+  stageOptions: SearchSelectOption[];
+  isBookingFlow: boolean;
+  errors: Record<string, string>;
+  errPrefix: string;
+  who: string;
+  disabled?: boolean;
+}) {
+  if (!isCompoundRuleType(form.type)) {
+    return (
+      <LeafBody
+        id={id}
+        k={form}
+        patch={(p) => onChange({ ...form, ...p })}
+        tagOptions={tagOptions}
+        stageOptions={stageOptions}
+        err={(key) => errors[withPrefix(errPrefix, key)]}
+        who={who}
+        disabled={disabled}
+      />
+    );
+  }
+  const all = form.type === "all_of";
+  const setSub = (j: number, p: Partial<LeafForm>) => onChange({ ...form, subs: form.subs.map((s, x) => (x === j ? { ...s, ...p } : s)) });
+  return (
+    <div className="space-y-3 rounded-md border bg-subtle p-3">
+      <p className="text-xs text-text-2">
+        {all
+          ? "Se cumple cuando TODAS las reglas de abajo se cumplen."
+          : "Se cumple cuando AL MENOS UNA de las reglas de abajo se cumple."}{" "}
+        De 2 a {COMPOUND_MAX_RULES} reglas.
+      </p>
+      {errors[withPrefix(errPrefix, "rules")] && (
+        <p role="alert" className="text-xs text-danger-text">
+          {errors[withPrefix(errPrefix, "rules")]}
+        </p>
+      )}
+      <ol className="space-y-3">
+        {form.subs.map((s, j) => (
+          <li key={j} className="space-y-3 rounded-lg border bg-background p-3">
+            <div className="flex items-end gap-2">
+              <Field label={`Regla ${j + 1}`} htmlFor={`${id}-s${j}-rule`} className="flex-1">
+                <SearchSelect
+                  id={`${id}-s${j}-rule`}
+                  value={s.type}
+                  onChange={(v) => setSub(j, { type: v })}
+                  options={conditionRuleOptions(isBookingFlow, s.type, { leafOnly: true })}
+                  searchPlaceholder="Buscar regla…"
+                  ariaLabel={`Regla ${j + 1}${who}`}
+                  disabled={disabled}
+                />
+              </Field>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={disabled || form.subs.length <= 2}
+                aria-label={`Quitar la regla ${j + 1}`}
+                onClick={() => onChange({ ...form, subs: form.subs.filter((_, x) => x !== j) })}
+              >
+                <Trash2 className="h-4 w-4 text-danger-text" aria-hidden />
+              </Button>
+            </div>
+            <LeafBody
+              id={`${id}-s${j}`}
+              k={s}
+              patch={(p) => setSub(j, p)}
+              tagOptions={tagOptions}
+              stageOptions={stageOptions}
+              err={(key) => errors[withPrefix(errPrefix, key ? `sub.${j}.${key}` : `sub.${j}`)]}
+              who={` de la regla ${j + 1}${who}`}
+              disabled={disabled}
+            />
+          </li>
+        ))}
+      </ol>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disabled || form.subs.length >= COMPOUND_MAX_RULES}
+        onClick={() => onChange({ ...form, subs: [...form.subs, emptyLeaf("tag_has")] })}
+      >
+        <Plus className="h-4 w-4" aria-hidden />
+        Agregar regla{form.subs.length >= COMPOUND_MAX_RULES ? ` (máximo ${COMPOUND_MAX_RULES})` : ""}
+      </Button>
+    </div>
+  );
 }
 
 export function SwitchFields({
@@ -317,94 +743,25 @@ export function SwitchFields({
               <SearchSelect
                 id={`case-${k.id}-rule`}
                 value={k.type}
-                onChange={(v) => patch(i, { type: v })}
+                onChange={(v) => onChange(cases.map((c, j) => (j === i ? { ...withRuleType(c, v), id: c.id, label: c.label } : c)))}
                 options={conditionRuleOptions(isBookingFlow, k.type)}
                 searchPlaceholder="Buscar regla…"
                 ariaLabel={`Regla del caso ${i + 1}`}
                 disabled={disabled}
               />
             </Field>
-            {(k.type === "tag_has" || k.type === "tag_missing") && (
-              <Field label="Etiqueta" required htmlFor={`case-${k.id}-tag`} error={errors[`case.${i}`]}>
-                <SearchSelect
-                  id={`case-${k.id}-tag`}
-                  value={k.tagId}
-                  onChange={(v) => patch(i, { tagId: v })}
-                  options={tagOptions}
-                  placeholder="Elige una etiqueta"
-                  searchPlaceholder="Buscar etiqueta…"
-                  ariaLabel={`Etiqueta del caso ${i + 1}`}
-                  invalid={!!errors[`case.${i}`]}
-                  disabled={disabled}
-                />
-              </Field>
-            )}
-            {k.type === "stage_is" && (
-              <Field label="Etapa" required htmlFor={`case-${k.id}-stage`} error={errors[`case.${i}`]}>
-                <SearchSelect
-                  id={`case-${k.id}-stage`}
-                  value={k.stageId}
-                  onChange={(v) => patch(i, { stageId: v })}
-                  options={stageOptions}
-                  placeholder="Elige una etapa"
-                  searchPlaceholder="Buscar etapa…"
-                  ariaLabel={`Etapa del caso ${i + 1}`}
-                  invalid={!!errors[`case.${i}`]}
-                  disabled={disabled}
-                />
-              </Field>
-            )}
-            {(k.type === "visited_within_days" || k.type === "upcoming_booking_days_lte" || k.type === "inactive_for_days_gte") && (
-              <Field
-                label={k.type === "visited_within_days" ? "En los últimos (días)" : k.type === "upcoming_booking_days_lte" ? "Dentro de (días) o menos" : "Sin venir desde hace (días) o más"}
-                required
-                htmlFor={`case-${k.id}-days`}
-                error={errors[`case.${i}.days`]}
-              >
-                <Input id={`case-${k.id}-days`} inputMode="numeric" value={k.days} maxLength={4} disabled={disabled} onChange={(e) => patch(i, { days: e.target.value.replace(/\D/g, "") })} />
-              </Field>
-            )}
-            {k.type === "visits_gte" && (
-              <Field label="Visitas mínimas" required htmlFor={`case-${k.id}-visits`} error={errors[`case.${i}.visits`]}>
-                <Input id={`case-${k.id}-visits`} inputMode="numeric" value={k.visits} maxLength={5} disabled={disabled} onChange={(e) => patch(i, { visits: e.target.value.replace(/\D/g, "") })} />
-              </Field>
-            )}
-            {k.type === "stamps_gte" && (
-              <Field label="Sellos mínimos" required htmlFor={`case-${k.id}-stamps`} error={errors[`case.${i}.stamps`]}>
-                <Input id={`case-${k.id}-stamps`} inputMode="numeric" value={k.stamps} maxLength={4} disabled={disabled} onChange={(e) => patch(i, { stamps: e.target.value.replace(/\D/g, "") })} />
-              </Field>
-            )}
-            {k.type === "stamps_remaining_lte" && (
-              <Field label="Le faltan como máximo (sellos)" required htmlFor={`case-${k.id}-stamps`} error={errors[`case.${i}.stamps`]}>
-                <Input id={`case-${k.id}-stamps`} inputMode="numeric" value={k.stamps} maxLength={4} disabled={disabled} onChange={(e) => patch(i, { stamps: e.target.value.replace(/\D/g, "") })} />
-              </Field>
-            )}
-            {k.type === "loyalty_milestone_is" && (
-              <Field label="Sellos del premio del disparo" required htmlFor={`case-${k.id}-stamps`} error={errors[`case.${i}.stamps`]}>
-                <Input id={`case-${k.id}-stamps`} inputMode="numeric" value={k.stamps} maxLength={4} disabled={disabled} onChange={(e) => patch(i, { stamps: e.target.value.replace(/\D/g, "") })} />
-              </Field>
-            )}
-            {k.type === "stamps_between" && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Desde (sellos)" required htmlFor={`case-${k.id}-min`} error={errors[`case.${i}.min`]}>
-                  <Input id={`case-${k.id}-min`} inputMode="numeric" value={k.min} maxLength={4} disabled={disabled} onChange={(e) => patch(i, { min: e.target.value.replace(/\D/g, "") })} />
-                </Field>
-                <Field label="Hasta (sellos)" required htmlFor={`case-${k.id}-max`} error={errors[`case.${i}.max`]}>
-                  <Input id={`case-${k.id}-max`} inputMode="numeric" value={k.max} maxLength={4} disabled={disabled} onChange={(e) => patch(i, { max: e.target.value.replace(/\D/g, "") })} />
-                </Field>
-              </div>
-            )}
-            {k.type === "var_equals" && (
-              <VarEqualsFields
-                idPrefix={`case-${k.id}`}
-                varKey={k.varKey}
-                varValue={k.varValue}
-                onKey={(v) => patch(i, { varKey: v })}
-                onValue={(v) => patch(i, { varValue: v })}
-                error={errors[`case.${i}`]}
-                disabled={disabled}
-              />
-            )}
+            <RuleBody
+              id={`case-${k.id}`}
+              form={k}
+              onChange={(next) => patch(i, next)}
+              tagOptions={tagOptions}
+              stageOptions={stageOptions}
+              isBookingFlow={isBookingFlow}
+              errors={errors}
+              errPrefix={`case.${i}`}
+              who={` del caso ${i + 1}`}
+              disabled={disabled}
+            />
           </li>
         ))}
       </ol>

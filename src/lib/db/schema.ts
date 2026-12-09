@@ -635,6 +635,8 @@ export type LoyaltyMilestone = {
   serviceIdRestriction?: string;
   /** Servicios donde se puede canjear el premio (descuento o servicio gratis). Vacío/ausente = cualquiera. */
   serviceIds?: string[];
+  /** Vigencia opcional del premio, en días desde que se desbloquea (ausente = no vence). Ver `lib/loyalty-expiry.ts`. */
+  expiresInDays?: number;
 };
 
 /* ============================================================
@@ -779,6 +781,8 @@ export const plan = pgTable(
     features: jsonb("features").$type<{
       maxStaff?: number; // Límite de personal (-1 = ilimitado)
       maxMonthlyAiTurns?: number; // Límite de turnos de IA al mes
+      /** Automatizaciones ENCENDIDAS a la vez. Ausente o -1 = ilimitadas (los planes de hoy no la fijan). */
+      maxActiveFlows?: number;
       /** Monedas: cuota mensual en UNIDADES (1 moneda = 100 unidades). -1 = ilimitada; ausente = el plan no mide. */
       monthlyCoins?: number;
       channels: ("whatsapp" | "instagram" | "messenger" | "tiktok")[];
@@ -1075,6 +1079,11 @@ export const customerLoyaltyCard = pgTable(
     walletPassIdentifier: text("wallet_pass_identifier").unique(),
     
     lastStampedAt: timestamp("last_stamped_at"),
+    /**
+     * Cuándo se desbloqueó cada premio y hasta qué día vale, por sellos del hito (`{"4": {unlockedAt, expiresOn}}`).
+     * Se escribe al cruzar el hito y se quita al canjearlo. Forma y reglas: `lib/loyalty-expiry.ts`.
+     */
+    rewardUnlocks: jsonb("reward_unlocks").$type<Record<string, { unlockedAt: string; expiresOn: string | null }>>().notNull().default({}),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -2943,6 +2952,10 @@ export const automationFlow = pgTable(
         "loyalty_reward_unlocked",
         // Cada sello que se suma a la tarjeta (`trigger_config.stamps` exacto / `minStamps` mínimo).
         "loyalty_stamp_earned",
+        // Un cliente canjea un premio de su tarjeta (`trigger_config.stamps` acota el hito). Se avisa tras el commit del canje.
+        "loyalty_reward_redeemed",
+        // Un premio con vigencia está por vencer (`trigger_config.daysBefore`, `stamps`). Lo dispara un barrido, no un hecho.
+        "loyalty_reward_expiring",
       ],
     }).notNull(),
     /**

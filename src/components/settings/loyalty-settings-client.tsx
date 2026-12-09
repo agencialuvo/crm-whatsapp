@@ -39,6 +39,8 @@ type MilestoneDto = {
   /** Formato anterior (un servicio); el servidor ya lo entrega plegado en `serviceIds`. */
   serviceIdRestriction?: string;
   serviceIds?: string[];
+  /** Vigencia en días desde que se desbloquea; ausente = no vence. */
+  expiresInDays?: number;
 };
 
 type SettingsDto = {
@@ -58,6 +60,8 @@ type Row = {
   rewardType: RewardType;
   discount: string;
   serviceIds: string[];
+  /** Días de vigencia, como texto; vacío = no vence. */
+  expiresInDays: string;
 };
 
 const DEFAULT_COLOR = "#111827";
@@ -73,6 +77,7 @@ const toRow = (m: MilestoneDto): Row => ({
   rewardType: m.rewardType,
   discount: m.discountPercentage != null ? String(m.discountPercentage) : "",
   serviceIds: restrictedServices(m),
+  expiresInDays: m.expiresInDays != null ? String(m.expiresInDays) : "",
 });
 
 /** Ajustes → Fidelización: los premios por hito del programa de sellos y el aspecto de la tarjeta. */
@@ -127,7 +132,7 @@ export function LoyaltySettingsClient({ currency }: { currency: string }) {
     const last = Math.max(0, ...rows.map((r) => Number(r.stamps) || 0));
     setRows((rs) => [
       ...rs,
-      { key: nextKey++, stamps: String(Math.min(MAX_STAMPS_REQUIRED, last + 4)), title: "", rewardType: "service_free", discount: "", serviceIds: [] },
+      { key: nextKey++, stamps: String(Math.min(MAX_STAMPS_REQUIRED, last + 4)), title: "", rewardType: "service_free", discount: "", serviceIds: [], expiresInDays: "" },
     ]);
   }
 
@@ -141,6 +146,7 @@ export function LoyaltySettingsClient({ currency }: { currency: string }) {
         rewardType: r.rewardType,
         discountPercentage: r.rewardType === "percentage_discount" && r.discount.trim() !== "" ? Number(r.discount) : null,
         serviceIds: canRestrictServices(r.rewardType) ? r.serviceIds : [],
+        expiresInDays: r.expiresInDays.trim() === "" ? null : Number(r.expiresInDays),
       })),
       enabled,
       minStampAmountCents: minAmount.trim() === "" ? 0 : (parseMoneyToCents(minAmount) ?? Number.NaN),
@@ -358,6 +364,23 @@ export function LoyaltySettingsClient({ currency }: { currency: string }) {
                         )}
                       </div>
                     )}
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor={`loy-expiry-${r.key}`}>Vigencia del premio (opcional)</Label>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id={`loy-expiry-${r.key}`}
+                        inputMode="numeric"
+                        placeholder="Sin vencimiento"
+                        value={r.expiresInDays}
+                        onChange={(e) => patchRow(r.key, { expiresInDays: e.target.value.replace(/\D/g, "").slice(0, 4) })}
+                        className="max-w-[10rem] tabular-nums"
+                        aria-invalid={!!err("expiresInDays")}
+                        disabled={saving}
+                      />
+                      <span className="text-sm text-text-2">días desde que lo gana</span>
+                    </div>
+                    {err("expiresInDays") && <p className="text-xs text-danger-text">{err("expiresInDays")}</p>}
                   </div>
                   {canRestrictServices(r.rewardType) && services.length + offers.length > 0 && (
                     <div className="space-y-1.5">

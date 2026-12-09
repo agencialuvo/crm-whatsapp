@@ -4,7 +4,8 @@ import { chatlessReadiness, describeVariableGaps } from "@/lib/automation-reach"
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { buildBirthdayRunContext } from "@/lib/salon/birthday-rescue";
-import { todayInTz } from "@/lib/time/slots";
+import { buildRepurchaseRunContext } from "@/lib/salon/repurchase-reminder";
+import { addDaysISO, todayInTz } from "@/lib/time/slots";
 import { businessTimezone } from "@/server/analytics/period";
 import { dbTriggerStore } from "@/server/automation/trigger-store";
 import { gapsOf, loadFlowTemplateSteps } from "@/server/automation/variable-check";
@@ -46,6 +47,8 @@ const MAY_BE_OUTSIDE_WINDOW = new Set([
   "sale_completed",
   "loyalty_reward_unlocked",
   "loyalty_stamp_earned",
+  "loyalty_reward_redeemed",
+  "loyalty_reward_expiring",
   "ad_referral",
 ]);
 
@@ -60,16 +63,28 @@ export function sampleRender(triggerType: string, today: string): (raw: string) 
     hora: booking ? "10:00" : null,
     servicio: booking || triggerType === "ad_referral" || triggerType === "sale_completed" ? "Servicio" : null,
     loyalty:
-      triggerType === "loyalty_reward_unlocked" || triggerType === "loyalty_stamp_earned"
-        ? { milestoneStamps: 5, title: "Premio", discountPercentage: 10, currentStamps: 5, stampsAdded: 1, stampsToNext: 1, nextTitle: "Premio" }
-        : null,
+      triggerType === "loyalty_reward_unlocked" || triggerType === "loyalty_stamp_earned" || triggerType === "loyalty_reward_expiring"
+        ? { milestoneStamps: 5, title: "Premio", discountPercentage: 10, currentStamps: 5, stampsAdded: 1, stampsToNext: 1, nextTitle: "Premio", expiresOn: addDaysISO(today, 30) }
+        : // El premio canjeado ya se entregó: no tiene vencimiento, y `{{vence}}` saldría vacío (se avisa al activar).
+          triggerType === "loyalty_reward_redeemed"
+          ? { milestoneStamps: 5, title: "Premio", discountPercentage: 10, currentStamps: 0, stampsAdded: null, stampsToNext: null, nextTitle: null, expiresOn: null }
+          : null,
     sale:
       triggerType === "sale_completed"
         ? { saleId: "sale", amountCents: 1000, paymentMethod: null, itemName: "Servicio", bookingId: null }
         : null,
     // Un flujo manual puede ser el del rescate de fin de mes: sus variables existen (el % se revisa al lanzarlo).
     birthday: triggerType === "manual" ? buildBirthdayRunContext({ today, birthdayDay: 1, benefit: "beneficio", percent: 10 }) : null,
+    // Un flujo manual también es el del recordatorio de recompra: `{{dias_sin_venir}}`, `{{ciclo}}`, `{{ultima_visita}}`.
+    repurchase:
+      triggerType === "manual"
+        ? buildRepurchaseRunContext({ status: "due", daysSince: 30, cycleDays: 25, cycleSource: "own", lastVisit: today })
+        : null,
+    // Las fechas dinámicas existen con cualquier disparador: se calculan con el «hoy» del negocio.
+    dates: { today },
   };
+  // `{{vars.clave}}` solo sale con un valor si algún paso la fijó antes: aquí se da por buena (no se puede saber sin ejecutar).
+  // El resto se renderiza con las variables REALES: un `{{...}}` ajeno se deja literal, no se confunde con una variable vacía.
   return (raw) => (/\{\{\s*vars\./i.test(raw) ? "x" : renderVars(raw, vars));
 }
 

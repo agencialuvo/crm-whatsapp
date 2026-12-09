@@ -64,7 +64,12 @@ describe("roles de la paleta", () => {
       "booking_completed",
       "booking_no_show",
     ]);
-    expect(inCat("triggers").filter((i) => i.group === "Fidelización").map((i) => i.triggerType)).toEqual(["loyalty_stamp_earned", "loyalty_reward_unlocked"]);
+    expect(inCat("triggers").filter((i) => i.group === "Fidelización").map((i) => i.triggerType)).toEqual([
+      "loyalty_stamp_earned",
+      "loyalty_reward_unlocked",
+      "loyalty_reward_expiring",
+      "loyalty_reward_redeemed",
+    ]);
   });
 
   it("no cambió lo que se puede crear: los mismos disparadores y los mismos pasos, con los mismos ids", () => {
@@ -133,7 +138,7 @@ describe("selector de reglas agrupado", () => {
   });
 
   it("los temas y su orden", () => {
-    expect(CONDITION_RULE_GROUPS.map((g) => g.label)).toEqual(["Citas", "Fidelización", "Contacto", "Datos del flujo"]);
+    expect(CONDITION_RULE_GROUPS.map((g) => g.label)).toEqual(["Citas", "Fidelización", "Contacto", "Datos del flujo", "Combinar reglas"]);
     const grupoDe = (r: string) => CONDITION_RULE_GROUPS.find((g) => (g.rules as readonly string[]).includes(r))!.label;
     for (const r of ["has_upcoming_booking", "has_confirmed_upcoming_booking", "upcoming_booking_days_lte", "visited_within_days", "inactive_for_days_gte", "visits_gte", "booking_confirmed"]) {
       expect(grupoDe(r), r).toBe("Citas");

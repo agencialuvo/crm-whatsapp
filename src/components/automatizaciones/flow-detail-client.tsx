@@ -47,6 +47,7 @@ import {
   activationBlock,
   describeStep,
   describeTrigger,
+  isLoyaltyRewardTrigger,
   reorderPositions,
   sortSteps,
   triggerLabel,
@@ -89,7 +90,7 @@ export function FlowDetailClient({ flowId }: { flowId: string }) {
   const router = useRouter();
   const [flow, setFlow] = useState<FlowDto | null>(null);
   // Un flujo de «Premio de fidelidad» atado a un hito que el programa ya no tiene nunca se activa: se avisa.
-  const loyaltyMilestones = useLoyaltyMilestones(flow?.triggerType === "loyalty_reward_unlocked");
+  const loyaltyMilestones = useLoyaltyMilestones(isLoyaltyRewardTrigger(flow?.triggerType));
   const hitoWarning =
     loyaltyMilestones && flow
       ? loyaltyHitoWarning(typeof flow.triggerConfig?.stamps === "number" ? flow.triggerConfig.stamps : null, loyaltyMilestones)
