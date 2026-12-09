@@ -19,7 +19,6 @@ export function WaitReplyNode({ data, selected }: NodeProps & { data: CanvasNode
       detail={`Hasta ${describeTimeout(minutes)}`}
       selected={selected}
       issues={data.issues}
-      width="w-80"
       outputs={outputsOf("wait_reply")}
     />
   );

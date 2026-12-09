@@ -6,6 +6,7 @@ import {
   PALETTE,
   PALETTE_CATEGORY_HINTS,
   PALETTE_CATEGORY_LABELS,
+  outputsOf,
   ROLE_LABELS,
   STEP_META,
   TRIGGER_META,
@@ -16,6 +17,7 @@ import {
 } from "@/lib/automation-canvas";
 import { CONDITION_RULE_GROUPS, CONDITION_RULE_LABELS, CREATABLE_TRIGGERS, conditionRuleOptions } from "@/lib/automation-dto";
 import { STEP_TYPES } from "@/lib/automation-schemas";
+import { widthForOutputs } from "@/components/automatizaciones/canvas/nodes/node-shell";
 import { RoleChip } from "@/components/automatizaciones/canvas/role-chip";
 
 /**
@@ -212,5 +214,25 @@ describe("el RoleChip coincide con el rol del bloque", () => {
 
   it("toneOfStepType da el tono del catálogo: el chip de un paso de la lista es el de su rol", () => {
     for (const t of STEP_TYPES) expect(toneOfStepType(t)).toBe(STEP_META[t].tone);
+  });
+});
+
+describe("ancho de los bloques según sus salidas", () => {
+  it("una o dos salidas: 240 px; hasta cinco: 320 px; más: 384 px, y nunca más del 85 % de la pantalla", () => {
+    expect(widthForOutputs(0)).toBe("w-60");
+    expect(widthForOutputs(1)).toBe("w-60");
+    expect(widthForOutputs(2)).toBe("w-60");
+    expect(widthForOutputs(3)).toContain("w-80");
+    expect(widthForOutputs(5)).toContain("w-80");
+    expect(widthForOutputs(6)).toContain("w-96");
+    expect(widthForOutputs(8)).toContain("max-w-[85vw]");
+  });
+
+  it("esperar respuesta (5 salidas) y un switch con cuatro casos (5 salidas) caben en 320 px; con más casos crece", () => {
+    expect(widthForOutputs(outputsOf("wait_reply").length)).toContain("w-80");
+    const cases = (n: number) => ({ cases: Array.from({ length: n }, (_, i) => ({ id: `c${i}`, label: `Caso ${i + 1}`, rule: { type: "has_tag", tagId: "t" } })) });
+    expect(widthForOutputs(outputsOf("switch", cases(4)).length)).toContain("w-80");
+    expect(widthForOutputs(outputsOf("switch", cases(6)).length)).toContain("w-96");
+    expect(widthForOutputs(outputsOf("condition").length)).toBe("w-60");
   });
 });

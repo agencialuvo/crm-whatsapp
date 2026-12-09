@@ -77,7 +77,11 @@ export function NodePalette({
             <div className="space-y-2">
               {byGroup(items).map(({ group, items: groupItems }) => (
                 <div key={group}>
-                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-text-4">{group}</p>
+                  {/* Un punto del color del bloque: «Mensajes» (verde) y «CRM» (gris) se distinguen aunque los dos sean «Actúa». */}
+                  <p className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-text-4">
+                    <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-sm border border-border-strong", TONE_STYLES[groupItems[0]!.tone].chip)} />
+                    {group}
+                  </p>
                   <ul className="flex flex-wrap gap-1.5 lg:flex-col lg:flex-nowrap">
                     {groupItems.map((item) => {
                       const bookingBlocked = !!item.needsBooking && !isBooking;

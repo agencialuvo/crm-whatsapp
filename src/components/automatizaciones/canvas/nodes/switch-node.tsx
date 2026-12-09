@@ -20,7 +20,6 @@ export function SwitchNode({ data, selected }: NodeProps & { data: CanvasNodeDat
       detail={detail}
       selected={selected}
       issues={data.issues}
-      width="w-80"
       outputs={outputsOf("switch", data.config)}
     />
   );
