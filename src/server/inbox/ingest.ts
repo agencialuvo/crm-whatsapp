@@ -484,6 +484,16 @@ export async function ingestInboundMessage(input: {
   // lo que importa.
   if (input.anuncio) {
     try {
+      // El flujo `ad_referral` se dispara dentro del registro y su puerta de ventana de 24 h mira `lastInboundAt`:
+      // sin esto, en un contacto NUEVO valdría `null` (el mensaje aún no se inserta) y todo flujo cuyo primer paso
+      // es texto o medio se descartaría como `window_closed`, dejando hablar solo al agente. Solo avanza (monótono):
+      // un reintento o un mensaje viejo no lo retrocede.
+      const entranteEn = toDate(input.timestamp);
+      await db
+        .update(schema.conversation)
+        .set({ lastInboundAt: sql`greatest(coalesce(${schema.conversation.lastInboundAt}, ${entranteEn}), ${entranteEn})` })
+        .where(eq(schema.conversation.id, conversation.id))
+        .catch(() => undefined);
       await registrarAnuncioDeOrigen({
         organizationId,
         contactId: contact.id,
