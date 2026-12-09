@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { DELAY_MAX_BY_UNIT, DELAY_UNITS, delayConfigSchema, waitReplyConfigSchema, waitUntilConfigSchema } from "@/lib/automation";
 import {
   CREATABLE_TRIGGERS,
   NEW_FLOW_NAME,
@@ -13,6 +15,7 @@ import {
   flowMatchesQuery,
   hourLabel,
   nextPositionY,
+  offsetParts,
   reorderPositions,
   sortSteps,
   triggerLabel,
@@ -229,5 +232,34 @@ describe("crear directo en el lienzo y renombrar", () => {
     expect(cleanFlowName("   ")).toBeNull();
     expect(cleanFlowName("x".repeat(120))).toHaveLength(120);
     expect(cleanFlowName("x".repeat(121))).toBeNull();
+  });
+});
+
+describe("los segundos son solo del paso «Esperar» (delay)", () => {
+  it("delay admite segundos hasta 3600 y conserva los topes de minutos, horas y días", () => {
+    expect(DELAY_UNITS).toContain("seconds");
+    expect(DELAY_MAX_BY_UNIT).toEqual({ seconds: 3600, minutes: 366, hours: 366, days: 366 });
+    // Un flujo guardado antes de los segundos (minutes/hours/days) sigue siendo válido.
+    for (const unit of ["minutes", "hours", "days"]) expect(delayConfigSchema.safeParse({ amount: 366, unit }).success, unit).toBe(true);
+  });
+
+  it("las esperas ancladas guardan minutos enteros: no hay fracciones ni segundos", () => {
+    const base = { anchor: "booking.scheduledAt" as const };
+    expect(waitUntilConfigSchema.safeParse({ ...base, offsetMinutes: -1440 }).success).toBe(true);
+    expect(waitUntilConfigSchema.safeParse({ ...base, offsetMinutes: -0.5 }).success).toBe(false);
+    expect(waitReplyConfigSchema.safeParse({ timeoutMinutes: 30 }).success).toBe(true);
+    expect(waitReplyConfigSchema.safeParse({ timeoutMinutes: 0.5 }).success).toBe(false);
+    expect(waitReplyConfigSchema.safeParse({ timeoutMinutes: 0 }).success).toBe(false);
+  });
+
+  it("offsetParts nunca devuelve segundos, ni en el desplazamiento más pequeño", () => {
+    for (const m of [-1, 1, -59, 45, -60, 90, -1440, 2880]) expect(offsetParts(m).unit, String(m)).not.toBe("seconds");
+  });
+
+  it("en el diálogo, «segundos» solo está en las unidades de delay, no en las de las esperas ancladas", () => {
+    const src = readFileSync("src/components/automatizaciones/step-dialog.tsx", "utf8");
+    expect(/const UNIT_OPTIONS[^=]*=\s*\(\["minutes", "hours", "days"\] as const\)/.test(src)).toBe(true);
+    expect(src).toContain("DELAY_UNIT_OPTIONS");
+    expect(src).toMatch(/revisa las esperas cada ~10 segundos/);
   });
 });
