@@ -27,6 +27,8 @@ export type FlowListItem = {
   active: boolean;
   createdAt: string;
   stepCount: number;
+  /** Cómo se edita: lista (`simple`) o lienzo (`canvas`). La lista lo muestra y ofrece abrir en el lienzo. */
+  editorMode?: "simple" | "canvas";
   /** 047 — El disparador de anuncio con los nombres VIVOS del catálogo (campaña, conjunto, anuncio); null en los demás. */
   triggerSummary?: string | null;
 };

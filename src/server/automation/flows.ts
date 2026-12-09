@@ -288,6 +288,7 @@ export async function listFlows(organizationId: string) {
       name: f.name,
       triggerType: f.triggerType,
       active: f.active,
+      editorMode: f.editorMode,
       createdAt: f.createdAt,
       triggerConfig: f.triggerConfig,
       // Nombres calificados a mano: dentro de la subconsulta Drizzle pinta las columnas SIN tabla y

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronRight, Copy, Plus, Search, Trash2, Zap } from "lucide-react";
+import { ChevronRight, Copy, Plus, Search, Trash2, Workflow, Zap } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DataTablePagination, DataTableToolbar } from "@/components/ui/data-table-pagination";
@@ -38,6 +38,7 @@ export function AutomationsClient() {
   const [toggling, setToggling] = useState<string | null>(null);
   const [removing, setRemoving] = useState<FlowListItem | null>(null);
   const [duplicating, setDuplicating] = useState<string | null>(null);
+  const [openingCanvas, setOpeningCanvas] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // Buscador: filtra por nombre, disparador y su resumen; al escribir, la tabla vuelve a la página 1 (`resetKey`).
   const visible = useMemo(() => (flows ?? NONE).filter((f) => flowMatchesQuery(f, query)), [flows, query]);
@@ -96,6 +97,20 @@ export function AutomationsClient() {
       setActionError(describeError(err));
     } finally {
       setDuplicating(null);
+    }
+  }
+
+  // Abrir en el lienzo un flujo que está en lista: el servidor lo convierte (siempre se puede, no hay cambios sin guardar
+  // en la lista) y se entra; el de «Modo Visual» del detalle, sin el paso intermedio.
+  async function openInCanvas(flow: FlowListItem) {
+    setActionError(null);
+    setOpeningCanvas(flow.id);
+    try {
+      await apiFetch(`/api/automations/${flow.id}/mode`, { method: "POST", json: { mode: "canvas" } });
+      router.push(`/automatizaciones/${flow.id}`);
+    } catch (err) {
+      setActionError(describeError(err));
+      setOpeningCanvas(null);
     }
   }
 
@@ -252,6 +267,9 @@ export function AutomationsClient() {
                         >
                           {f.name}
                         </Link>
+                        <p className="mt-0.5 text-[11px] text-text-3" data-testid="flow-editor-mode">
+                          {f.editorMode === "canvas" ? "Lienzo" : "Lista de pasos"}
+                        </p>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
                         <Badge variant="secondary">{triggerLabel(f.triggerType)}</Badge>
@@ -283,6 +301,18 @@ export function AutomationsClient() {
                         {block && <p className="mt-1 text-[11px] text-text-3">Sin pasos: agrégalos para encenderlo.</p>}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-right">
+                        {f.editorMode !== "canvas" && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Abrir «${f.name}» en el lienzo`}
+                            title="Abrir en el lienzo (dibuja el flujo con ramas y saltos)"
+                            disabled={openingCanvas === f.id}
+                            onClick={() => void openInCanvas(f)}
+                          >
+                            <Workflow className="h-4 w-4" aria-hidden />
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="icon"
