@@ -146,7 +146,7 @@ describe("ajustes por secciones", () => {
     expect(settingsSections({}).map((s) => s.title)).not.toContain("Fidelización");
     const sections = settingsSections({ salon: true });
     expect(sections.map((s) => s.title)).toEqual(["Canales", "Negocio", "Fidelización", "Sistema", "Cuenta"]);
-    expect(links(sections).Fidelización).toEqual(["Campaña de cumpleaños", "Tarjeta de fidelización"]);
+    expect(links(sections).Fidelización).toEqual(["Campaña de cumpleaños", "Tarjeta de sellos"]);
     expect(links(sections).Negocio).toEqual(["Marca", "Plantillas", "Equipo"]);
   });
 

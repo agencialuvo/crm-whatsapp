@@ -200,7 +200,7 @@ export function LoyaltySettingsClient({ currency }: { currency: string }) {
         <CardHeader>
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
-              <CardTitle>Tarjeta de fidelización</CardTitle>
+              <CardTitle>Tarjeta de sellos</CardTitle>
               <CardDescription>
                 Programa de sellos: cada venta que cumple las reglas suma un sello y, al llegar a la meta, el cliente
                 canjea su premio.

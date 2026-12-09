@@ -233,6 +233,13 @@ export function salonHomePath({
   );
 }
 
+/**
+ * «Tipo de negocio» está OCULTA del menú de Ajustes por ahora. No se eliminó nada: la pantalla (`/ajustes/sector`), su
+ * API y el menú por sector siguen funcionando. Poner en `true` (o `NEXT_PUBLIC_SECTOR_SETTINGS=on`, que se lee al
+ * construir) devuelve el enlace, sin tocar nada más.
+ */
+export const SECTOR_SETTINGS_VISIBLE = process.env.NEXT_PUBLIC_SECTOR_SETTINGS === "on";
+
 export type SettingsLink = { href: string; label: string };
 
 export type SettingsSection = {
@@ -303,13 +310,13 @@ export function settingsSections({
   // La agenda (horarios, huecos y conexión con el calendario) es parte del negocio, junto al equipo que la atiende.
   if (agenda) negocio.push({ href: "/ajustes/calendario", label: "Agenda" });
   if (atribucion) negocio.push({ href: "/ajustes/anuncios", label: "Anuncios" });
-  if (sector) negocio.push({ href: "/ajustes/sector", label: "Tipo de negocio" });
+  if (sector && SECTOR_SETTINGS_VISIBLE) negocio.push({ href: "/ajustes/sector", label: "Tipo de negocio" });
 
   // Fidelización (retención y recompra): herramientas opcionales, solo con el módulo del salón.
   const fidelizacion: SettingsLink[] = salon
     ? [
         { href: "/ajustes/cumpleanos", label: "Campaña de cumpleaños" },
-        { href: "/ajustes/fidelizacion", label: "Tarjeta de fidelización" },
+        { href: "/ajustes/fidelizacion", label: "Tarjeta de sellos" },
       ]
     : [];
 

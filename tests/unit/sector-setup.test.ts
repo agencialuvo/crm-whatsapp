@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { settingsSections } from "@/lib/nav";
+import { SECTOR_SETTINGS_VISIBLE, settingsSections } from "@/lib/nav";
 import { SECTOR_KEY_PATTERN } from "@/lib/business-sector";
 
 const read = (p: string) => readFileSync(p, "utf8");
@@ -62,14 +62,11 @@ describe("Ajustes → Tipo de negocio", () => {
   const links = (s: { title: string; links: { label: string }[] }[]) =>
     Object.fromEntries(s.map((x) => [x.title, x.links.map((l) => l.label)]));
 
-  it("aparece en Negocio solo si la organización tiene perfil de sector", () => {
+  it("está oculta del menú de Ajustes (la pantalla sigue existiendo, solo no hay enlace)", () => {
+    expect(SECTOR_SETTINGS_VISIBLE).toBe(false);
     expect(links(settingsSections({})).Negocio).not.toContain("Tipo de negocio");
-    expect(links(settingsSections({ sector: true })).Negocio).toEqual([
-      "Marca",
-      "Plantillas",
-      "Equipo",
-      "Tipo de negocio",
-    ]);
+    expect(links(settingsSections({ sector: true })).Negocio).toEqual(["Marca", "Plantillas", "Equipo"]);
+    expect(existsSync("src/app/(app)/ajustes/sector/page.tsx")).toBe(true);
   });
 
   it("la llave del sector solo admite minúsculas, dígitos, guion y guion bajo", () => {

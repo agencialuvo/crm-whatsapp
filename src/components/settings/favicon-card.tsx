@@ -2,7 +2,8 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ImageUp, Trash2 } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Images, ImageUp, Trash2 } from "lucide-react";
 import type { Branding } from "@/lib/branding";
 import {
   faviconHref,
@@ -11,6 +12,7 @@ import {
 } from "@/lib/favicon";
 import { DEFAULT_FAVICON_SRC } from "@/lib/favicon-default";
 import { Button } from "@/components/ui/button";
+import { MediaPickerDialog } from "@/components/medios/media-picker";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 /**
@@ -33,6 +35,41 @@ export function FaviconCard({ branding }: { branding: Branding }) {
   const src = actual
     ? `${faviconHref({ ...branding, favicon: actual })}&r=${rev}`
     : DEFAULT_FAVICON_SRC;
+
+  const [galeria, setGaleria] = useState(false);
+
+  /**
+   * Elegir el logo de la galería de Medios. La imagen se baja, se reduce a un icono (máx. 256 px, PNG) en el
+   * navegador —las fotos de la galería casi siempre pesan más que el tope del icono— y se sube por la misma ruta
+   * que un archivo propio. Un SVG pequeño se sube tal cual.
+   */
+  async function elegirDeGaleria(medio: { id: string; mime: string }) {
+    setGaleria(false);
+    setError(null);
+    setSubiendo(true);
+    try {
+      const r = await fetch(`/api/medios/${medio.id}/archivo`);
+      if (!r.ok) throw new Error("No se pudo leer esa imagen de la galería");
+      const original = await r.blob();
+      let archivo: Blob = original;
+      if (!(medio.mime === "image/svg+xml" && original.size <= MAX_FAVICON_BYTES)) {
+        const bmp = await createImageBitmap(original);
+        const k = Math.min(1, 256 / Math.max(bmp.width, bmp.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(bmp.width * k));
+        canvas.height = Math.max(1, Math.round(bmp.height * k));
+        canvas.getContext("2d")?.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        const png = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/png"));
+        if (!png) throw new Error("No se pudo preparar la imagen");
+        archivo = png;
+      }
+      setSubiendo(false);
+      await subir(new File([archivo], "logo", { type: archivo.type || "image/png" }));
+    } catch (err) {
+      setSubiendo(false);
+      setError(err instanceof Error ? err.message : "No se pudo usar esa imagen");
+    }
+  }
 
   async function subir(file: File) {
     setError(null);
@@ -134,6 +171,9 @@ export function FaviconCard({ branding }: { branding: Branding }) {
             <ImageUp className="h-4 w-4" />
             {subiendo ? "Subiendo…" : actual ? "Cambiar logo" : "Subir logo"}
           </Button>
+          <Button variant="secondary" disabled={subiendo} onClick={() => setGaleria(true)}>
+            <Images className="h-4 w-4" /> Elegir de la galería
+          </Button>
           {actual && (
             <Button variant="ghost" disabled={subiendo} onClick={() => void quitar()}>
               <Trash2 className="h-4 w-4" /> Quitar
@@ -148,6 +188,16 @@ export function FaviconCard({ branding }: { branding: Branding }) {
         </p>
 
         {error && <p className="text-sm text-destructive">{error}</p>}
+        {galeria &&
+          createPortal(
+            <MediaPickerDialog
+              selectedId={null}
+              permitirSvg
+              onClose={() => setGaleria(false)}
+              onPick={(m) => void elegirDeGaleria(m)}
+            />,
+            document.body
+          )}
       </CardContent>
     </Card>
   );
