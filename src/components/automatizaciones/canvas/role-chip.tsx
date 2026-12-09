@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 import { TONE_STYLES } from "./node-icons";
 
 /**
- * El rol de un bloque en una palabra —Inicia, Decide, Espera, Actúa—, del color de su rol. Va en las tarjetas de la lista y
+ * El rol de un bloque en una palabra —Inicia, Decide, Espera, Actúa o Termina—, del color de su rol. Va en las tarjetas de la lista y
  * en el menú de insertar; en el lienzo el encabezado ya tiene el color, así que allí se pinta sin fondo (`plain`).
  */
 export function RoleChip({ tone, plain = false, className }: { tone: NodeTone; plain?: boolean; className?: string }) {

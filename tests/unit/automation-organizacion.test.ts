@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { CONDITION_RULE_TYPES, conditionRuleSchema } from "@/lib/automation";
 import {
@@ -14,10 +16,11 @@ import {
 } from "@/lib/automation-canvas";
 import { CONDITION_RULE_GROUPS, CONDITION_RULE_LABELS, CREATABLE_TRIGGERS, conditionRuleOptions } from "@/lib/automation-dto";
 import { STEP_TYPES } from "@/lib/automation-schemas";
+import { RoleChip } from "@/components/automatizaciones/canvas/role-chip";
 
 /**
- * Organización visual del editor de automatizaciones: los cuatro roles de la paleta (Inicia / Consulta y decide / Espera /
- * Actúa), el rol en cada tarjeta y el selector de reglas agrupado por tema. Es solo presentación: nada de esto toca el motor ni lo
+ * Organización visual del editor de automatizaciones: los cinco roles de la paleta (Inicia / Consulta y decide / Espera /
+ * Actúa / Termina), el rol en cada tarjeta y el selector de reglas agrupado por tema. Es solo presentación: nada de esto toca el motor ni lo
  * que se guarda.
  */
 
@@ -174,5 +177,40 @@ describe("selector de reglas agrupado", () => {
       expect(fuera, r).toContain(r);
     }
     expect(fuera).toHaveLength(CONDITION_RULE_TYPES.length - 1);
+  });
+});
+
+describe("el RoleChip coincide con el rol del bloque", () => {
+  // Cada categoría de la paleta tiene una sola etiqueta de rol en la tarjeta.
+  const ROLE_BY_CATEGORY: Record<PaletteCategory, string> = {
+    triggers: "Inicia",
+    decide: "Decide",
+    wait: "Espera",
+    actions: "Actúa",
+    end: "Termina",
+  };
+  const toneOf = (i: (typeof PALETTE)[number]) => (i.kind === "trigger" ? TRIGGER_META[i.triggerType!].tone : STEP_META[i.stepType!].tone);
+  const chipRole = (tone: Parameters<typeof RoleChip>[0]["tone"]) =>
+    /data-role="([^"]+)"/.exec(renderToStaticMarkup(createElement(RoleChip, { tone })))?.[1];
+
+  it("hay cinco etiquetas de rol distintas en las tarjetas, una por categoría de la paleta", () => {
+    expect(new Set(Object.values(ROLE_LABELS))).toEqual(new Set(Object.values(ROLE_BY_CATEGORY)));
+    expect(Object.values(ROLE_BY_CATEGORY)).toHaveLength(5);
+  });
+
+  it("todo bloque de la paleta muestra en su RoleChip el rol de su categoría", () => {
+    for (const i of PALETTE) {
+      expect(chipRole(toneOf(i)), i.id).toBe(ROLE_BY_CATEGORY[i.category]);
+    }
+  });
+
+  it("el chip escribe la etiqueta visible y no cambia con la variante sin fondo", () => {
+    const html = renderToStaticMarkup(createElement(RoleChip, { tone: "wait", plain: true }));
+    expect(html).toContain(">Espera<");
+    expect(html).toContain('data-role="Espera"');
+  });
+
+  it("toneOfStepType da el tono del catálogo: el chip de un paso de la lista es el de su rol", () => {
+    for (const t of STEP_TYPES) expect(toneOfStepType(t)).toBe(STEP_META[t].tone);
   });
 });
