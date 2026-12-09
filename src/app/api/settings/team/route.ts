@@ -18,6 +18,8 @@ export const GET = withAuth(async (session) => {
       id: schema.member.id,
       role: schema.member.role,
       createdAt: schema.member.createdAt,
+      userId: schema.member.userId,
+      disabledAt: schema.member.disabledAt,
       name: schema.user.name,
       email: schema.user.email,
     })
@@ -31,6 +33,8 @@ export const GET = withAuth(async (session) => {
       name: m.name,
       email: m.email,
       createdAt: m.createdAt.toISOString(),
+      disabled: m.disabledAt !== null,
+      isSelf: m.userId === session.userId,
     })),
   });
 });

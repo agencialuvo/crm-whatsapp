@@ -806,6 +806,13 @@
       "when": 1796742869716,
       "tag": "0114_loyalty_sale_earned_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1796790661714,
+      "tag": "0115_member_disabled",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,4 @@
-import { count, eq, sql } from "drizzle-orm";
+import { and, count, eq, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
@@ -170,7 +170,8 @@ export async function resolveMembership(
       role: schema.member.role,
     })
     .from(schema.member)
-    .where(eq(schema.member.userId, userId))
+    // Un miembro deshabilitado por el propietario no tiene organización activa: no entra.
+    .where(and(eq(schema.member.userId, userId), isNull(schema.member.disabledAt)))
     .limit(1);
   return rows[0] ?? null;
 }

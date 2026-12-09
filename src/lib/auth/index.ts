@@ -1,3 +1,4 @@
+import { isAccountDisabled } from "@/server/auth/team-members";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
@@ -137,6 +138,13 @@ function createAuth() {
           // Un registro sin verificar no entra con solo la contraseña: primero el código del correo.
           // Responde igual que una contraseña mala (no se revela qué correos están a medias).
           if (account && (await findPendingSignup(email))) {
+            throw new APIError("UNAUTHORIZED", {
+              code: "INVALID_EMAIL_OR_PASSWORD",
+              message: "Invalid email or password",
+            });
+          }
+          // Una cuenta de equipo deshabilitada no inicia sesión (mismo mensaje que una contraseña mala).
+          if (account && (await isAccountDisabled(account.id))) {
             throw new APIError("UNAUTHORIZED", {
               code: "INVALID_EMAIL_OR_PASSWORD",
               message: "Invalid email or password",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { UserPlus } from "lucide-react";
+import { Ban, CheckCircle2, Trash2, UserPlus } from "lucide-react";
 import { CaptchaNotice, useCaptcha } from "@/components/auth/captcha";
 import { ContactAvatar } from "@/components/avatar";
 import { CAPTCHA_ACTIONS, CAPTCHA_HEADER, CAPTCHA_UNAVAILABLE_MESSAGE } from "@/lib/captcha";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ConfirmDialog } from "@/components/negocio/modal";
 
 type Member = {
   id: string;
@@ -17,6 +18,8 @@ type Member = {
   name: string;
   email: string;
   createdAt: string;
+  disabled: boolean;
+  isSelf: boolean;
 };
 
 export function TeamClient() {
@@ -28,6 +31,9 @@ export function TeamClient() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const captcha = useCaptcha();
+  const [aEliminar, setAEliminar] = useState<Member | null>(null);
+  const [accionError, setAccionError] = useState<string | null>(null);
+  const [ocupadoId, setOcupadoId] = useState<string | null>(null);
 
   const refetch = useCallback(async () => {
     const res = await fetch("/api/settings/team").catch(() => null);
@@ -39,6 +45,33 @@ export function TeamClient() {
   useEffect(() => {
     void refetch();
   }, [refetch]);
+
+  async function mensajeDe(res: Response | null, porDefecto: string) {
+    const data = (await res?.json().catch(() => null)) as { error?: { message?: string } } | null;
+    return data?.error?.message ?? porDefecto;
+  }
+
+  async function alternar(m: Member) {
+    setAccionError(null);
+    setOcupadoId(m.id);
+    const res = await fetch(`/api/settings/team/${m.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ disabled: !m.disabled }),
+    }).catch(() => null);
+    setOcupadoId(null);
+    if (!res?.ok) {
+      setAccionError(await mensajeDe(res, "No se pudo cambiar el estado de la cuenta"));
+      return;
+    }
+    void refetch();
+  }
+
+  async function eliminar(m: Member) {
+    const res = await fetch(`/api/settings/team/${m.id}`, { method: "DELETE" }).catch(() => null);
+    if (!res?.ok) throw new Error(await mensajeDe(res, "No se pudo eliminar la cuenta"));
+    void refetch();
+  }
 
   function generatePassword() {
     const alphabet =
@@ -167,12 +200,50 @@ export function TeamClient() {
               <p className="truncate text-sm font-medium">{m.name}</p>
               <p className="text-xs text-muted-foreground">{m.email}</p>
             </div>
+            {m.disabled && <Badge variant="warning">Deshabilitada</Badge>}
             <Badge variant={m.role === "owner" ? "default" : "secondary"}>
               {m.role === "owner" ? "Propietario" : "Miembro"}
             </Badge>
+            {m.role !== "owner" && !m.isSelf && (
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={ocupadoId === m.id}
+                  onClick={() => void alternar(m)}
+                >
+                  {m.disabled ? <CheckCircle2 className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
+                  {m.disabled ? "Habilitar" : "Deshabilitar"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={ocupadoId === m.id}
+                  className="text-danger-text hover:text-danger-text"
+                  onClick={() => setAEliminar(m)}
+                >
+                  <Trash2 className="h-4 w-4" /> Eliminar
+                </Button>
+              </div>
+            )}
           </div>
         ))}
+        {accionError && <p role="alert" className="text-sm text-destructive">{accionError}</p>}
       </div>
+      {aEliminar && (
+        <ConfirmDialog
+          title="Eliminar cuenta"
+          message={
+            <>
+              Se eliminará la cuenta de <strong>{aEliminar.name}</strong> ({aEliminar.email}) y dejará de poder entrar.
+              Esta acción no se puede deshacer. Si solo quieres que no entre por ahora, usa «Deshabilitar».
+            </>
+          }
+          confirmLabel="Eliminar cuenta"
+          onConfirm={() => eliminar(aEliminar)}
+          onClose={() => setAEliminar(null)}
+        />
+      )}
     </div>
   );
 }

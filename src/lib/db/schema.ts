@@ -114,6 +114,8 @@ export const member = pgTable("member", {
     .references(() => user.id, { onDelete: "cascade" }),
   role: text("role").notNull().default("member"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+  /** Cuenta deshabilitada por el propietario: conserva todo, pero no puede entrar (`resolveMembership`). */
+  disabledAt: timestamp("disabled_at"),
 });
 
 export const invitation = pgTable("invitation", {
