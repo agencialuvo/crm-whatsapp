@@ -39,6 +39,7 @@ const MEDIA_LABELS: Record<string, string> = {
   location: "Ubicación",
   contacts: "Contacto compartido",
   template: "Plantilla",
+  interactive: "Mensaje con botones",
 };
 
 export function mediaLabel(type: string): string {

@@ -18,6 +18,7 @@ import type { MessageDto, MessageMediaDto } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { isNearBottom, isOlderThanSeen } from "@/lib/inbox-state";
 import { hhmmTo12h } from "@/lib/time/slots";
+import { interactiveView } from "@/lib/whatsapp-buttons-ui";
 import { formatBytes, mediaLabel } from "./helpers";
 
 function StatusTicks({ status }: { status: MessageDto["status"] }) {
@@ -45,7 +46,7 @@ type ContactPayload = {
 };
 
 /** 008 — Previsualización del adjunto de un mensaje, por tipo. */
-function MediaBlock({ media }: { media: MessageMediaDto }) {
+function MediaBlock({ media, fallbackText }: { media: MessageMediaDto; fallbackText?: string | null }) {
   const src = `/api/media/${media.assetId}`;
 
   if (media.kind === "location") {
@@ -78,18 +79,24 @@ function MediaBlock({ media }: { media: MessageMediaDto }) {
   }
 
   if (media.kind === "interactive") {
-    const msg = (media.payload ?? {}) as { body?: string; buttons?: { id?: string; label?: string }[] };
+    const { body, labels } = interactiveView(media.payload, fallbackText);
     return (
       <span className="flex flex-col gap-1.5">
-        {msg.body && <span className="whitespace-pre-wrap break-words">{msg.body}</span>}
-        {msg.buttons?.map((b, i) => (
-          <span
-            key={b.id ?? i}
-            className="rounded-md border border-border bg-surface px-2 py-1 text-center text-[12.5px] font-medium text-brand-ink"
-          >
-            {b.label}
+        {body && <span className="whitespace-pre-wrap break-words">{body}</span>}
+        {labels.length > 0 && (
+          // Solo informativo: así lo vio el cliente. No son clicables (el que toca es él, desde su teléfono).
+          <span role="list" aria-label="Botones enviados" className="flex flex-wrap gap-1">
+            {labels.map((label, i) => (
+              <span
+                key={`${label}-${i}`}
+                role="listitem"
+                className="max-w-full truncate rounded-full border border-border bg-surface/70 px-2.5 py-0.5 text-[12px] font-medium text-brand-ink"
+              >
+                {label}
+              </span>
+            ))}
           </span>
-        ))}
+        )}
       </span>
     );
   }
@@ -390,14 +397,15 @@ export function MessageThread({
                 >
                   {m.media ? (
                     <span className="block">
-                      <MediaBlock media={m.media} />
+                      <MediaBlock media={m.media} fallbackText={m.text} />
                       {m.media.caption && (
                         <span className="mt-1 block whitespace-pre-wrap break-words">
                           {m.media.caption}
                         </span>
                       )}
                     </span>
-                  ) : m.type === "text" || m.type === "template" ? (
+                  ) : m.type === "text" || m.type === "template" || m.type === "interactive" ? (
+                    // «interactive» sin su adjunto (fila vieja o dañada): al menos el cuerpo, como texto.
                     <span className="whitespace-pre-wrap break-words">
                       {m.text}
                     </span>

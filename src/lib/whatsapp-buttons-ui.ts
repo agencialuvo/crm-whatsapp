@@ -89,3 +89,13 @@ export function summarizeButtons(config: unknown): string | null {
   const labels = buttonLabels(config);
   return labels.length ? `Botones: ${labels.join(" · ")}` : null;
 }
+
+/**
+ * Lo que la burbuja de la bandeja muestra de un mensaje interactivo (`media_asset.payload` = `{ body, buttons }`).
+ * Tolerante: un payload dañado o viejo nunca revienta el hilo; sin cuerpo cae al texto del mensaje.
+ */
+export function interactiveView(payload: unknown, fallbackBody?: string | null): { body: string; labels: string[] } {
+  const p = (payload && typeof payload === "object" ? payload : {}) as { body?: unknown };
+  const body = typeof p.body === "string" && p.body.trim() ? p.body : (fallbackBody ?? "");
+  return { body, labels: buttonLabels(payload) };
+}
