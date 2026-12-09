@@ -87,7 +87,8 @@ export type MessageMediaDto = {
     | "document"
     | "sticker"
     | "location"
-    | "contacts";
+    | "contacts"
+    | "interactive";
   mimeType: string | null;
   fileName: string | null;
   fileSize: number | null;

@@ -1,4 +1,4 @@
-import { sendLibraryMedia, sendText } from "@/server/inbox/send";
+import { sendInteractive, sendLibraryMedia, sendText } from "@/server/inbox/send";
 import { sendTemplate } from "@/server/whatsapp/templates";
 import { businessTimezone } from "@/server/analytics/period";
 import { processRow, type Deps, type Row } from "@/server/automation/engine";
@@ -58,6 +58,7 @@ export function defaultDeps(): Deps {
     sendText: (input) => sendText({ ...input, automatico: true }),
     sendTemplate: (input) => sendTemplate({ ...input, automatico: true }),
     sendMedia: (input) => sendLibraryMedia({ ...input, automatico: true }),
+    sendInteractive: (input) => sendInteractive({ ...input, automatico: true }),
     loadMedia: loadMediaFile,
     isOptedOut,
     recentAutomaticSends: queue.recentAutomaticSends,

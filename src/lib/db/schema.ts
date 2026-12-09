@@ -1790,6 +1790,8 @@ export const mediaAsset = pgTable(
         "sticker",
         "location",
         "contacts",
+        // Mensaje con botones de respuesta rápida: sin archivo; `payload` = { body, buttons }. Columna de texto: sin migración.
+        "interactive",
       ],
     }).notNull(),
     /** media id de Graph (entrantes/salientes subidos); NULL en location/contacts. */

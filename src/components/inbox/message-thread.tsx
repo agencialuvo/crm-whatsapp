@@ -77,6 +77,23 @@ function MediaBlock({ media }: { media: MessageMediaDto }) {
     );
   }
 
+  if (media.kind === "interactive") {
+    const msg = (media.payload ?? {}) as { body?: string; buttons?: { id?: string; label?: string }[] };
+    return (
+      <span className="flex flex-col gap-1.5">
+        {msg.body && <span className="whitespace-pre-wrap break-words">{msg.body}</span>}
+        {msg.buttons?.map((b, i) => (
+          <span
+            key={b.id ?? i}
+            className="rounded-md border border-border bg-surface px-2 py-1 text-center text-[12.5px] font-medium text-brand-ink"
+          >
+            {b.label}
+          </span>
+        ))}
+      </span>
+    );
+  }
+
   if (media.kind === "contacts") {
     const list = Array.isArray(media.payload)
       ? (media.payload as ContactPayload[])

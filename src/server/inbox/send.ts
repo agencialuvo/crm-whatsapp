@@ -52,6 +52,12 @@ import { invalidateWaMediaId, MediaArchivoAusente, resolveWaMediaId } from "@/se
 import { nombreDeEnvio, resolverEnvio } from "@/server/medios/envio";
 import { enviarYRegistrar } from "@/server/inbox/outbox";
 import {
+  buildButtonsPayload,
+  checkButtonMessage,
+  WA_BUTTON_BODY_MAX,
+  type WhatsappButton,
+} from "@/lib/whatsapp-buttons";
+import {
   saveMediaFile,
   uploadGraphMedia,
   validateOutgoing,
@@ -702,6 +708,75 @@ export async function sendStructured(
       type: input.kind,
       text: null,
       origin: "operator",
+      mediaAssetId: asset.id,
+      media: asset,
+    },
+    estadoAlAceptar: "pending",
+    enviar: () =>
+      callGraphSend(credentials, {
+        messaging_product: "whatsapp",
+        ...target.destinatario,
+        ...payload,
+      }),
+  });
+  return { messageId };
+}
+
+/**
+ * Envía un mensaje con botones de respuesta rápida (1 a 3). Solo WhatsApp y solo dentro de la ventana de 24 h (el
+ * pre-vuelo ya la exige). El cuerpo se mide YA RENDERIZADO: con botones admite 1024 caracteres, no los 4096 del texto.
+ * Se guarda como mensaje `interactive` con el texto del cuerpo y un `media_asset` (`payload` = { body, buttons }), sin
+ * migración, para que la bandeja pueda mostrar qué botones se ofrecieron.
+ */
+export async function sendInteractive(input: {
+  conversationId: string;
+  organizationId: string;
+  body: string;
+  buttons: readonly WhatsappButton[];
+  /** Lo manda un flujo de automatización (no cuenta como primera respuesta). */
+  automatico?: boolean;
+}): Promise<SendResult> {
+  const body = input.body.trim();
+  if (body.length > WA_BUTTON_BODY_MAX) {
+    throw new SendError(
+      "text_too_long",
+      `Con botones el mensaje admite hasta ${WA_BUTTON_BODY_MAX} caracteres (este tiene ${body.length}): acórtalo`
+    );
+  }
+  const checked = checkButtonMessage({ body, buttons: input.buttons });
+  if (!checked.ok) throw new SendError("meta_error", checked.error);
+
+  const target = await prepareSend(input.conversationId, input.organizationId);
+  // Los botones son de WhatsApp: los demás canales no tienen credenciales de Graph que usar.
+  if (!target.credentials) {
+    throw new SendError("meta_error", "Este canal no admite botones; manda el texto");
+  }
+  const credentials = target.credentials;
+  const payload = buildButtonsPayload(checked.value);
+
+  // 041: el contenido se guarda ANTES de llamar a Graph, para que una burbuja fallida también muestre qué se quiso mandar.
+  const db = getDb();
+  const assetRows = await db
+    .insert(schema.mediaAsset)
+    .values({
+      id: newId("mediaAsset"),
+      organizationId: input.organizationId,
+      kind: "interactive",
+      payload: { body: checked.value.body, buttons: checked.value.buttons },
+      fetchStatus: "available",
+    })
+    .returning();
+  const asset = assetRows[0]!;
+
+  const { messageId } = await enviarYRegistrar({
+    organizationId: input.organizationId,
+    conversationId: input.conversationId,
+    consumo: { channel: target.conversation.channel },
+    automatico: input.automatico,
+    fila: {
+      type: "interactive",
+      text: checked.value.body,
+      origin: input.automatico ? "automation" : "operator",
       mediaAssetId: asset.id,
       media: asset,
     },

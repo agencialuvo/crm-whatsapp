@@ -26,7 +26,7 @@ export type MediaKind = (typeof schema.mediaAsset.$inferSelect)["kind"];
 
 /** Límites de la Cloud API por tipo (validados ANTES de tocar red, FR-007). */
 export const MEDIA_LIMITS: Record<
-  Exclude<MediaKind, "location" | "contacts">,
+  Exclude<MediaKind, "location" | "contacts" | "interactive">,
   { maxBytes: number; mimes: RegExp; label: string }
 > = {
   image: {

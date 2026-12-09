@@ -44,6 +44,7 @@ import {
 import { AUTOMATION_RATE_LIMIT, decideRateLimit, rateLimitHoldExpired } from "@/lib/automation-compliance";
 import { allowsOpenChat } from "@/lib/automation-reach";
 import { dayLabelInTz, timeInTz, todayInTz } from "@/lib/time/slots";
+import { WA_BUTTON_BODY_MAX, type WhatsappButton } from "@/lib/whatsapp-buttons";
 import type { CodeRunResult } from "@/server/automation/sandbox";
 import { isWindowOpen } from "@/server/inbox/window";
 
@@ -150,6 +151,16 @@ export type Deps = {
     /** 048: el id del medio de la biblioteca; el envío resuelve su `media_id` de WhatsApp (caché por número). */
     mediaId: string;
     caption?: string;
+  }): Promise<{ messageId: string }>;
+  /**
+   * Mensaje con botones de respuesta rápida (el paso `send_whatsapp` con `buttons`). Opcional: sin definir, un paso con
+   * botones falla a la vista (`interactive_unavailable`) en vez de salir sin ellos.
+   */
+  sendInteractive?(input: {
+    organizationId: string;
+    conversationId: string;
+    body: string;
+    buttons: WhatsappButton[];
   }): Promise<{ messageId: string }>;
   /** Los metadatos de un medio de la biblioteca (no sus bytes). */
   loadMedia(organizationId: string, mediaId: string): Promise<MediaFile>;
@@ -830,14 +841,29 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
         ...(caption ? { caption } : {}),
       });
     } else if (decision.kind === "text") {
-      const config = cfgResult.data as { content?: string };
+      const config = cfgResult.data as { content?: string; buttons?: WhatsappButton[] };
       const text = renderVars(config.content!, vars);
-      payload = { mode: "text", conversationId: target.conversationId, text };
-      sent = await deps.sendText({
-        organizationId: row.organizationId,
-        conversationId: target.conversationId,
-        text,
-      });
+      if (config.buttons?.length) {
+        // Con botones el tope es de 1024 y se mide sobre el texto YA renderizado (`{{name}}` y demás pueden alargarlo).
+        if (!deps.sendInteractive) return await fail("interactive_unavailable");
+        if (text.trim().length > WA_BUTTON_BODY_MAX) {
+          return await fail("text_too_long", { length: text.trim().length, max: WA_BUTTON_BODY_MAX });
+        }
+        payload = { mode: "interactive", conversationId: target.conversationId, text, buttons: config.buttons };
+        sent = await deps.sendInteractive({
+          organizationId: row.organizationId,
+          conversationId: target.conversationId,
+          body: text,
+          buttons: config.buttons,
+        });
+      } else {
+        payload = { mode: "text", conversationId: target.conversationId, text };
+        sent = await deps.sendText({
+          organizationId: row.organizationId,
+          conversationId: target.conversationId,
+          text,
+        });
+      }
     } else {
       const config = cfgResult.data as { templateId?: string; variables?: string[] };
       const variables = (config.variables ?? []).map((v) => renderVars(v, vars));
