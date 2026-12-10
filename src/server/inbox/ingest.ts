@@ -333,6 +333,41 @@ export async function processMessagesValue(value: WebhookValue): Promise<void> {
 }
 
 /**
+ * Metadatos SEGUROS de un eco que se descarta, para el registro: solo la FORMA del evento, nunca su contenido.
+ * Sin texto, sin teléfonos ni BSUID, sin valores: únicamente el id del mensaje, el tipo (acotado), los NOMBRES de los
+ * campos del evento y de `contacts[]`, y los ids de la cuenta. Sirve para ver, en el próximo eco real, qué campos trae
+ * cuando falta el destinatario (`to`) sin exponer a nadie.
+ */
+export function resumenEcoDescartado(
+  echo: WebhookMessage,
+  value: WebhookValue,
+  organizationId: string | null
+): {
+  id: string | null;
+  type: string | null;
+  campos: string[];
+  camposContactos: string[];
+  contactos: number;
+  phoneNumberId: string | null;
+  organizationId: string | null;
+} {
+  const nombres = (o: unknown) => (o && typeof o === "object" ? Object.keys(o as object) : []);
+  // Un tipo inesperado se acota y se limpia: nunca se vuelca tal cual un texto arbitrario al registro.
+  const acotado = (v: unknown, max: number) =>
+    typeof v === "string" ? v.replace(/[^\w.:-]/g, "_").slice(0, max) : null;
+  const contactos = Array.isArray(value.contacts) ? value.contacts : [];
+  return {
+    id: acotado(echo?.id, 128),
+    type: acotado(echo?.type, 40),
+    campos: nombres(echo).sort(),
+    camposContactos: [...new Set(contactos.flatMap(nombres))].sort(),
+    contactos: contactos.length,
+    phoneNumberId: acotado(value.metadata?.phone_number_id, 64),
+    organizationId: acotado(organizationId, 64),
+  };
+}
+
+/**
  * 008 — Echoes de coexistence (`smb_message_echoes`): mensajes que el dueño
  * envió A MANO desde la app de WhatsApp Business del teléfono. Se registran
  * como salientes `origin='manual'` y pausan la IA (decisión del dueño
@@ -353,9 +388,12 @@ export async function processEchoesValue(value: WebhookValue): Promise<void> {
   // Meta documenta `message_echoes`; parser tolerante a `messages` (R1).
   const echoes = value.message_echoes ?? value.messages ?? [];
   for (const echo of echoes) {
-    if (!SUPPORTED_TYPES.has(echo.type)) continue;
+    if (!SUPPORTED_TYPES.has(echo.type)) {
+      console.warn("[webhook] echo descartado (tipo no soportado)", resumenEcoDescartado(echo, value, credentials.organizationId));
+      continue;
+    }
     if (!echo.to) {
-      console.warn(`[webhook] echo ${echo.id} sin destinatario: descartado`);
+      console.warn("[webhook] echo descartado (sin destinatario)", resumenEcoDescartado(echo, value, credentials.organizationId));
       continue;
     }
     try {
