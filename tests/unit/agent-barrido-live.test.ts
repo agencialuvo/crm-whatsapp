@@ -178,6 +178,32 @@ describe.skipIf(!live)("barrido durable y tope por hora", () => {
     expect(fila!.aiEnabled).toBe(true);
   });
 
+  it("70 conversaciones calladas y marcadas NO tapan a una pendiente más nueva (la página de candidatas no se llena)", async () => {
+    // Más viejas, sin saliente (el agente decidió callar) y con el entrante marcado como atendido.
+    for (let i = 0; i < 70; i++) {
+      const c = await conv(orgA, { min: 100 + (i % 10) });
+      await marcar(orgA, c.id, c.inboundId);
+    }
+    const nueva = await conv(orgA, { min: 5 }); // más nueva que todas, sin marcar
+    const { candidatasDelBarrido } = await import("@/server/ai/barrido");
+    // Con el LIMIT de una pasada (20 × 3), antes de esta condición las 70 viejas ocupaban toda la página.
+    const filas = await candidatasDelBarrido(NOW, 60);
+    expect(filas.map((f) => f.id)).toEqual([nueva.id]);
+    expect(await tickAgent({ now: NOW })).toEqual({ agendados: 1 });
+    expect(agendadas()).toEqual([nueva.id]);
+    expect(scheduleAgentTurn).toHaveBeenCalledWith(nueva.id, nueva.inboundId, 0);
+  });
+
+  it("un entrante NUEVO tras uno atendido vuelve a ser candidato", async () => {
+    const c = await conv(orgA, { min: 30 });
+    await marcar(orgA, c.id, c.inboundId);
+    const k = `${tag}_nuevo_${++n}`;
+    await db.insert(schema.message).values({ id: `msg_bi_${k}`, organizationId: orgA, conversationId: c.id, direction: "in", text: "otra cosa", createdAt: hace(10) });
+    await db.update(schema.conversation).set({ lastInboundAt: hace(10) }).where(eq(schema.conversation.id, c.id));
+    const { candidatasDelBarrido } = await import("@/server/ai/barrido");
+    expect((await candidatasDelBarrido(NOW, 60)).map((f) => f.id)).toEqual([c.id]);
+  });
+
   it("D4: tope de 20 por pasada, lo más viejo primero", async () => {
     const ids: string[] = [];
     for (let i = 0; i < 25; i++) ids.push((await conv(orgA, { min: 100 - i })).id); // i=0 es la más VIEJA

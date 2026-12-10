@@ -70,6 +70,8 @@ export async function candidatasDelBarrido(now: Date, limite: number): Promise<C
         sql`${m.createdAt} > ${c.lastInboundAt}`
       )
     );
+  // El último entrante de la conversación (el que el agente tendría que contestar).
+  const ultimoEntrante = sql<string | null>`(select ${m.id} from ${m} where ${m.organizationId} = ${c.organizationId} and ${m.conversationId} = ${c.id} and ${m.direction} = 'in' order by ${m.createdAt} desc limit 1)`;
   return getDb()
     .select({
       id: c.id,
@@ -80,7 +82,7 @@ export async function candidatasDelBarrido(now: Date, limite: number): Promise<C
       handoffAt: c.handoffAt,
       lastInboundAt: c.lastInboundAt,
       attendedInboundId: c.aiAttendedInboundId,
-      lastInboundId: sql<string | null>`(select ${m.id} from ${m} where ${m.organizationId} = ${c.organizationId} and ${m.conversationId} = ${c.id} and ${m.direction} = 'in' order by ${m.createdAt} desc limit 1)`,
+      lastInboundId: ultimoEntrante,
     })
     .from(c)
     .innerJoin(
@@ -94,7 +96,11 @@ export async function candidatasDelBarrido(now: Date, limite: number): Promise<C
         isNull(c.handoffAt),
         gte(c.lastInboundAt, new Date(now.getTime() - BARRIDO_ANTIGUEDAD_MAX_MS)),
         lte(c.lastInboundAt, now),
-        notExists(respuesta)
+        notExists(respuesta),
+        // Un entrante que el agente ya dio por atendido (contestó o decidió callar) no es candidato. Sin esto, las
+        // conversaciones calladas —que no tienen saliente— llenarían la página (LIMIT) en cada pasada durante 2 h y
+        // taparían a las pendientes más nuevas. `is distinct from` trata el NULL (nunca atendida) como «distinto».
+        sql`${c.aiAttendedInboundId} is distinct from ${ultimoEntrante}`
       )
     )
     .orderBy(asc(c.lastInboundAt))
