@@ -161,6 +161,18 @@ describe("C1 — la fecha va en la cola del turno", () => {
     expect(iFecha).toBeGreaterThan(iUser);
     expect(msgs.at(-1)).toMatch(/UN objeto JSON de acción/);
   });
+
+  it("la fecha y el recordatorio JSON salen UNA sola vez, como mensajes de sistema posteriores al historial", async () => {
+    turno([{ id: "m1", direction: "in", text: "¿abren hoy?" }], []);
+    await runAgentTurn("cv_1");
+    const completos = chatJson.mock.calls[0]![1] as { role: string; content: string }[];
+    expect(completos[0]!.role).toBe("system");
+    expect(completos.filter((m) => m.content.includes("FECHA Y HORA ACTUAL DEL NEGOCIO"))).toHaveLength(1);
+    expect(completos.filter((m) => /UN objeto JSON de acción/.test(m.content))).toHaveLength(1);
+    const fecha = completos.find((m) => m.content.includes("FECHA Y HORA ACTUAL DEL NEGOCIO"))!;
+    expect(fecha.role).toBe("system");
+    expect(completos.indexOf(fecha)).toBeGreaterThan(completos.findIndex((m) => m.content === "¿abren hoy?"));
+  });
 });
 
 describe("Mejora 11 — revalidación antes de enviar", () => {

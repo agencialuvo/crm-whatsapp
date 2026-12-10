@@ -37,3 +37,13 @@ describe("A3 — orden-turno ignora las automatizaciones", () => {
     expect(debidosVigentes([entrante, persona], [entrante])).toEqual([]);
   });
 });
+
+describe("A3 — el despacho al cerebro externo tampoco cuenta una automatización como persona", () => {
+  it("rafagaDe excluye origin = 'automation' al decidir qué saldó una respuesta (misma regla que turn-guard)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync("src/server/brains/deliver.ts", "utf8");
+    const bloque = src.slice(src.indexOf("select max(s.created_at)"), src.indexOf("'-infinity'::timestamp"));
+    expect(bloque).toContain("s.ai_generated = false");
+    expect(bloque).toContain("s.origin <> 'automation'");
+  });
+});

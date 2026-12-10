@@ -63,6 +63,14 @@ describe("Mejora 1 — contexto temporal del agente", () => {
     expect(cola.map((m) => m.content)).toEqual(["FECHA", "FICHA", "HUECOS", TURN_FORMAT_REMINDER]);
   });
 
+  it("C1: la cola lleva el recordatorio JSON una sola vez y siempre al final", () => {
+    const cola = buildTurnTail({ contextoTemporal: "FECHA", fichaCliente: "F", mapaDeHuecos: "H", instruccionCombo: "C" });
+    const textos = cola.map((m) => m.content);
+    expect(textos.filter((t) => t === TURN_FORMAT_REMINDER)).toHaveLength(1);
+    expect(textos.at(-1)).toBe(TURN_FORMAT_REMINDER);
+    expect(textos.filter((t) => t === "FECHA")).toHaveLength(1);
+  });
+
   it("C1: la cola sin nada opcional es solo el recordatorio del formato", () => {
     expect(buildTurnTail({ contextoTemporal: null }).map((m) => m.content)).toEqual([TURN_FORMAT_REMINDER]);
   });

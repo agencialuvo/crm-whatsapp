@@ -86,7 +86,7 @@ function paraEvento(m: {
  * sin despacho. Un debido viaja aunque tenga una respuesta del agente después.
  *
  * Lo que sí lo salda es que conteste una PERSONA (cualquier saliente que no
- * sea del agente): ese mensaje ya tuvo quien lo atendiera, y mandárselo al
+ * sea del agente ni de una automatización: A3, `esRespuestaDePersona`): ese mensaje ya tuvo quien lo atendiera, y mandárselo al
  * cerebro sería contestarle dos veces al cliente.
  */
 export async function rafagaDe(
@@ -148,6 +148,7 @@ export async function rafagaDe(
               and s.conversation_id = ${conversationId}
               and s.direction = 'out'
               and s.ai_generated = false
+              and s.origin <> 'automation'
           ), '-infinity'::timestamp)`
         )
       )

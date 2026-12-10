@@ -89,3 +89,30 @@ describe("anuncio de origen en el prompt", () => {
     expect(buildAgentSystemPrompt({ ...base, profile: profile() })).toContain("NO lo inventes");
   });
 });
+
+describe("C1 — el system prompt es estable entre llamadas", () => {
+  it("el mismo turno produce el mismo prompt, byte a byte, sin importar la hora", () => {
+    const base = { profile, kb: [], stages: [{ name: "Nuevo" }], agenda: true };
+    const a = buildAgentSystemPrompt(base);
+    const reloj = Date.now;
+    try {
+      Date.now = () => reloj() + 3_600_000;
+      expect(buildAgentSystemPrompt({ ...base })).toBe(a);
+    } finally {
+      Date.now = reloj;
+    }
+  });
+
+  it("no lleva fecha ni hora del negocio (eso va en la cola del turno)", () => {
+    const p = buildAgentSystemPrompt({ profile, kb: [], stages: [], agenda: true });
+    expect(p).not.toContain("FECHA Y HORA ACTUAL DEL NEGOCIO");
+    expect(p).not.toContain(TURN_FORMAT_REMINDER);
+  });
+
+  it("su firma ya no acepta contextoTemporal", () => {
+    type Entrada = Parameters<typeof buildAgentSystemPrompt>[0];
+    // @ts-expect-error — contextoTemporal salió del prompt de sistema en C1
+    const _x: Entrada = { profile, kb: [], stages: [], contextoTemporal: "x" };
+    void _x;
+  });
+});
