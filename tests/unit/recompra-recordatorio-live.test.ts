@@ -329,4 +329,16 @@ describe.skipIf(!live)("recordatorios de recompra (Postgres real, motor real)", 
     expect(first.status).toBe("launched");
     expect((await rem.runAutoRepurchase(ORG, late)).status).toBe("already_ran");
   });
+
+  it("el automático no pierde el día si el flujo está apagado: libera el día y el siguiente barrido lo reintenta", async () => {
+    const day2 = new Date(NOW.getTime() + 26 * 3_600_000); // otro día, ya pasada la hora elegida
+    await db.update(schema.automationFlow).set({ active: false } as never).where(eq(schema.automationFlow.id, flowId));
+    const r = await rem.runAutoRepurchase(ORG, day2);
+    expect(r).toEqual({ status: "not_fired", reason: "flow_inactive" });
+    // Con el flujo apagado el día quedó libre: otra pasada vuelve a intentarlo (no «already_ran»).
+    expect((await rem.runAutoRepurchase(ORG, day2)).status).toBe("not_fired");
+    await db.update(schema.automationFlow).set({ active: true } as never).where(eq(schema.automationFlow.id, flowId));
+    expect((await rem.runAutoRepurchase(ORG, day2)).status).toBe("launched");
+    expect((await rem.runAutoRepurchase(ORG, day2)).status).toBe("already_ran");
+  });
 });
