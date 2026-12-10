@@ -1,4 +1,4 @@
-import { eq, gte, inArray } from "drizzle-orm";
+import { and, eq, gt, inArray, gte, ne } from "drizzle-orm";
 import {
   adReferralDedupeKey,
   adReferralDedupeKeyFor,
@@ -8,6 +8,7 @@ import {
   parseAdReferralConfig,
   type AdHierarchy,
 } from "@/lib/automation";
+import { ORIGEN_AUTOMATICO } from "@/lib/agent/persona";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { chunk } from "@/lib/meta/ads";
@@ -27,17 +28,48 @@ import { dbTriggerStore, type TriggerStore } from "@/server/automation/trigger-s
  * Es idempotente: `automation_run` es único por organización + flujo + contacto + llave, así que repetirlo (cada
  * sincronización lo llama) no duplica nada; y quien ya recibió el flujo por el anuncio, su conjunto o su campaña no lo
  * recibe otra vez (`adReferralEquivalentKeys`). Llega TARDE (hasta 48 h después del mensaje): si el primer envío es texto
- * libre y la ventana de 24 h ya estará cerrada, el cliente queda omitido con su motivo en vez de fallar. Nunca lanza.
+ * libre y la ventana de 24 h ya estará cerrada, el cliente queda omitido con su motivo en vez de fallar. Si una persona ya
+ * le contestó tras el mensaje del anuncio, no se envía nada (`personaRespondioDespues`). Nunca lanza.
  */
 
 export const DEFERRED_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * ¿Una PERSONA ya le contestó a esta conversación después del mensaje del anuncio? Persona = operador, eco del teléfono
+ * o plantilla enviada a mano (`esRespuestaDePersona`): no cuentan la IA (`ai_generated`), una automatización
+ * (`origin = 'automation'`) ni un envío que falló. Mismo criterio de `turn-guard.ts`.
+ */
+export async function personaRespondioDespues(organizationId: string, conversationId: string, desde: Date): Promise<boolean> {
+  const m = schema.message;
+  const [fila] = await getDb()
+    .select({ id: m.id })
+    .from(m)
+    .where(
+      scoped(
+        m.organizationId,
+        organizationId,
+        and(
+          eq(m.conversationId, conversationId),
+          eq(m.direction, "out"),
+          eq(m.aiGenerated, false),
+          ne(m.origin, ORIGEN_AUTOMATICO),
+          ne(m.origin, "ai"),
+          ne(m.status, "failed"),
+          gt(m.createdAt, desde)
+        )
+      )
+    )
+    .limit(1);
+  return !!fila;
+}
 
 export async function emitDeferredAdReferrals(
   organizationId: string,
   adIds: readonly string[],
   now: Date = new Date(),
   store: TriggerStore = dbTriggerStore,
-  enabled: () => boolean = automationsEnabled
+  enabled: () => boolean = automationsEnabled,
+  humanReplied: (organizationId: string, conversationId: string, since: Date) => Promise<boolean> = personaRespondioDespues
 ): Promise<number> {
   if (!enabled() || adIds.length === 0) return 0;
   try {
@@ -58,6 +90,8 @@ export async function emitDeferredAdReferrals(
       const rows = await getDb()
         .select({
           contactId: a.contactId,
+          conversationId: a.conversationId,
+          attributedAt: a.createdAt,
           sourceId: a.sourceId,
           headline: a.headline,
           lastInboundAt: schema.conversation.lastInboundAt,
@@ -75,6 +109,9 @@ export async function emitDeferredAdReferrals(
         );
       for (const r of rows) {
         if (!r.sourceId) continue;
+        // Llega tarde: si una PERSONA ya atendió al cliente tras el mensaje del anuncio, un saludo automático ahora
+        // hablaría encima de ella. La IA y las automatizaciones no frenan (el flujo y el agente conviven).
+        if (await humanReplied(organizationId, r.conversationId, r.attributedAt)) continue;
         let h = hierarchies.get(r.sourceId);
         if (!h) {
           h = await loadAdHierarchy(organizationId, r.sourceId);

@@ -81,6 +81,17 @@ describe("ad_referral con contacto nuevo — lastInboundAt antes de evaluar el f
     expect(src.lastIndexOf("if (input.anuncio)", marca)).toBeGreaterThan(0);
     expect(src.lastIndexOf("if (input.anuncio)", marca)).toBeLessThan(marca);
   });
+
+  it("la marca codifica el Date con sql.param y su fallo no se calla (el comportamiento real: ad-referral-tardio-live)", () => {
+    const src = readFileSync(join(process.cwd(), "src/server/inbox/ingest.ts"), "utf8");
+    const desde = src.indexOf("greatest(coalesce(");
+    const bloque = src.slice(desde, src.indexOf("await registrarAnuncioDeOrigen(", desde));
+    // Sin `${entranteEn}` crudo dentro del SQL: el driver no sabe serializar un Date sin el codificador de la columna.
+    expect(bloque).not.toMatch(/\$\{entranteEn\}/);
+    expect(bloque).toContain("sql.param(entranteEn, schema.conversation.lastInboundAt)");
+    expect(bloque).not.toContain("catch(() => undefined)");
+    expect(bloque).toContain("console.warn");
+  });
 });
 
 /* ─── 2. Capa de servidor: qué espera el agente según la cola del contacto ─── */

@@ -504,9 +504,20 @@ export async function ingestInboundMessage(input: {
       const entranteEn = toDate(input.timestamp);
       await db
         .update(schema.conversation)
-        .set({ lastInboundAt: sql`greatest(coalesce(${schema.conversation.lastInboundAt}, ${entranteEn}), ${entranteEn})` })
+        .set({
+          // `sql.param` con la columna: el `Date` crudo dentro de `sql` no lleva el codificador de timestamp y el
+          // driver lo rechazaba, con lo que la marca no se escribía (y el `catch` de abajo lo callaba).
+          lastInboundAt: sql`greatest(coalesce(${schema.conversation.lastInboundAt}, ${sql.param(entranteEn, schema.conversation.lastInboundAt)}), ${sql.param(entranteEn, schema.conversation.lastInboundAt)})`,
+        })
         .where(eq(schema.conversation.id, conversation.id))
-        .catch(() => undefined);
+        .catch((err) => {
+          // No se corta el mensaje del cliente, pero tampoco se calla: sin la marca el flujo por anuncio puede caer en
+          // `window_closed`.
+          console.warn(
+            `[ingesta] no se pudo marcar lastInboundAt (org ${organizationId}, conversación ${conversation.id}, mensaje ${input.waMessageId}):`,
+            err instanceof Error ? err.message : err
+          );
+        });
       await registrarAnuncioDeOrigen({
         organizationId,
         contactId: contact.id,
