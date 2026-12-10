@@ -68,6 +68,9 @@ export type FlowCanvasProps = {
   onToggleActive: (active: boolean) => void;
   toggleDisabled?: boolean;
   active: boolean;
+  /** 0117 — «El agente espera a que este flujo termine»; se cambia desde aquí igual que en el Modo Simple. */
+  holdAgent: boolean;
+  onToggleHoldAgent: (holdAgent: boolean) => void;
   templates: TemplateOption[];
   tags: TagOption[];
   stages: StageOption[];
@@ -94,7 +97,7 @@ export function FlowCanvas(props: FlowCanvasProps) {
   );
 }
 
-function CanvasInner({ flowId, flowName, notice, onBack, onHistory, onEditFlow, onRenameFlow, onRunManual, onDeleteFlow, onToggleActive, toggleDisabled, active, templates, tags, stages, media = [], onTagCreated, onFlowChanged, onDirtyChange, onBackToSimple }: FlowCanvasProps) {
+function CanvasInner({ flowId, flowName, notice, onBack, onHistory, onEditFlow, onRenameFlow, onRunManual, onDeleteFlow, onToggleActive, toggleDisabled, active, holdAgent, onToggleHoldAgent, templates, tags, stages, media = [], onTagCreated, onFlowChanged, onDirtyChange, onBackToSimple }: FlowCanvasProps) {
   const g = useFlowGraph(flowId);
   const { screenToFlowPosition, getViewport, setCenter } = useReactFlow();
   const wrapper = useRef<HTMLDivElement>(null);
@@ -277,6 +280,13 @@ function CanvasInner({ flowId, flowName, notice, onBack, onHistory, onEditFlow, 
                 <label className="flex items-center gap-1.5 text-xs font-medium text-text-2">
                   <Switch checked={active} disabled={toggleDisabled} label={`${active ? "Apagar" : "Encender"} el flujo`} onCheckedChange={onToggleActive} />
                   {active ? "Activo" : "Pausado"}
+                </label>
+                <label
+                  className="flex items-center gap-1.5 text-xs font-medium text-text-2"
+                  title="Mientras este flujo esté en marcha con un cliente, el agente no le contesta; al terminar (o a los 10 minutos como máximo) retoma lo pendiente."
+                >
+                  <Switch checked={holdAgent} disabled={toggleDisabled} label="El agente espera a que este flujo termine" onCheckedChange={onToggleHoldAgent} />
+                  Agente espera
                 </label>
                 <Button variant="outline" size="sm" onClick={onHistory} title="Estado del motor e historial de este flujo">
                   <History className="h-4 w-4" aria-hidden /> <span className="hidden sm:inline">Historial</span><span className="sr-only sm:hidden">Historial</span>

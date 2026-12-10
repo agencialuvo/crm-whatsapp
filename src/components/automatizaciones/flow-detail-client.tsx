@@ -517,6 +517,8 @@ export function FlowDetailClient({ flowId }: { flowId: string }) {
             onToggleActive={(v) => void toggleActive(v)}
             toggleDisabled={toggling || block !== null}
             active={flow.active}
+            holdAgent={flow.holdAgent === true}
+            onToggleHoldAgent={(v) => void toggleHoldAgent(v)}
             templates={templates}
             tags={tags}
             stages={stages}
