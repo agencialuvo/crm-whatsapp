@@ -163,7 +163,8 @@ async function executeTurn(conversationId: string): Promise<void> {
   // Mientras se consultaba pudo llegar otro turno (re-programado o iniciado): ese manda.
   if (entry.running || entry.timer) return;
   if (espera.esperar) {
-    entry.esperaAutomatizacion = (entry.esperaAutomatizacion ?? 0) + espera.enMs;
+    // La retención de un flujo (0117) tiene su propio tope (10 min desde que arrancó): no gasta el de las tareas.
+    if (!espera.retencion) entry.esperaAutomatizacion = (entry.esperaAutomatizacion ?? 0) + espera.enMs;
     entry.timer = setTimeout(() => {
       entry.timer = null;
       void executeTurn(conversationId);

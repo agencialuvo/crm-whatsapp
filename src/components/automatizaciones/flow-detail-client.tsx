@@ -226,6 +226,24 @@ export function FlowDetailClient({ flowId }: { flowId: string }) {
     }
   }
 
+  /** 0117 — «El agente espera a que este flujo termine»: no toca la revisión del grafo ni el encendido del flujo. */
+  async function toggleHoldAgent(holdAgent: boolean) {
+    if (!flow) return;
+    setActionError(null);
+    setToggling(true);
+    try {
+      const { flow: saved } = await apiFetch<{ flow: FlowDto }>(`/api/automations/${flow.id}`, {
+        method: "PATCH",
+        json: { holdAgent },
+      });
+      setFlow(saved);
+    } catch (err) {
+      setActionError(describeError(err));
+    } finally {
+      setToggling(false);
+    }
+  }
+
   /**
    * Renombra desde la cabecera del lienzo. El servidor no toca la revisión de la definición al renombrar, así que el
    * lienzo (aunque tenga cambios sin guardar) sigue pudiendo guardar el grafo sin un 409.
@@ -403,6 +421,19 @@ export function FlowDetailClient({ flowId }: { flowId: string }) {
           {flow.active ? <Badge variant="success">Activo</Badge> : <Badge variant="secondary">Pausado</Badge>}
           <p className="text-xs text-text-3">
             {block ?? (flow.active ? "Se ejecuta solo cuando pasa lo que lo activa." : "No se ejecutará hasta que lo enciendas.")}
+          </p>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <Switch
+            checked={flow.holdAgent === true}
+            disabled={toggling}
+            label="El agente espera a que este flujo termine"
+            onCheckedChange={(v) => void toggleHoldAgent(v)}
+          />
+          <p className="text-xs text-text-3">
+            {flow.holdAgent
+              ? "Mientras este flujo esté en marcha con un cliente, el agente no le contesta; al terminar (o a los 10 minutos como máximo) retoma lo pendiente. Si el flujo espera su respuesta, el agente sigue callado."
+              : "El agente puede contestar mientras el flujo sigue; casi siempre habla justo después del primer mensaje."}
           </p>
         </div>
         <FlowReadinessPanel flowId={flow.id} reloadKey={`${flow.active}|${flow.updatedAt}|${steps.map((s) => s.id).join(",")}|${readinessTick}`} />

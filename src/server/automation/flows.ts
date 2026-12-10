@@ -48,6 +48,7 @@ export function serializeFlow(f: FlowRow) {
     triggerType: f.triggerType,
     triggerConfig: (f.triggerConfig ?? null) as Record<string, unknown> | null,
     active: f.active,
+    holdAgent: f.holdAgent,
     editorMode: f.editorMode,
     createdAt: f.createdAt,
     updatedAt: f.updatedAt,
@@ -341,6 +342,7 @@ export async function updateFlow(organizationId: string, id: string, patch: Flow
   const set: Partial<typeof schema.automationFlow.$inferInsert> = patch.triggerConfig !== undefined ? { updatedAt: new Date() } : {};
 
   if (patch.name !== undefined) set.name = patch.name;
+  if (patch.holdAgent !== undefined) set.holdAgent = patch.holdAgent;
   if (patch.triggerConfig !== undefined) {
     set.triggerConfig = await resolveTriggerConfig(organizationId, flow.triggerType, patch.triggerConfig, flow.triggerConfig as Record<string, unknown> | null);
   }
@@ -417,6 +419,7 @@ export async function cloneFlow(organizationId: string, sourceId: string) {
       triggerConfig: source.triggerConfig,
       // Pausada, siempre: encenderla es una decisión de quien revisa la copia.
       active: false,
+      holdAgent: source.holdAgent,
       editorMode: source.editorMode,
       // La entrada apunta a un paso (clave foránea): se fija DESPUÉS de insertar los pasos, abajo.
       entryStepId: null,

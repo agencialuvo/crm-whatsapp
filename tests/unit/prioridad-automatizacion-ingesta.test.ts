@@ -104,7 +104,7 @@ vi.mock("@/lib/db", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/db")>();
   const cadena = (resultado: Filas | Error) => {
     const c: Record<string, unknown> = {};
-    for (const m of ["from", "where", "limit"]) c[m] = () => c;
+    for (const m of ["from", "innerJoin", "where", "limit"]) c[m] = () => c;
     c.then = (ok: (v: Filas) => unknown, ko: (e: unknown) => unknown) =>
       (resultado instanceof Error ? Promise.reject(resultado) : Promise.resolve(resultado)).then(ok, ko);
     return c;
@@ -123,6 +123,9 @@ vi.mock("@/lib/db", async (importOriginal) => {
 const { esperaPorAutomatizacion } = await import("@/server/ai/automation-priority");
 
 const conv = (isTest = false) => [{ organizationId: "org_1", contactId: "ct_1", isTest }];
+/** 0117 — La consulta de ejecuciones que retienen al agente va ANTES que la de la cola: sin ellas, la cola decide. */
+const SIN_CORRIDAS: Filas = [];
+const corrida = (edadMs: number) => [{ startedAt: new Date(NOW.getTime() - edadMs) }];
 const tarea = (ms: number) => [{ scheduledFor: new Date(NOW.getTime() + ms) }];
 
 describe("esperaPorAutomatizacion (capa de servidor)", () => {
@@ -132,12 +135,12 @@ describe("esperaPorAutomatizacion (capa de servidor)", () => {
   });
 
   it("con una tarea del flujo pendiente o en curso (toca ya) el agente espera un paso", async () => {
-    respuestas.push(conv(), tarea(0));
+    respuestas.push(conv(), SIN_CORRIDAS, tarea(0));
     expect(await esperaPorAutomatizacion("cv_1", 0, NOW)).toEqual({ esperar: true, enMs: AUTOMATIZACION_PASO_MS });
   });
 
   it("con el flujo pausado o inexistente (sin tareas) el agente no espera: responde tras su agrupado", async () => {
-    respuestas.push(conv(), []);
+    respuestas.push(conv(), SIN_CORRIDAS, []);
     expect(await esperaPorAutomatizacion("cv_1", 0, NOW)).toEqual({ esperar: false });
   });
 
@@ -147,28 +150,46 @@ describe("esperaPorAutomatizacion (capa de servidor)", () => {
     expect(consultas).toHaveBeenCalledTimes(1);
   });
 
-  it("una conversación que no existe: el agente no espera", async () => {
-    respuestas.push([]);
-    expect(await esperaPorAutomatizacion("cv_x", 0, NOW)).toEqual({ esperar: false });
+  it("0117 — un flujo con «el agente espera» en marcha retiene al agente y NI MIRA la cola ni gasta su tope", async () => {
+    respuestas.push(conv(), corrida(2_000));
+    expect(await esperaPorAutomatizacion("cv_1", AUTOMATIZACION_ESPERA_MAX_MS, NOW)).toMatchObject({ esperar: true, retencion: true });
+    expect(consultas).toHaveBeenCalledTimes(2);
   });
 
-  it("alcanzado el tope de espera el agente habla aunque la cola siga con tareas", async () => {
-    respuestas.push(conv(), tarea(0));
-    expect(await esperaPorAutomatizacion("cv_1", AUTOMATIZACION_ESPERA_MAX_MS, NOW)).toEqual({ esperar: false });
+  it("0117 — si la ejecución ya pasó de 10 minutos no retiene y decide la cola", async () => {
+    respuestas.push(conv(), corrida(11 * 60_000), []);
+    expect(await esperaPorAutomatizacion("cv_1", 0, NOW)).toEqual({ esperar: false });
   });
 
-  it("si la consulta a la cola falla, fallo seguro: el agente habla (nunca queda mudo)", async () => {
+  it("0117 — si la consulta de ejecuciones falla, fallo seguro: el agente habla", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
     respuestas.push(conv(), new Error("db caída"));
     expect(await esperaPorAutomatizacion("cv_1", 0, NOW)).toEqual({ esperar: false });
     err.mockRestore();
   });
 
+  it("una conversación que no existe: el agente no espera", async () => {
+    respuestas.push([]);
+    expect(await esperaPorAutomatizacion("cv_x", 0, NOW)).toEqual({ esperar: false });
+  });
+
+  it("alcanzado el tope de espera el agente habla aunque la cola siga con tareas", async () => {
+    respuestas.push(conv(), SIN_CORRIDAS, tarea(0));
+    expect(await esperaPorAutomatizacion("cv_1", AUTOMATIZACION_ESPERA_MAX_MS, NOW)).toEqual({ esperar: false });
+  });
+
+  it("si la consulta a la cola falla, fallo seguro: el agente habla (nunca queda mudo)", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    respuestas.push(conv(), SIN_CORRIDAS, new Error("db caída"));
+    expect(await esperaPorAutomatizacion("cv_1", 0, NOW)).toEqual({ esperar: false });
+    err.mockRestore();
+  });
+
   it("cuando el flujo termina de hablar (la cola queda vacía) el agente continúa sin esperar más", async () => {
-    respuestas.push(conv(), tarea(-1_000)); // el flujo aún habla
+    respuestas.push(conv(), SIN_CORRIDAS, tarea(-1_000)); // el flujo aún habla
     const primero = await esperaPorAutomatizacion("cv_1", 0, NOW);
     expect(primero.esperar).toBe(true);
-    respuestas.push(conv(), []); // ya habló
+    respuestas.push(conv(), SIN_CORRIDAS, []); // ya habló
     expect(await esperaPorAutomatizacion("cv_1", AUTOMATIZACION_PASO_MS, NOW)).toEqual({ esperar: false });
   });
 });

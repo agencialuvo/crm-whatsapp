@@ -40,6 +40,8 @@ export type FlowDto = {
   triggerType: string;
   triggerConfig: Record<string, unknown> | null;
   active: boolean;
+  /** 0117 — El agente espera a que este flujo termine antes de contestar. Los flujos anteriores no lo traen: apagado. */
+  holdAgent?: boolean;
   /** Cómo se edita: lista lineal (`simple`) o lienzo (`canvas`). Los flujos anteriores al lienzo no lo traen: `simple`. */
   editorMode?: "simple" | "canvas";
   /** 047 — Ver `FlowListItem.triggerSummary`. */

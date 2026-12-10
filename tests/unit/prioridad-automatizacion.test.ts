@@ -4,7 +4,10 @@ import {
   AUTOMATIZACION_ESPERA_MAX_MS,
   AUTOMATIZACION_PASO_MS,
   AUTOMATIZACION_VENTANA_MS,
+  RETENCION_MAX_MS,
+  RETENCION_PASO_MS,
   decidirEsperaPorAutomatizacion,
+  decidirRetencion,
   tareaAplicable,
 } from "@/lib/agent/prioridad-automatizacion";
 
@@ -79,5 +82,32 @@ describe("decidirEsperaPorAutomatizacion", () => {
 
   it("alcanzado el tope el agente habla, aunque la cola siga atascada", () => {
     expect(decidirEsperaPorAutomatizacion({ pendientes: [en(0)], now: NOW, esperado: AUTOMATIZACION_ESPERA_MAX_MS })).toEqual({ esperar: false });
+  });
+});
+
+describe("decidirRetencion (0117: «el agente espera a que este flujo termine»)", () => {
+  const hace = (ms: number) => ({ startedAt: new Date(NOW.getTime() - ms) });
+
+  it("sin ejecuciones en marcha el agente habla", () => {
+    expect(decidirRetencion({ corridas: [], now: NOW })).toEqual({ esperar: false });
+  });
+
+  it("con una ejecución reciente retiene y pide volver a mirar en un paso corto, marcando que es retención", () => {
+    expect(decidirRetencion({ corridas: [hace(1_000)], now: NOW })).toEqual({ esperar: true, enMs: RETENCION_PASO_MS, retencion: true });
+  });
+
+  it("retiene más allá del tope de 90 s de las tareas (un flujo con esperas), hasta los 10 minutos", () => {
+    expect(RETENCION_MAX_MS).toBeGreaterThan(AUTOMATIZACION_ESPERA_MAX_MS);
+    expect(decidirRetencion({ corridas: [hace(5 * 60_000)], now: NOW }).esperar).toBe(true);
+  });
+
+  it("pasados los 10 minutos deja de retener: un flujo colgado no deja al cliente sin respuesta", () => {
+    expect(decidirRetencion({ corridas: [hace(RETENCION_MAX_MS)], now: NOW })).toEqual({ esperar: false });
+    expect(decidirRetencion({ corridas: [hace(RETENCION_MAX_MS + 1)], now: NOW })).toEqual({ esperar: false });
+    expect(decidirRetencion({ corridas: [hace(RETENCION_MAX_MS - 1)], now: NOW }).esperar).toBe(true);
+  });
+
+  it("basta una ejecución vigente aunque otra ya esté vencida", () => {
+    expect(decidirRetencion({ corridas: [hace(RETENCION_MAX_MS * 2), hace(2_000)], now: NOW }).esperar).toBe(true);
   });
 });

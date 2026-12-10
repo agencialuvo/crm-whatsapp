@@ -2981,6 +2981,11 @@ export const automationFlow = pgTable(
      * todos, con o sin chat. La columna queda para no borrar datos con otra migración.
      */
     reachWithoutChatSince: timestamp("reach_without_chat_since"),
+    /**
+     * (0117) El agente espera a que este flujo termine: mientras una ejecución suya con el contacto esté `running` o
+     * `waiting` (hasta `RETENCION_MAX_MS`), el agente incluido no contesta a ese contacto. Apagado por defecto.
+     */
+    holdAgent: boolean("hold_agent").notNull().default(false),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },

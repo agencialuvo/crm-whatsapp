@@ -4,7 +4,9 @@ import { scoped } from "@/lib/db/tenant";
 import {
   AUTOMATIZACION_ATRASO_MAX_MS,
   AUTOMATIZACION_VENTANA_MS,
+  RETENCION_MAX_MS,
   decidirEsperaPorAutomatizacion,
+  decidirRetencion,
   type DecisionEspera,
 } from "@/lib/agent/prioridad-automatizacion";
 
@@ -32,6 +34,31 @@ export async function esperaPorAutomatizacion(
       .limit(1);
     // El Laboratorio no corre automatizaciones: nunca espera.
     if (!conv || conv.isTest) return { esperar: false };
+
+    // 0117 — Un flujo con «el agente espera a que termine» en marcha con este contacto retiene al agente hasta que
+    // acabe (o pase el tope). Va antes del tope de 90 s de las tareas: ese no aplica a la retención.
+    const run = schema.automationRun;
+    const flujo = schema.automationFlow;
+    const corridas = await db
+      .select({ startedAt: run.startedAt })
+      .from(run)
+      .innerJoin(flujo, eq(flujo.id, run.flowId))
+      .where(
+        scoped(
+          run.organizationId,
+          conv.organizationId,
+          and(
+            eq(run.contactId, conv.contactId),
+            inArray(run.status, ["running", "waiting"]),
+            eq(flujo.holdAgent, true),
+            eq(flujo.active, true),
+            gte(run.startedAt, new Date(now.getTime() - RETENCION_MAX_MS))
+          )
+        )
+      )
+      .limit(5);
+    const retencion = decidirRetencion({ corridas, now });
+    if (retencion.esperar) return retencion;
 
     const q = schema.automationQueue;
     const filas = await db

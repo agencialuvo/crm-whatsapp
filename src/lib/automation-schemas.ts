@@ -172,6 +172,8 @@ export const flowPatchSchema = z
     name: flowName.optional(),
     triggerConfig: z.record(z.unknown()).nullable().optional(),
     active: z.boolean().optional(),
+    /** El agente espera a que este flujo termine antes de contestar al contacto (0117). */
+    holdAgent: z.boolean().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: "Envía al menos un campo para actualizar" });
