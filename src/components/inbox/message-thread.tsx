@@ -18,6 +18,7 @@ import type { MessageDto, MessageMediaDto } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { isNearBottom, isOlderThanSeen } from "@/lib/inbox-state";
 import { hhmmTo12h } from "@/lib/time/slots";
+import { imageBlockView } from "@/lib/media-view";
 import { interactiveView } from "@/lib/whatsapp-buttons-ui";
 import { formatBytes, mediaLabel } from "./helpers";
 
@@ -45,8 +46,35 @@ type ContactPayload = {
   phone?: string;
 };
 
+/** Imagen o sticker: si el archivo no carga (expiró, no es una imagen), un aviso en texto y no el icono de imagen rota. */
+function ImageOrSticker({ media, src }: { media: MessageMediaDto; src: string }) {
+  const view = imageBlockView(media);
+  const [broken, setBroken] = useState(false);
+  if (!view.renderable || broken) {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-text-3">
+        <Paperclip className="h-3.5 w-3.5" strokeWidth={1.7} />
+        {broken ? `${view.variant === "sticker" ? "Sticker" : "Imagen"} — no se pudo cargar` : view.fallback}
+      </span>
+    );
+  }
+  const sticker = view.variant === "sticker";
+  return (
+    <a href={src} target="_blank" rel="noreferrer noopener" title={sticker ? "Ver sticker" : "Ver completa"}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt={view.alt}
+        className={sticker ? "max-h-36 max-w-[9rem] object-contain" : "max-h-72 max-w-full rounded-md object-contain"}
+        loading="lazy"
+        onError={() => setBroken(true)}
+      />
+    </a>
+  );
+}
+
 /** 008 — Previsualización del adjunto de un mensaje, por tipo. */
-function MediaBlock({ media, fallbackText }: { media: MessageMediaDto; fallbackText?: string | null }) {
+export function MediaBlock({ media, fallbackText }: { media: MessageMediaDto; fallbackText?: string | null }) {
   const src = `/api/media/${media.assetId}`;
 
   if (media.kind === "location") {
@@ -133,6 +161,10 @@ function MediaBlock({ media, fallbackText }: { media: MessageMediaDto; fallbackT
     );
   }
 
+  if (media.kind === "image" || media.kind === "sticker") {
+    return <ImageOrSticker media={media} src={src} />;
+  }
+
   if (media.fetchStatus !== "available") {
     return (
       <span className="inline-flex items-center gap-1.5 text-text-3">
@@ -145,19 +177,6 @@ function MediaBlock({ media, fallbackText }: { media: MessageMediaDto; fallbackT
     );
   }
 
-  if (media.kind === "image" || media.kind === "sticker") {
-    return (
-      <a href={src} target="_blank" rel="noreferrer noopener" title="Ver completa">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={src}
-          alt={media.caption ?? mediaLabel(media.kind)}
-          className="max-h-72 max-w-full rounded-md object-contain"
-          loading="lazy"
-        />
-      </a>
-    );
-  }
   if (media.kind === "video") {
     return (
       <video controls preload="metadata" className="max-h-72 max-w-full rounded-md">

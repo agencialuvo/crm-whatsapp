@@ -1,5 +1,6 @@
 import { getQuickJS, shouldInterruptAfterDeadline, type QuickJSWASMModule } from "quickjs-emscripten";
 import { CODE_JS_MAX_CHARS } from "@/lib/automation";
+import { truncateText } from "@/lib/safe-text";
 
 /**
  * Automatizaciones — el sandbox del bloque «Código JavaScript».
@@ -35,7 +36,7 @@ export type CodeRunResult =
 let quickjs: Promise<QuickJSWASMModule> | null = null;
 const loadQuickJS = (): Promise<QuickJSWASMModule> => (quickjs ??= getQuickJS());
 
-const clip = (s: string, max = 300) => (s.length > max ? `${s.slice(0, max)}…` : s);
+const clip = (s: string, max = 300) => (s.length > max ? `${truncateText(s, max)}…` : s);
 
 /** Antes del código del cliente: sin azar ni reloj (el resultado debe ser el mismo en cada intento). */
 const PRELUDE = `"use strict";

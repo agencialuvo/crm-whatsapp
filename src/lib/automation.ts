@@ -3,6 +3,7 @@ import { type DateVarsContext, formatDateEs, isValidISODate, resolveDateVar } fr
 import type { RepurchaseRunContext } from "@/lib/salon/repurchase-reminder";
 import { addDaysISO, dayIsoInTz, zonedWallClockToUtc } from "@/lib/time/slots";
 import { WA_BUTTON_BODY_MAX, whatsappButtonsSchema } from "@/lib/whatsapp-buttons";
+import { truncateText } from "@/lib/safe-text";
 
 /**
  * Motor de automatizaciones — reglas puras (sin base de datos ni red).
@@ -346,7 +347,7 @@ export function sanitizeVarValue(raw: unknown): VarValue | undefined {
   if (typeof raw === "boolean") return raw;
   if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
   if (typeof raw === "string") {
-    return raw.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, VAR_VALUE_MAX_CHARS);
+    return truncateText(raw.replace(/[\u0000-\u001f\u007f]+/g, " ").trim(), VAR_VALUE_MAX_CHARS);
   }
   return undefined;
 }

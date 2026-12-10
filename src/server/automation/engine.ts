@@ -47,6 +47,7 @@ import { dayLabelInTz, timeInTz, todayInTz } from "@/lib/time/slots";
 import { WA_BUTTON_BODY_MAX, type WhatsappButton } from "@/lib/whatsapp-buttons";
 import type { CodeRunResult } from "@/server/automation/sandbox";
 import { isWindowOpen } from "@/server/inbox/window";
+import { truncateText } from "@/lib/safe-text";
 
 /**
  * Automatizaciones — el motor: qué hace el worker con UNA tarea ya tomada de la cola.
@@ -245,7 +246,7 @@ const NO_CREDIT_HOLD_MS = 48 * 60 * 60_000;
 /** Un video que aún se está optimizando: se reintenta cada minuto, sin gastar intento, hasta esta espera (desde que se encoló el paso). */
 export const MEDIA_PROCESSING_RETRY_MS = 60_000;
 export const MEDIA_PROCESSING_HOLD_MS = 60 * 60_000;
-const clip = (s: string) => (s.length > MAX_ERROR_CHARS ? `${s.slice(0, MAX_ERROR_CHARS)}…` : s);
+const clip = (s: string) => (s.length > MAX_ERROR_CHARS ? `${truncateText(s, MAX_ERROR_CHARS)}…` : s);
 
 export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
   const now = deps.now();

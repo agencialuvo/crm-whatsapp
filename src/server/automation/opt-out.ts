@@ -4,6 +4,7 @@ import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
 import { detectOptOutIntent, type OptOutIntent } from "@/lib/automation-compliance";
 import { automationsEnabled } from "@/server/automation/flag";
+import { truncateText } from "@/lib/safe-text";
 
 /**
  * Automatizaciones — bajas de mensajes automáticos (spec 037, D1–D5).
@@ -93,7 +94,7 @@ export async function applyOptOut(input: {
           reason: input.source,
           runId: run.id,
           cancelled: true,
-          ...(input.detail ? { message: input.detail.slice(0, 200) } : {}),
+          ...(input.detail ? { message: truncateText(input.detail, 200) } : {}),
         },
       });
     }

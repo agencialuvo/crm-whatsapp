@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { chatJson, type ChatJsonResult, type ChatMessage, type ChatUsageOpts } from "@/lib/ai";
 import { REPLY_INTENTS, type ReplyIntent } from "@/lib/automation";
+import { truncateText } from "@/lib/safe-text";
 
 /**
  * Automatizaciones — la intención de la respuesta de un cliente (`wait_reply`).
@@ -74,7 +75,7 @@ const llmSchema = z.object({
 
 /** El prompt: instrucciones del sistema + el texto del cliente como dato entre delimitadores. */
 export function buildIntentPrompt(text: string): ChatMessage[] {
-  const clean = text.slice(0, MAX_TEXT_CHARS).replace(/<\/?cliente>/gi, "");
+  const clean = truncateText(text, MAX_TEXT_CHARS).replace(/<\/?cliente>/gi, "");
   return [
     {
       role: "system",
