@@ -7,6 +7,7 @@ import { scoped } from "@/lib/db/tenant";
 import { computeRepurchase, MAX_REMINDER_LIST, type RemindConfigDto, type RepurchaseDto } from "@/lib/salon/insights";
 import {
   buildRepurchaseRunContext,
+  autoNotFiredCopy,
   decideReminder,
   REMINDER_AUTO_MAX_PER_RUN,
   REMINDER_MAX_PER_LAUNCH,
@@ -27,7 +28,8 @@ import { AutomationError } from "@/server/automation/http";
 import { automationsEnabled } from "@/server/automation/flag";
 import { dbTriggerStore } from "@/server/automation/trigger-store";
 import { flowTemplateGaps, type FlowTemplateGap } from "@/server/automation/variable-check";
-import { hourInTz } from "@/server/business/birthday-monitor";
+import { claimBirthdayAlert, hourInTz } from "@/server/business/birthday-monitor";
+import { notify } from "@/server/notifications/service";
 import { loadCycleClients } from "@/server/business/visits";
 
 /**
@@ -532,29 +534,96 @@ async function claimAutoRunDay(organizationId: string, today: string): Promise<b
   return rows.length > 0;
 }
 
+/** Devuelve el día reclamado (solo si sigue siendo `today`): el siguiente barrido del mismo día vuelve a intentarlo. */
+async function releaseAutoRunDay(organizationId: string, today: string, previous: string | null): Promise<void> {
+  const t = schema.repurchaseSettings;
+  await getDb()
+    .update(t)
+    .set({ lastAutoRunOn: previous, updatedAt: new Date() })
+    .where(scoped(t.organizationId, organizationId, eq(t.lastAutoRunOn, today)));
+}
+
+/**
+ * Avisa en la campanita que el automático no salió: UNA vez por día, flujo y motivo (la pasada se reintenta cada 30 min y
+ * el aviso no se repite). Reusa el control `birthday_alert` (llave + cuenta; no necesita tabla propia). Nunca lanza.
+ */
+async function raiseAutoNotFiredAlert(organizationId: string, flowId: string | null, code: string, today: string): Promise<boolean> {
+  try {
+    if (!(await claimBirthdayAlert(organizationId, `repurchase_not_fired:${flowId ?? "-"}:${today}:${code}`, 1))) return false;
+    const copy = autoNotFiredCopy(code);
+    await notify(organizationId, { ...copy, category: "whatsapp", link: flowId ? `/automatizaciones/${flowId}` : "/panel" });
+    return true;
+  } catch (err) {
+    console.warn(`[recompra] no pude registrar el aviso: ${err}`);
+    return false;
+  }
+}
+
+/** Lo que el automático necesita del exterior (inyectable para probar su lógica sin base de datos). */
+export type AutoDeps = {
+  getSettings: typeof getRepurchaseSettings;
+  timezone: (organizationId: string) => Promise<string>;
+  claimDay: typeof claimAutoRunDay;
+  releaseDay: typeof releaseAutoRunDay;
+  launch: typeof launchRepurchaseReminders;
+  alert: typeof raiseAutoNotFiredAlert;
+};
+
+export const dbAutoDeps: AutoDeps = {
+  getSettings: getRepurchaseSettings,
+  timezone: businessTimezone,
+  claimDay: claimAutoRunDay,
+  releaseDay: releaseAutoRunDay,
+  launch: launchRepurchaseReminders,
+  alert: raiseAutoNotFiredAlert,
+};
+
 export type AutoRepurchaseResult =
   | { status: "off" | "no_flow" | "before_hour" | "already_ran" }
+  /** No salió (flujo apagado/borrado, valor vacío…): el día se libera y se reintenta en la siguiente pasada. */
   | { status: "not_fired"; reason: string }
-  | { status: "launched"; enqueued: number; errors: number };
+  /** Salió una pasada; con `enqueued: 0` y `errors > 0` el día se libera (reintento), si no queda consumido. */
+  | { status: "launched"; enqueued: number; errors: number; retry?: boolean };
 
 /**
  * El recordatorio automático de una organización: encendido, con un flujo y desde la hora elegida, UNA pasada por día.
- * Cada pasada suma a quien recién le tocó; nadie recibe dos (misma ausencia) ni uno antes del enfriamiento. Si no puede
- * salir (flujo apagado, borrado o con un valor vacío) lo deja en el registro del servidor sin enviar nada.
+ * Cada pasada suma a quien recién le tocó; nadie recibe dos (misma ausencia) ni uno antes del enfriamiento.
+ *
+ * El día se RECLAMA antes de lanzar (dos barridos a la vez no lanzan dos veces) pero se LIBERA si la pasada no logró
+ * encolar nada por una causa que se puede arreglar: el flujo está apagado o mal armado, el lanzamiento lanzó una
+ * excepción (base caída…) o todos los intentos fallaron. Así el día no se pierde y el siguiente barrido (cada 30 min)
+ * lo reintenta; reintentar es seguro porque cada cliente se reclama una sola vez por ausencia. Si no salió por
+ * configuración, la campanita avisa una vez al día.
  */
-export async function runAutoRepurchase(organizationId: string, now: Date = new Date(), deps: ReminderDeps = dbReminderDeps): Promise<AutoRepurchaseResult> {
-  const settings = await getRepurchaseSettings(organizationId);
+export async function runAutoRepurchase(
+  organizationId: string,
+  now: Date = new Date(),
+  deps: ReminderDeps = dbReminderDeps,
+  auto: AutoDeps = dbAutoDeps
+): Promise<AutoRepurchaseResult> {
+  const settings = await auto.getSettings(organizationId);
   if (!settings.autoEnabled) return { status: "off" };
   if (!settings.flowId) return { status: "no_flow" };
-  const timezone = await businessTimezone(organizationId);
+  const timezone = await auto.timezone(organizationId);
   if (hourInTz(now, timezone) < settings.sendHour) return { status: "before_hour" };
-  if (!(await claimAutoRunDay(organizationId, todayInTz(now, timezone)))) return { status: "already_ran" };
+  const today = todayInTz(now, timezone);
+  if (!(await auto.claimDay(organizationId, today))) return { status: "already_ran" };
+  const release = () =>
+    auto.releaseDay(organizationId, today, settings.lastAutoRunOn).catch((e) => console.error("[recompra] no pude liberar el día:", e));
   try {
-    const r = await launchRepurchaseReminders({ organizationId, flowId: settings.flowId, triggeredBy: null, source: "auto", now }, deps);
-    return { status: "launched", enqueued: r.enqueued, errors: r.skipped.filter((s) => s.reason === "error").length };
+    const r = await auto.launch({ organizationId, flowId: settings.flowId, triggeredBy: null, source: "auto", now }, deps);
+    const errors = r.skipped.filter((s) => s.reason === "error").length;
+    if (r.enqueued === 0 && errors > 0) {
+      await release();
+      return { status: "launched", enqueued: 0, errors, retry: true };
+    }
+    return { status: "launched", enqueued: r.enqueued, errors };
   } catch (err) {
+    await release();
     if (err instanceof AutomationError) {
-      console.error(`[recompra] el recordatorio automático de ${organizationId} no salió: ${err.code}`);
+      if (await auto.alert(organizationId, settings.flowId, err.code, today)) {
+        console.error(`[recompra] el recordatorio automático de ${organizationId} no salió: ${err.code}`);
+      }
       return { status: "not_fired", reason: err.code };
     }
     throw err;

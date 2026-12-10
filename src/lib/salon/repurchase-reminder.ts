@@ -179,3 +179,18 @@ export function reminderLinkUrl(phone: string | null, name: string, daysSince: n
   if (!phone || !/^\d{7,15}$/.test(phone)) return null;
   return `https://wa.me/${phone}?text=${encodeURIComponent(reminderLinkText(name, daysSince))}`;
 }
+
+/** El aviso de la campanita cuando el recordatorio automático no pudo salir (por el código del error del lanzamiento). */
+export function autoNotFiredCopy(code: string): { title: string; message: string } {
+  const title = "El recordatorio automático de recompra no salió";
+  switch (code) {
+    case "flow_inactive":
+      return { title, message: "El flujo elegido está apagado. Enciéndelo y el recordatorio saldrá en la siguiente pasada de hoy." };
+    case "not_found":
+      return { title, message: "El flujo elegido ya no existe. Elige otro en Panel → Ciclo de recompra → Ajustes." };
+    case "not_manual_flow":
+      return { title, message: "El flujo elegido ya no es de disparador «Manual». Elige otro en Panel → Ciclo de recompra → Ajustes." };
+    default:
+      return { title, message: "Revisa el flujo elegido (por ejemplo, un valor vacío en su plantilla). Se reintenta en la siguiente pasada." };
+  }
+}

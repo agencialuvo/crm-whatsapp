@@ -171,3 +171,85 @@ describe("Ciclo de recompra con la limpieza", () => {
     expect(r.reminders.list).toEqual([]);
   });
 });
+
+/* ------------------------------ servicio habitual y nivel «group» ------------------------------ */
+
+import { habitualItem, type VisitItem } from "@/lib/salon/visits";
+
+const v = (day: string, item: string | null, itemName: string | null = item): VisitItem => ({ day, item, itemName });
+
+describe("habitualItem (el servicio habitual del cliente)", () => {
+  it("gana el que más veces se repite", () => {
+    expect(habitualItem([v("2026-01-01", "corte", "Corte"), v("2026-02-01", "tinte", "Tinte"), v("2026-03-01", "corte", "Corte")])).toEqual({
+      key: "corte",
+      name: "Corte",
+    });
+  });
+
+  it("en un empate gana el más reciente (sin importar el orden de entrada)", () => {
+    const visitas = [v("2026-03-01", "tinte", "Tinte"), v("2026-01-01", "corte", "Corte"), v("2026-02-01", "corte", "Corte"), v("2026-04-01", "tinte", "Tinte")];
+    expect(habitualItem(visitas)).toEqual({ key: "tinte", name: "Tinte" });
+    expect(habitualItem([...visitas].reverse())).toEqual({ key: "tinte", name: "Tinte" });
+  });
+
+  it("«Otro» y lo que no se sabe (item null) no cuentan: no describen un servicio habitual", () => {
+    expect(habitualItem([v("2026-01-01", null, null), v("2026-02-01", null, "Otro"), v("2026-03-01", "corte", "Corte")])).toEqual({
+      key: "corte",
+      name: "Corte",
+    });
+    // Muchas visitas «Otro» no le ganan a un solo servicio real.
+    expect(habitualItem([...Array.from({ length: 6 }, (_, i) => v(`2026-0${i + 1}-01`, null, "Otro")), v("2026-07-01", "corte", "Corte")])?.key).toBe("corte");
+  });
+
+  it("sin ningún servicio conocido (o sin visitas) devuelve null", () => {
+    expect(habitualItem([])).toBeNull();
+    expect(habitualItem([v("2026-01-01", null, null), v("2026-02-01", null, "Otro")])).toBeNull();
+  });
+
+  it("toma el nombre más reciente del servicio (si lo renombraron)", () => {
+    expect(habitualItem([v("2026-01-01", "corte", "Corte"), v("2026-02-01", "corte", "Corte clásico")])).toEqual({ key: "corte", name: "Corte clásico" });
+  });
+});
+
+describe("computeRepurchase — nivel «group»", () => {
+  const ASOF = "2026-06-30";
+  const cli = (id: string, days: string[], group: CycleClientInput["group"]): CycleClientInput => ({
+    id,
+    name: `Cliente ${id}`,
+    phone: null,
+    days,
+    group,
+  });
+  const corte = { key: "corte", name: "Corte" };
+  const plan = { key: "plan", name: "Plan anual" };
+
+  // Tres clientes del grupo «Corte» con 2 intervalos de 20 días (6 en el grupo, ≥ 5) y un quinto sin historial propio
+  // suficiente. Otro grupo, «Plan anual», vuelve cada 60 días y domina el ciclo de todo el negocio.
+  const clientes = [
+    cli("g1", every("2026-01-01", 20, 3), corte),
+    cli("g2", every("2026-01-03", 20, 3), corte),
+    cli("g3", every("2026-01-05", 20, 3), corte),
+    // X: solo UN intervalo propio (<3) → no puede usar el suyo; el de su servicio es de 20 días.
+    cli("x", ["2026-05-20", "2026-06-05"], corte),
+    ...["p1", "p2", "p3", "p4", "p5"].map((id, i) => cli(id, every(`2026-0${(i % 3) + 1}-01`, 60, 3), plan)),
+  ];
+
+  it("un cliente con pocos intervalos propios se mide con el ciclo de su servicio, no con el del negocio", () => {
+    const r = computeRepurchase(clientes, ASOF);
+    expect(r.reliable).toBe(true);
+    expect(r.cycleLevels.group).toBeGreaterThanOrEqual(1);
+    const x = r.reminders.list.find((c) => c.id === "x");
+    // Su última visita fue el 2026-06-05 (25 días atrás): con 20 días de ciclo ya le toca; con ~60 (negocio) no.
+    expect(x).toMatchObject({ cycleSource: "group", cycleGroup: "Corte" });
+    expect(x!.cycleDays).toBeLessThan(30);
+    expect(r.medianDays).toBeGreaterThan(30); // el ciclo del negocio es otro: la diferencia es la prueba
+  });
+
+  it("sin grupo (o con un grupo con pocos datos) salta al ciclo del negocio", () => {
+    const sinGrupo = clientes.map((c) => (c.id === "x" ? { ...c, group: null } : c));
+    const r = computeRepurchase(sinGrupo, ASOF);
+    const x = r.reminders.list.find((c) => c.id === "x");
+    expect(x).toBeUndefined(); // con el ciclo del negocio (~60 días) todavía no le toca
+    expect(r.cycleLevels.group).toBeLessThan(computeRepurchase(clientes, ASOF).cycleLevels.group);
+  });
+});
