@@ -23,6 +23,7 @@ import {
 } from "@/server/attribution/referral";
 import { registrarAnuncioDeOrigen } from "@/server/attribution/store";
 import { onLeadActivity } from "@/server/inbox/lead-activity";
+import { marcaMonotona } from "@/server/inbox/marcas";
 import { avanzarPorRespuesta } from "@/server/leads/auto-stage";
 import { maybeRunAgentTurn } from "@/server/ai/trigger";
 import { onInboundOptOut } from "@/server/automation/opt-out";
@@ -275,7 +276,10 @@ export async function getOrCreateConversation(
  * Procesa el `value` de un cambio `messages` del webhook: mensajes entrantes
  * (idempotentes por wa_message_id) y actualizaciones de estado.
  */
-export async function processMessagesValue(value: WebhookValue): Promise<void> {
+export async function processMessagesValue(
+  value: WebhookValue,
+  opts: OpcionesIngesta = {}
+): Promise<void> {
   const phoneNumberId = value.metadata?.phone_number_id;
   if (!phoneNumberId) return;
 
@@ -292,8 +296,20 @@ export async function processMessagesValue(value: WebhookValue): Promise<void> {
 
   const organizationId = credentials.organizationId;
 
+  // Un fallo en un estado o en un mensaje NO corta a los demás del mismo aviso: se sigue y, al final, se relanza el
+  // primero. El webhook responde entonces un error y Meta reintenta; lo ya guardado se descarta por duplicado.
+  let primerError: unknown = null;
+  const fallo = (err: unknown, que: string) => {
+    console.error(`[webhook] error en ${que}:`, err instanceof Error ? err.message : err);
+    primerError ??= err;
+  };
+
   for (const status of value.statuses ?? []) {
-    await applyStatusUpdate(organizationId, status);
+    try {
+      await applyStatusUpdate(organizationId, status);
+    } catch (err) {
+      fallo(err, `el estado de ${status.id}`);
+    }
   }
 
   for (const msg of value.messages ?? []) {
@@ -316,20 +332,28 @@ export async function processMessagesValue(value: WebhookValue): Promise<void> {
       );
       continue;
     }
-    await ingestInboundMessage({
-      organizationId,
-      identity: resolved,
-      waMessageId: msg.id,
-      type: contenido.type,
-      text: contenido.text,
-      buttonId: botonIdEntrante(msg),
-      timestamp: msg.timestamp,
-      media: mediaInputFrom(msg),
-      // 018: normalizado aquí, en el adaptador del canal; la ingesta no sabe
-      // de qué forma lo mandó Meta.
-      anuncio: anuncioDeWhatsapp(msg.referral),
-    });
+    try {
+      await ingestInboundMessage(
+        {
+          organizationId,
+          identity: resolved,
+          waMessageId: msg.id,
+          type: contenido.type,
+          text: contenido.text,
+          buttonId: botonIdEntrante(msg),
+          timestamp: msg.timestamp,
+          media: mediaInputFrom(msg),
+          // 018: normalizado aquí, en el adaptador del canal; la ingesta no sabe
+          // de qué forma lo mandó Meta.
+          anuncio: anuncioDeWhatsapp(msg.referral),
+        },
+        opts
+      );
+    } catch (err) {
+      fallo(err, `el mensaje ${msg.id}`);
+    }
   }
+  if (primerError) throw primerError;
 }
 
 /**
@@ -424,23 +448,36 @@ async function ingestManualEcho(
 
   // Idempotencia dura: los mensajes ya registrados (o echoes repetidos) no
   // duplican efectos — mismo wa_message_id → sin inserción ni handoff extra.
-  const inserted = await db
-    .insert(schema.message)
-    .values({
-      id: newId("message"),
-      organizationId,
-      conversationId: conversation.id,
-      waMessageId: echo.id,
-      direction: "out",
-      type: echo.type,
-      text: echo.text?.body ?? null,
-      status: "sent",
-      origin: "manual",
-      waTimestamp,
-    })
-    .onConflictDoNothing({ target: [schema.message.waMessageId] })
-    .returning();
-  const message = inserted[0];
+  // Mensaje y marca de la conversación en UNA transacción (ver `persistInboundMessage`); solo lastMessageAt, y
+  // monótona: un mensaje del negocio NUNCA abre la ventana de 24 h ni retrocede la lista.
+  const message = await db.transaction(async (tx) => {
+    const inserted = await tx
+      .insert(schema.message)
+      .values({
+        id: newId("message"),
+        organizationId,
+        conversationId: conversation.id,
+        waMessageId: echo.id,
+        direction: "out",
+        type: echo.type,
+        text: echo.text?.body ?? null,
+        status: "sent",
+        origin: "manual",
+        waTimestamp,
+      })
+      .onConflictDoNothing({ target: [schema.message.waMessageId] })
+      .returning();
+    const nuevo = inserted[0];
+    if (!nuevo) return null; // duplicado
+    await tx
+      .update(schema.conversation)
+      .set({
+        lastMessageAt: marcaMonotona(schema.conversation.lastMessageAt, waTimestamp),
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.conversation.id, conversation.id));
+    return nuevo;
+  });
   if (!message) return; // duplicado
 
   const mediaInput = mediaInputFrom(echo);
@@ -452,12 +489,6 @@ async function ingestManualEcho(
   await reclaimOrphanStatus(organizationId, echo.id).catch((err) =>
     console.warn(`[webhook] no se pudo reclamar el estado de ${echo.id}:`, err)
   );
-
-  // Solo lastMessageAt: un mensaje del negocio NUNCA abre la ventana de 24 h.
-  await db
-    .update(schema.conversation)
-    .set({ lastMessageAt: waTimestamp, updatedAt: new Date() })
-    .where(eq(schema.conversation.id, conversation.id));
 
   // 044: un operador que responde desde la app del teléfono también es «primera respuesta».
   await avanzarPorRespuesta(organizationId, conversation.id);
@@ -497,7 +528,7 @@ async function ingestManualEcho(
   });
 }
 
-export async function ingestInboundMessage(input: {
+type EntranteInput = {
   organizationId: string;
   identity: ResolvedIdentity;
   waMessageId: string;
@@ -511,7 +542,29 @@ export async function ingestInboundMessage(input: {
   threadRef?: string | null;
   /** 016/018: el anuncio que abrió la conversación, ya normalizado por el canal. */
   anuncio?: AnuncioDeOrigen | null;
-}): Promise<void> {
+};
+
+export type OpcionesIngesta = {
+  /**
+   * Si se da, el mensaje se GUARDA y se avisa a la Bandeja dentro de la llamada, pero los seguimientos (lead, baja,
+   * espera de respuesta, agente) se entregan a esta función en vez de correr aquí. El webhook los ejecuta en `after()`
+   * tras responder 200. Sin ella corren en línea, en orden (los demás canales y las pruebas).
+   */
+  diferir?: (seguimiento: SeguimientoEntrante) => void;
+};
+
+export async function ingestInboundMessage(
+  input: EntranteInput,
+  opts: OpcionesIngesta = {}
+): Promise<void> {
+  const seguimientos = await persistInboundMessage(input);
+  for (const s of seguimientos) {
+    if (opts.diferir) opts.diferir(s);
+    else await ejecutarSeguimiento(s);
+  }
+}
+
+async function persistInboundMessage(input: EntranteInput): Promise<SeguimientoEntrante[]> {
   const db = getDb();
   const { organizationId } = input;
 
@@ -573,41 +626,47 @@ export async function ingestInboundMessage(input: {
 
   const waTimestamp = toDate(input.timestamp);
 
+  // 1) LO IMPRESCINDIBLE, en UNA transacción: el mensaje y la marca de la conversación (última actividad y no leídos).
+  // Antes eran dos escrituras sueltas: si la segunda fallaba, el mensaje quedaba guardado sin avisar a la Bandeja y el
+  // reintento de Meta se descartaba como duplicado. Ahora o entra todo o no entra nada, y el reintento sí lo completa.
   // Idempotencia dura: mismo wa_message_id → sin efectos adicionales.
-  const inserted = await db
-    .insert(schema.message)
-    .values({
-      id: newId("message"),
-      organizationId,
-      conversationId: conversation.id,
-      waMessageId: input.waMessageId,
-      direction: "in",
-      type: input.type,
-      text: input.text,
-      status: "delivered",
-      waTimestamp,
-    })
-    .onConflictDoNothing({ target: [schema.message.waMessageId] })
-    .returning();
-  const message = inserted[0];
-  if (!message) return; // duplicado
+  const message = await db.transaction(async (tx) => {
+    const inserted = await tx
+      .insert(schema.message)
+      .values({
+        id: newId("message"),
+        organizationId,
+        conversationId: conversation.id,
+        waMessageId: input.waMessageId,
+        direction: "in",
+        type: input.type,
+        text: input.text,
+        status: "delivered",
+        waTimestamp,
+      })
+      .onConflictDoNothing({ target: [schema.message.waMessageId] })
+      .returning();
+    const nuevo = inserted[0];
+    if (!nuevo) return null; // duplicado
+    await tx
+      .update(schema.conversation)
+      .set({
+        // Monótonas: un entrante tardío no retrocede la lista ni acorta la ventana de 24 h.
+        lastInboundAt: marcaMonotona(schema.conversation.lastInboundAt, waTimestamp),
+        lastMessageAt: marcaMonotona(schema.conversation.lastMessageAt, waTimestamp),
+        unreadCount: sql`${schema.conversation.unreadCount} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.conversation.id, conversation.id));
+    return nuevo;
+  });
+  if (!message) return []; // duplicado
 
   const asset = input.media
     ? await attachMediaAsset(organizationId, message.id, input.media)
     : null;
 
-  await db
-    .update(schema.conversation)
-    .set({
-      lastInboundAt: waTimestamp,
-      lastMessageAt: waTimestamp,
-      unreadCount: sql`${schema.conversation.unreadCount} + 1`,
-      updatedAt: new Date(),
-    })
-    .where(eq(schema.conversation.id, conversation.id));
-
-  await onLeadActivity(organizationId, contact.id, waTimestamp);
-
+  // Lo que ve la Bandeja va ANTES que cualquier trabajo secundario.
   publish(organizationId, {
     type: "message.new",
     data: {
@@ -620,21 +679,61 @@ export async function ingestInboundMessage(input: {
     data: { conversation: { id: conversation.id } },
   });
 
-  // Automatizaciones (037): «STOP», «baja»… da de baja de los mensajes automáticos y cancela sus ejecuciones. Va ANTES de
-  // la respuesta a un `wait_reply`: una baja no cuenta como «otra cosa». Nunca lanza.
-  await onInboundOptOut({ organizationId, contactId: contact.id, text: input.text });
+  // 2) LO SECUNDARIO: se devuelve como tareas para que el webhook responda cuando el mensaje ya está guardado y las
+  // ejecute después (`after()`), cada una con su error a la vista.
+  const contactId = contact.id;
+  const conversationId = conversation.id;
+  return [
+    {
+      etiqueta: "actividad del lead",
+      mensajeId: message.id,
+      ejecutar: () => onLeadActivity(organizationId, contactId, waTimestamp),
+    },
+    {
+      // Automatizaciones (037): «STOP», «baja»… da de baja de los mensajes automáticos y cancela sus ejecuciones. Va
+      // ANTES de la respuesta a un `wait_reply`: una baja no cuenta como «otra cosa».
+      etiqueta: "baja por palabra clave",
+      mensajeId: message.id,
+      ejecutar: () => onInboundOptOut({ organizationId, contactId, text: input.text }),
+    },
+    {
+      // Si un flujo esperaba la respuesta de este contacto (`wait_reply`), la reanuda.
+      etiqueta: "respuesta a una espera",
+      mensajeId: message.id,
+      ejecutar: () =>
+        onInboundReply({
+          organizationId,
+          contactId,
+          text: input.text,
+          messageId: message.id,
+          buttonId: input.buttonId ?? null,
+        }),
+    },
+    {
+      etiqueta: "turno del agente",
+      mensajeId: message.id,
+      ejecutar: () => maybeRunAgentTurn(conversationId, organizationId, message.id),
+    },
+  ];
+}
 
-  // Automatizaciones: si un flujo esperaba la respuesta de este contacto (`wait_reply`), la reanuda. Nunca
-  // lanza ni toca al agente: el mensaje ya entró y el agente contesta como siempre.
-  await onInboundReply({
-    organizationId,
-    contactId: contact.id,
-    text: input.text,
-    messageId: message.id,
-    buttonId: input.buttonId ?? null,
-  });
+/** Un trabajo secundario de un entrante ya guardado (lead, baja, espera de respuesta, agente). */
+export type SeguimientoEntrante = {
+  etiqueta: string;
+  mensajeId: string;
+  ejecutar: () => Promise<unknown>;
+};
 
-  await maybeRunAgentTurn(conversation.id, organizationId, message.id);
+/** Ejecuta un seguimiento sin tumbar a los demás: el error queda en el registro, con qué falló y de qué mensaje. */
+export async function ejecutarSeguimiento(s: SeguimientoEntrante): Promise<void> {
+  try {
+    await s.ejecutar();
+  } catch (err) {
+    console.error(
+      `[ingesta] seguimiento «${s.etiqueta}» falló (mensaje ${s.mensajeId}):`,
+      err instanceof Error ? err.message : err
+    );
+  }
 }
 
 function toDate(timestamp: string): Date {
