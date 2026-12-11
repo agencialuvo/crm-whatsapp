@@ -931,7 +931,7 @@ export function StepDialog({
               label="Nota para quien atienda (opcional)"
               htmlFor="step-handoff-note"
               error={errors.note}
-              hint="Sale en el aviso de la bandeja, no se le manda al cliente. Puedes usar {{name}}, {{vars.clave}} y, en un flujo de fidelidad, {{premio}}, {{descuento}} y {{sellos}}."
+              hint="Sale en el aviso de la bandeja, no se le manda al cliente. Puedes usar {{nombre}}, {{vars.clave}} y, en un flujo de fidelidad, {{premio}}, {{descuento}} y {{sellos}}."
             >
               <Textarea
                 id="step-handoff-note"
@@ -1103,7 +1103,7 @@ export function StepDialog({
                 )}
               </div>
             )}
-            <Field label="Leyenda (opcional)" htmlFor="step-caption" error={errors.caption} hint="Puedes usar {{name}}, {{fecha}}, {{hora}}, {{servicio}} y, en un flujo de premio de fidelidad, {{premio}}, {{descuento}} y {{sellos}}.">
+            <Field label="Leyenda (opcional)" htmlFor="step-caption" error={errors.caption} hint="Puedes usar {{nombre}}, {{fecha}}, {{hora}}, {{servicio}} y, en un flujo de premio de fidelidad, {{premio}}, {{descuento}} y {{sellos}}.">
               <Textarea
                 id="step-caption"
                 rows={3}
@@ -1160,14 +1160,14 @@ export function StepDialog({
               label="Mensaje"
               htmlFor="step-content"
               error={errors.content}
-              hint="Escribe {{name}} para poner el nombre del cliente. En un flujo de premio de fidelidad también {{premio}}, {{descuento}} (el número, sin %) y {{sellos}}. En el rescate de cumpleaños, {{beneficio}}, {{cierre_mes}}, {{plazo}} y {{cumple}}. En el recordatorio de recompra, {{dias_sin_venir}}, {{ciclo}} y {{ultima_visita}}."
+              hint="Escribe {{nombre}} para poner el nombre del cliente. En un flujo de premio de fidelidad también {{premio}}, {{descuento}} (el número, sin %) y {{sellos}}. En el rescate de cumpleaños, {{beneficio}}, {{cierre_mes}}, {{plazo}} y {{cumple}}. En el recordatorio de recompra, {{dias_sin_venir}}, {{ciclo}} y {{ultima_visita}}."
             >
               <Textarea
                 id="step-content"
                 value={content}
                 rows={4}
                 maxLength={4096}
-                placeholder="¡Hola {{name}}! Hoy es tu día…"
+                placeholder="¡Hola {{nombre}}! Hoy es tu día…"
                 aria-describedby="step-content-count"
                 aria-invalid={!!errors.content}
                 disabled={busy}
@@ -1343,7 +1343,7 @@ export function StepDialog({
                       id={`step-var-${i}`}
                       value={variables[i] ?? ""}
                       maxLength={1024}
-                      placeholder={i === 0 ? "{{name}}" : ""}
+                      placeholder={i === 0 ? "{{nombre}}" : ""}
                       autoComplete="off"
                       onChange={(e) => {
                         clear("variables");
@@ -1362,7 +1362,7 @@ export function StepDialog({
                     {errors.variables}
                   </p>
                 ) : (
-                  <p className="text-xs text-text-3">Puedes usar {"{{name}}"} para el nombre del cliente.</p>
+                  <p className="text-xs text-text-3">Puedes usar {"{{nombre}}"} para el nombre del cliente.</p>
                 )}
               </fieldset>
             )}

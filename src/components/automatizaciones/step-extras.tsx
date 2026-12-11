@@ -97,12 +97,12 @@ export function SetVarFields({
           onChange={(e) => onKey(e.target.value.toLowerCase())}
         />
       </Field>
-      <Field label="Valor" htmlFor="step-var-value" error={errors.value} hint="Admite {{name}}, {{fecha}}, {{hora}}, {{servicio}}, {{vars.otra}} y, en un flujo de premio de fidelidad, {{premio}}, {{descuento}} y {{sellos}}. Vacío = borrar el valor.">
+      <Field label="Valor" htmlFor="step-var-value" error={errors.value} hint="Admite {{nombre}}, {{fecha}}, {{hora}}, {{servicio}}, {{vars.otra}} y, en un flujo de premio de fidelidad, {{premio}}, {{descuento}} y {{sellos}}. Vacío = borrar el valor.">
         <Input
           id="step-var-value"
           value={varValue}
           maxLength={500}
-          placeholder="Cliente {{name}}"
+          placeholder="Cliente {{nombre}}"
           autoComplete="off"
           aria-invalid={!!errors.value}
           disabled={disabled}
