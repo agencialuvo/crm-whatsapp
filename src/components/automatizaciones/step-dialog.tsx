@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchSelect, type SearchSelectOption } from "@/components/ui/search-select";
@@ -31,9 +31,12 @@ import {
 import {
   BRANCH_ACTIONS,
   REPLY_TIMEOUT_DEFAULT_MINUTES,
+  VAR_KEY_PATTERN,
   WAIT_LATE_ACTIONS,
 } from "@/lib/automation";
 import { Switch } from "@/components/ui/switch";
+import { UndefinedVarsNotice, VariablePicker } from "@/components/automatizaciones/variable-picker";
+import { customVarsFrom, slugifyVarKey, stepsBefore, type CustomVar } from "@/lib/automation-variables";
 import { WA_BUTTONS_MAX, WA_BUTTON_BODY_MAX, WA_BUTTON_ID_MAX, WA_BUTTON_LABEL_MAX } from "@/lib/whatsapp-buttons";
 import {
   BUTTON_PRESETS,
@@ -128,6 +131,7 @@ export function StepDialog({
   onSaved,
   inline = false,
   onApply,
+  priorVars: priorVarsProp,
 }: {
   /** Solo el modo diálogo guarda por la API de pasos; en `inline` no se usa. */
   flowId?: string;
@@ -153,11 +157,27 @@ export function StepDialog({
    */
   inline?: boolean;
   onApply?: (config: Record<string, unknown>) => void;
+  /**
+   * Las variables que fijan los pasos ANTERIORES a este («Mis variables» del selector). El lienzo las calcula con las
+   * conexiones; sin esta prop (Modo Simple) salen de `steps`, por orden.
+   */
+  priorVars?: CustomVar[];
 }) {
   const editing = step !== null;
   const c = step?.config ?? {};
   const [stepType, setStepType] = useState<string>(step?.stepType ?? "send_whatsapp");
   const [name, setName] = useState(typeof c.name === "string" ? c.name : "");
+  // Variables propias de los pasos anteriores (selector «Insertar variable» y aviso de `{{vars.x}}` sin definir).
+  const priorVars = useMemo(() => {
+    if (priorVarsProp) return priorVarsProp;
+    const ordered = [...steps].sort((a, b) => (a.order ?? a.positionY) - (b.order ?? b.positionY));
+    return customVarsFrom(stepsBefore(ordered, step?.id ?? null));
+  }, [priorVarsProp, steps, step?.id]);
+  const knownVarKeys = useMemo(() => new Set(priorVars.map((v) => v.key)), [priorVars]);
+  const contentRef = useRef<HTMLTextAreaElement>(null);
+  const captionRef = useRef<HTMLTextAreaElement>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const slotRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [amount, setAmount] = useState(typeof c.amount === "number" ? String(c.amount) : "1");
   const [unit, setUnit] = useState(typeof c.unit === "string" ? c.unit : "days");
   // Esperar hasta la cita: «1 día antes», «2 horas antes»… (se guarda en minutos con signo).
@@ -198,6 +218,10 @@ export function StepDialog({
   // Paso 5: la nota para quien atiende en «Pasar a una persona».
   const [handoffNote, setHandoffNote] = useState(typeof c.note === "string" ? c.note : "");
   const [varKey, setVarKey] = useState(typeof c.key === "string" ? c.key : "");
+  // La clave se genera sola desde el nombre legible mientras nadie la toque; si ya existía una distinta, es suya.
+  const [keyTouched, setKeyTouched] = useState(
+    typeof c.key === "string" && c.key !== "" && c.key !== slugifyVarKey(typeof c.name === "string" ? c.name : "")
+  );
   const [varValue, setVarValue] = useState(typeof c.value === "string" ? c.value : "");
   const [code, setCode] = useState(typeof c.code === "string" ? c.code : DEFAULT_CODE_JS);
   const [cases, setCases] = useState<CaseForm[]>(() => casesFromConfig(c.cases));
@@ -410,6 +434,7 @@ export function StepDialog({
     if (stepType === "condition" && ruleType === "stage_is" && !ruleStageId) found.stageId = "Elige una etapa";
     if (stepType === "condition" && ruleType === "var_equals" && !ruleVarKey.trim()) found.varKey = "Escribe el nombre de la variable";
     if (stepType === "set_var" && !varKey.trim()) found.key = "Escribe el nombre de la variable";
+    else if (stepType === "set_var" && !VAR_KEY_PATTERN.test(varKey.trim())) found.key = "Usa minúsculas, números y _ (empieza con una letra, hasta 32)";
     if (stepType === "switch") Object.assign(found, caseErrors(cases));
     if (stepType === "condition" && isAdvancedRuleType(ruleType)) {
       for (const [rel, message] of Object.entries(ruleFormErrors({ ...adv, type: ruleType }))) found[withPrefix("rule", rel)] = message;
@@ -511,17 +536,19 @@ export function StepDialog({
           )}
         </Field>
 
-        <Field label="Nombre (opcional)" htmlFor="step-name" hint="Para reconocerlo en la lista y en el historial.">
-          <Input
-            id="step-name"
-            value={name}
-            maxLength={120}
-            placeholder={stepNamePlaceholder(stepType)}
-            autoComplete="off"
-            disabled={busy}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Field>
+        {stepType !== "set_var" && (
+          <Field label="Nombre (opcional)" htmlFor="step-name" hint="Para reconocerlo en la lista y en el historial.">
+            <Input
+              id="step-name"
+              value={name}
+              maxLength={120}
+              placeholder={stepNamePlaceholder(stepType)}
+              autoComplete="off"
+              disabled={busy}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+        )}
 
         {stepType === "wait_reply" ? (
           <>
@@ -935,6 +962,7 @@ export function StepDialog({
             >
               <Textarea
                 id="step-handoff-note"
+                ref={noteRef}
                 rows={3}
                 maxLength={500}
                 value={handoffNote}
@@ -945,7 +973,22 @@ export function StepDialog({
                 }}
                 disabled={busy}
               />
+              <div className="mt-1.5">
+                <VariablePicker
+                  triggerType={triggerType}
+                  priorVars={priorVars}
+                  getTarget={() => noteRef.current}
+                  value={handoffNote}
+                  onChange={(v) => {
+                    setHandoffNote(v);
+                    clear("note");
+                  }}
+                  maxLength={500}
+                  disabled={busy}
+                />
+              </div>
             </Field>
+            <UndefinedVarsNotice texts={[handoffNote]} known={knownVarKeys} />
             <p className="rounded-md border bg-subtle px-3 py-2 text-xs text-text-2">
               Apaga la IA en la conversación de este contacto y avisa al equipo en «Atención humana». No envía ningún mensaje y no
               depende de la ventana de 24 h. Si la conversación ya estaba pasada a una persona, no repite el aviso; si el contacto no
@@ -954,10 +997,20 @@ export function StepDialog({
           </>
         ) : stepType === "set_var" ? (
           <SetVarFields
+            varLabel={name}
+            onLabel={(v) => {
+              setName(v);
+              if (!keyTouched) setVarKey(slugifyVarKey(v));
+              clear("key");
+            }}
+            keyTouched={keyTouched}
+            triggerType={triggerType}
+            priorVars={priorVars}
             varKey={varKey}
             varValue={varValue}
             onKey={(v) => {
               setVarKey(v);
+              setKeyTouched(v.trim() !== "");
               clear("key");
             }}
             onValue={(v) => {
@@ -1106,13 +1159,26 @@ export function StepDialog({
             <Field label="Leyenda (opcional)" htmlFor="step-caption" error={errors.caption} hint="Puedes usar {{nombre}}, {{fecha}}, {{hora}}, {{servicio}} y, en un flujo de premio de fidelidad, {{premio}}, {{descuento}} y {{sellos}}.">
               <Textarea
                 id="step-caption"
+                ref={captionRef}
                 rows={3}
                 maxLength={1024}
                 value={caption}
                 onChange={(e) => setCaption(e.target.value)}
                 disabled={busy}
               />
+              <div className="mt-1.5">
+                <VariablePicker
+                  triggerType={triggerType}
+                  priorVars={priorVars}
+                  getTarget={() => captionRef.current}
+                  value={caption}
+                  onChange={setCaption}
+                  maxLength={1024}
+                  disabled={busy}
+                />
+              </div>
             </Field>
+            <UndefinedVarsNotice texts={[caption]} known={knownVarKeys} />
             <p className="rounded-md border bg-subtle px-3 py-2 text-xs text-text-2">
               Un archivo no tiene plantilla: solo se envía mientras la ventana de 24 h del cliente está abierta (si no, el
               paso falla y queda en el historial). Si el cliente pidió la baja, no se envía.
@@ -1164,6 +1230,7 @@ export function StepDialog({
             >
               <Textarea
                 id="step-content"
+                ref={contentRef}
                 value={content}
                 rows={4}
                 maxLength={4096}
@@ -1176,6 +1243,20 @@ export function StepDialog({
                   clear("content");
                 }}
               />
+              <div className="mt-1.5">
+                <VariablePicker
+                  triggerType={triggerType}
+                  priorVars={priorVars}
+                  getTarget={() => contentRef.current}
+                  value={content}
+                  onChange={(v) => {
+                    setContent(v);
+                    clear("content");
+                  }}
+                  maxLength={4096}
+                  disabled={busy}
+                />
+              </div>
               {buttons.length > 0 && !templateId && (
                 <p
                   id="step-content-count"
@@ -1336,11 +1417,14 @@ export function StepDialog({
 
             {chosen && variableCount > 0 && (
               <fieldset className="space-y-3" disabled={busy}>
-                <legend className="text-sm font-medium">Valores de las variables</legend>
+                <legend className="text-sm font-medium">Qué va en cada hueco de la plantilla</legend>
                 {Array.from({ length: variableCount }, (_, i) => (
-                  <Field key={i} label={`Variable {{${i + 1}}}`} htmlFor={`step-var-${i}`}>
+                  <Field key={i} label={`Valor para {{${i + 1}}}`} htmlFor={`step-var-${i}`}>
                     <Input
                       id={`step-var-${i}`}
+                      ref={(el) => {
+                        slotRefs.current[i] = el;
+                      }}
                       value={variables[i] ?? ""}
                       maxLength={1024}
                       placeholder={i === 0 ? "{{nombre}}" : ""}
@@ -1355,6 +1439,24 @@ export function StepDialog({
                         });
                       }}
                     />
+                    <div className="mt-1.5">
+                      <VariablePicker
+                        triggerType={triggerType}
+                        priorVars={priorVars}
+                        getTarget={() => slotRefs.current[i] ?? null}
+                        value={variables[i] ?? ""}
+                        onChange={(value) => {
+                          clear("variables");
+                          setVariables((prev) => {
+                            const next = Array.from({ length: variableCount }, (_, j) => prev[j] ?? "");
+                            next[i] = value;
+                            return next;
+                          });
+                        }}
+                        maxLength={1024}
+                        disabled={busy}
+                      />
+                    </div>
                   </Field>
                 ))}
                 {errors.variables ? (
@@ -1362,10 +1464,14 @@ export function StepDialog({
                     {errors.variables}
                   </p>
                 ) : (
-                  <p className="text-xs text-text-3">Puedes usar {"{{nombre}}"} para el nombre del cliente.</p>
+                  <p className="text-xs text-text-3">
+                    Es lo que WhatsApp pondrá en {"{{1}}"}, {"{{2}}"}… del texto aprobado. Elige una variable (por ejemplo {"{{nombre}}"})
+                    o escribe un texto fijo.
+                  </p>
                 )}
               </fieldset>
             )}
+            <UndefinedVarsNotice texts={[content, ...variables]} known={knownVarKeys} />
 
             {!templateId && (
               <p className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-xs text-warning-text">

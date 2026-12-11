@@ -3,7 +3,7 @@
 import "@xyflow/react/dist/style.css";
 import "./canvas.css";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Background, BackgroundVariant, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { AlertTriangle, ArrowLeft, ArrowLeftRight, History, LayoutGrid, Loader2, Pencil, Play, Save, Trash2, Undo2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +29,7 @@ import { TriggerNode } from "./nodes/trigger-node";
 import { WaitNode } from "./nodes/wait-node";
 import { WaitReplyNode } from "./nodes/wait-reply-node";
 import { useFlowGraph, type FlowNode } from "./use-flow-graph";
+import { ancestorIds, customVarsFrom } from "@/lib/automation-variables";
 
 /** Estable (fuera del componente): React Flow vuelve a montar todos los nodos si este objeto cambia. */
 const NODE_TYPES = {
@@ -192,6 +193,16 @@ function CanvasInner({ flowId, flowName, notice, onBack, onHistory, onEditFlow, 
 
   const { errors, warnings } = g.validation;
   const selected = g.selected;
+  // «Mis variables» del bloque abierto: las que fijan los pasos «Establecer variable» desde los que se llega a él, de arriba abajo.
+  const priorVars = useMemo(() => {
+    if (!selected) return [];
+    const before = ancestorIds(g.edges, selected.id);
+    const steps = g.nodes
+      .filter((n) => before.has(n.id) && n.data.kind === "step")
+      .sort((a, b) => a.position.y - b.position.y)
+      .map((n) => ({ id: n.id, stepType: n.data.kind === "step" ? n.data.stepType : "", config: n.data.kind === "step" ? n.data.config : null }));
+    return customVarsFrom(steps);
+  }, [g.nodes, g.edges, selected]);
   const blocked = errors.length > 0;
 
   if (g.loading) {
@@ -368,6 +379,7 @@ function CanvasInner({ flowId, flowName, notice, onBack, onHistory, onEditFlow, 
 
         {selected && (
           <InspectorPanel
+            priorVars={priorVars}
             nodeId={selected.id}
             data={selected.data}
             flowId={flowId}

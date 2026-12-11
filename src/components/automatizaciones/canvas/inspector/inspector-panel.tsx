@@ -6,6 +6,7 @@ import { StepDialog } from "@/components/automatizaciones/step-dialog";
 import { stepLabel, triggerLabel, type MediaOption, type StageOption, type StepDto, type TagOption, type TemplateOption } from "@/lib/automation-dto";
 import type { CanvasNodeData } from "@/lib/automation-canvas";
 import { TriggerInspector } from "./trigger-inspector";
+import type { CustomVar } from "@/lib/automation-variables";
 
 /**
  * El panel derecho: configura el bloque seleccionado SIN modal. Para los pasos reutiliza el formulario de
@@ -21,6 +22,7 @@ export function InspectorPanel({
   stages,
   media,
   triggerType,
+  priorVars,
   onTagCreated,
   onStepConfig,
   onTriggerType,
@@ -37,6 +39,8 @@ export function InspectorPanel({
   media?: MediaOption[];
   /** El disparador del lienzo (puede ser distinto del guardado si aún no se guarda). */
   triggerType: string;
+  /** Las variables que fijan los pasos desde los que se llega a este bloque. */
+  priorVars: CustomVar[];
   onTagCreated: (tag: TagOption) => void;
   onStepConfig: (id: string, config: Record<string, unknown>) => void;
   onTriggerType: (type: string) => void;
@@ -109,6 +113,7 @@ export function InspectorPanel({
             stages={stages}
             media={media}
             triggerType={triggerType}
+            priorVars={priorVars}
             onTagCreated={onTagCreated}
             onApply={(config) => onStepConfig(nodeId, config)}
           />

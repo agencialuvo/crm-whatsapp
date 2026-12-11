@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,6 +18,9 @@ import {
 } from "@/lib/automation-dto";
 import { CODE_JS_MAX_CHARS, COMPOUND_MAX_RULES, SWITCH_MAX_CASES } from "@/lib/automation";
 import { newCaseId } from "@/lib/automation-canvas";
+import { DATE_VARIABLES } from "@/lib/automation-dates";
+import { UndefinedVarsNotice, VariablePicker } from "@/components/automatizaciones/variable-picker";
+import type { CustomVar } from "@/lib/automation-variables";
 
 /**
  * Automatizaciones — los formularios de los pasos del Paso 3: «Establecer variable», «Código JavaScript», «Switch» y la
@@ -69,6 +73,11 @@ export function VarEqualsFields({
 /* ─── Establecer variable ─── */
 
 export function SetVarFields({
+  varLabel,
+  onLabel,
+  keyTouched,
+  triggerType,
+  priorVars,
   varKey,
   varValue,
   onKey,
@@ -76,6 +85,14 @@ export function SetVarFields({
   errors,
   disabled,
 }: {
+  /** El nombre legible («Plan contratado»): es el nombre del paso y la etiqueta con la que se ofrece la variable. */
+  varLabel: string;
+  onLabel: (v: string) => void;
+  /** ¿La clave ya se ajustó a mano? Si no, sigue al nombre legible. */
+  keyTouched: boolean;
+  triggerType: string;
+  /** Lo que fijan los pasos anteriores: se ofrece en «Insertar variable» del valor. */
+  priorVars: readonly CustomVar[];
   varKey: string;
   varValue: string;
   onKey: (v: string) => void;
@@ -83,23 +100,43 @@ export function SetVarFields({
   errors: Record<string, string>;
   disabled?: boolean;
 }) {
+  const valueRef = useRef<HTMLInputElement>(null);
+  const clave = varKey.trim();
   return (
     <>
-      <Field label="Nombre de la variable" required htmlFor="step-var-key" error={errors.key} hint="Minúsculas, números y _ (hasta 32). Ej.: plan, puntos_extra.">
+      <Field label="Nombre de la variable" htmlFor="step-var-label" hint="Como tú la reconoces. Ej.: Plan contratado, Puntos extra.">
+        <Input
+          id="step-var-label"
+          value={varLabel}
+          maxLength={120}
+          placeholder="Plan contratado"
+          autoComplete="off"
+          disabled={disabled}
+          onChange={(e) => onLabel(e.target.value)}
+        />
+      </Field>
+      <Field
+        label="Clave"
+        required
+        htmlFor="step-var-key"
+        error={errors.key}
+        hint={keyTouched ? "Minúsculas, números y _ (hasta 32); empieza con una letra." : "Se arma sola con el nombre; puedes cambiarla. Minúsculas, números y _ (hasta 32)."}
+      >
         <Input
           id="step-var-key"
           value={varKey}
           maxLength={32}
-          placeholder="plan"
+          placeholder="plan_contratado"
           autoComplete="off"
           aria-invalid={!!errors.key}
           disabled={disabled}
           onChange={(e) => onKey(e.target.value.toLowerCase())}
         />
       </Field>
-      <Field label="Valor" htmlFor="step-var-value" error={errors.value} hint="Admite {{nombre}}, {{fecha}}, {{hora}}, {{servicio}}, {{vars.otra}} y, en un flujo de premio de fidelidad, {{premio}}, {{descuento}} y {{sellos}}. Vacío = borrar el valor.">
+      <Field label="Valor" htmlFor="step-var-value" error={errors.value} hint="Texto fijo o armado con otras variables, por ejemplo «Cliente {{nombre}}». Vacío = borrar el valor.">
         <Input
           id="step-var-value"
+          ref={valueRef}
           value={varValue}
           maxLength={500}
           placeholder="Cliente {{nombre}}"
@@ -108,13 +145,35 @@ export function SetVarFields({
           disabled={disabled}
           onChange={(e) => onValue(e.target.value)}
         />
+        <div className="mt-1.5">
+          <VariablePicker
+            triggerType={triggerType}
+            priorVars={priorVars}
+            getTarget={() => valueRef.current}
+            value={varValue}
+            onChange={onValue}
+            maxLength={500}
+            disabled={disabled}
+          />
+        </div>
       </Field>
-      <p className="rounded-md border bg-subtle px-3 py-2 text-xs text-text-2">
-        Los pasos que vienen después la leen escribiendo{" "}
-        <code className="rounded bg-card px-1">{`{{vars.${varKey.trim() || "nombre"}}}`}</code> en un mensaje, o con la regla «Una
-        variable del flujo vale…» en una Condición o un Switch. Si una variable no está definida se lee como vacío. Cada flujo
-        guarda hasta 20 variables.
-      </p>
+      <UndefinedVarsNotice texts={[varValue]} known={new Set(priorVars.map((v) => v.key))} />
+      <div className="space-y-2 rounded-md border bg-subtle px-3 py-2 text-xs text-text-2">
+        <p>
+          Los pasos que vienen después la usan con el botón «Insertar variable» (aparece en «Mis variables») o escribiendo{" "}
+          <code className="rounded bg-card px-1">{`{{vars.${clave || "plan_contratado"}}}`}</code>. También sirve en la regla «Una
+          variable del flujo vale…» de una Condición o un Switch. Si no está definida se lee como vacío. Cada flujo guarda hasta 20
+          variables.
+        </p>
+        <p className="font-medium text-text-1">Fechas que se calculan solas (con la fecha de tu negocio):</p>
+        <ul className="space-y-0.5">
+          {DATE_VARIABLES.map((d) => (
+            <li key={d.key}>
+              <code className="rounded bg-card px-1">{d.key}</code> {d.label}
+            </li>
+          ))}
+        </ul>
+      </div>
     </>
   );
 }
