@@ -1,4 +1,5 @@
 import { asc, eq, gte, lt, sql } from "drizzle-orm";
+import { endOfMonthISO } from "@/lib/automation-dates";
 import { birthdaySendAt, parseTriggerConfig, renderVars } from "@/lib/automation";
 import { chatlessReadiness, describeVariableGaps } from "@/lib/automation-reach";
 import { getDb, schema } from "@/lib/db";
@@ -80,6 +81,8 @@ export function sampleRender(triggerType: string, today: string): (raw: string) 
       triggerType === "manual"
         ? buildRepurchaseRunContext({ status: "due", daysSince: 30, cycleDays: 25, cycleSource: "own", lastVisit: today })
         : null,
+    // Un saludo de cumpleaños trae su vigencia (cierre del mes del cumpleaños): `{{vigencia}}`.
+    birthdayValidUntil: triggerType === "birthday" ? endOfMonthISO(today) : null,
     // Las fechas dinámicas existen con cualquier disparador: se calculan con el «hoy» del negocio.
     dates: { today },
   };

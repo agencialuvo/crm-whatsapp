@@ -931,6 +931,8 @@ export function renderVars(
     birthday?: BirthdayRunContext | null;
     /** `context.repurchase` del recordatorio de recompra (ver `readRepurchaseContext`); sin él, esas variables salen vacías. */
     repurchase?: RepurchaseRunContext | null;
+    /** `context.birthdayValidUntil` de un saludo de cumpleaños (`AAAA-MM-DD`): lo que pone `{{vigencia}}`. */
+    birthdayValidUntil?: string | null;
     /** «Hoy» en la zona del negocio: habilita `{{hoy}}`, `{{fin_de_mes}}` y `{{fecha_mas_N}}` (ver `automation-dates.ts`). */
     dates?: DateVarsContext | null;
   }
@@ -946,6 +948,13 @@ export function renderVars(
       }
       const dated = resolveDateVar(key, vars.dates);
       if (dated !== null) return key === "fin_de_mes" && !dated ? vars.birthday?.monthEnd?.trim() || "" : dated;
+      // Vigencia del beneficio de cumpleaños: el cierre del mes del CUMPLEAÑOS (más el margen del flujo), no el del mes de envío.
+      if (key === "vigencia" || key === "vigencia_iso") {
+        const until = vars.birthdayValidUntil;
+        if (until && isValidISODate(until)) return key === "vigencia_iso" ? until : formatDateEs(until, vars.dates?.today ?? until);
+        // El rescate no guarda la fecha en ISO, pero sí su cierre ya escrito.
+        return key === "vigencia" ? vars.birthday?.monthEnd?.trim() || "" : "";
+      }
       if (key === "fecha") return vars.fecha?.trim() || "";
       if (key === "hora") return vars.hora?.trim() || "";
       if (key === "servicio") return vars.servicio?.trim() || "";
@@ -1033,6 +1042,23 @@ export function readBirthdayContext(ctx: Record<string, unknown> | null | undefi
     birthdayPassed: typeof o.birthdayPassed === "boolean" ? o.birthdayPassed : null,
     percent: typeof o.percent === "number" && Number.isFinite(o.percent) && o.percent > 0 ? o.percent : null,
   };
+}
+
+/** Clave de `automation_run.context` donde el saludo de cumpleaños deja su vigencia (`AAAA-MM-DD`). */
+export const BIRTHDAY_VALID_UNTIL_KEY = "birthdayValidUntil";
+/** Clave con la fecha del cumpleaños que saluda esa ejecución (`AAAA-MM-DD`): con ella «ya aprovechó» mira SU mes y año. */
+export const BIRTHDAY_TARGET_KEY = "birthdayTarget";
+
+/** La vigencia de cumpleaños de una ejecución, o `null` si no la trae o no es una fecha válida. */
+export function readBirthdayValidUntil(ctx: Record<string, unknown> | null | undefined): string | null {
+  const v = ctx?.[BIRTHDAY_VALID_UNTIL_KEY];
+  return typeof v === "string" && isValidISODate(v) ? v : null;
+}
+
+/** La fecha de cumpleaños de una ejecución de saludo, o `null`. */
+export function readBirthdayTarget(ctx: Record<string, unknown> | null | undefined): string | null {
+  const v = ctx?.[BIRTHDAY_TARGET_KEY];
+  return typeof v === "string" && isValidISODate(v) ? v : null;
 }
 
 /* ─── Recordatorio de recompra en el contexto de la ejecución ─── */
@@ -1208,6 +1234,10 @@ export const flowTriggerConfigSchema = z.object({
   daysBefore: z.number().int().min(1).max(90).optional(),
   hour: z.number().int().min(0).max(23).optional(),
   daysOffset: daysOffsetSchema.optional(),
+  /** `birthday`: margen opcional de `{{vigencia}}`. Desde ese día del mes (1–31)… */
+  graceFromDay: z.number().int().min(1).max(31).optional(),
+  /** …el plazo se alarga estos días (1–30). Solo vale con los dos; sin ellos, la vigencia es el fin del mes del cumpleaños. */
+  graceDays: z.number().int().min(1).max(30).optional(),
 });
 export type FlowTriggerConfig = z.infer<typeof flowTriggerConfigSchema>;
 

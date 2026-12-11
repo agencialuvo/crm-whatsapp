@@ -65,6 +65,8 @@ export const SYSTEM_VARIABLES: readonly SystemVariable[] = [
   { token: "{{dias_para_vencer}}", label: "Días para vencer", description: "Cuántos días le quedan al premio", group: "fidelidad", triggers: LOYALTY_EXPIRY },
   { token: "{{monto}}", label: "Monto cobrado", description: "El total de la venta, sin símbolo de moneda", group: "venta", triggers: ["sale_completed"] },
   { token: "{{cierre_mes}}", label: "Cierre de mes", description: "El último día del mes («31 de diciembre»)", group: "cumpleanos" },
+  { token: "{{vigencia}}", label: "Vigencia del beneficio", description: "Último día del mes del cumpleaños («31 de enero»), con el margen del flujo si lo activaste", group: "cumpleanos", triggers: ["birthday", "manual"] },
+  { token: "{{vigencia_iso}}", label: "Vigencia (AAAA-MM-DD)", description: "La misma fecha como 2027-01-31, para guardarla o comparar", group: "cumpleanos", triggers: ["birthday"] },
   { token: "{{beneficio}}", label: "Beneficio", description: "El beneficio del rescate de cumpleaños", group: "cumpleanos", triggers: ["manual"] },
   { token: "{{plazo}}", label: "Plazo", description: "«quedan 5 días» o «hoy es el último día»", group: "cumpleanos", triggers: ["manual"] },
   { token: "{{cumple}}", label: "Día del cumpleaños", description: "El día del cumpleaños del cliente", group: "cumpleanos", triggers: ["manual"] },

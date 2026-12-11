@@ -138,8 +138,8 @@ describe.skipIf(!live)("alcance de las automatizaciones (Postgres real)", () => 
     // Con chat: normal. Sin chat y con número: la ejecución lleva `openChat` (no se pide marca de consentimiento).
     expect(Object.keys(byId).sort()).toEqual([ct("alejandro"), ct("conchat")].sort());
     expect(runs.every((r) => r.dedupeKey === "birthday:2026")).toBe(true);
-    expect(byId[ct("conchat")]!.context).toEqual({});
-    expect(byId[ct("alejandro")]!.context).toEqual({ openChat: true });
+    expect(byId[ct("conchat")]!.context).not.toHaveProperty("openChat");
+    expect(byId[ct("alejandro")]!.context).toMatchObject({ openChat: true });
 
     const queue = await db.select().from(schema.automationQueue).where(eq(schema.automationQueue.flowId, flowDia));
     expect(queue.every((q) => q.scheduledFor.toISOString() === "2026-12-01T15:00:00.000Z")).toBe(true);

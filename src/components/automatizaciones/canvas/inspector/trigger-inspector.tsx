@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { Input } from "@/components/ui/input";
 import { SearchSelect, type SearchSelectOption } from "@/components/ui/search-select";
+import { BirthdayGraceFields, graceOf } from "@/components/automatizaciones/birthday-grace-fields";
 import { AdTriggerPicker } from "@/components/automatizaciones/ad-trigger-picker";
 import { Field } from "@/components/negocio/fields";
 import { BIRTHDAY_DEFAULT_HOUR, adScopeOf, loyaltyHitoWarning, loyaltyMilestoneLabel, parseAdReferralConfig } from "@/lib/automation";
@@ -85,7 +86,7 @@ export function TriggerInspector({
             <SearchSelect
               id="trg-hour"
               value={String(hour)}
-              onChange={(v) => onChangeConfig({ hour: Number(v), daysOffset: offsetOf(triggerConfig) })}
+              onChange={(v) => onChangeConfig({ hour: Number(v), daysOffset: offsetOf(triggerConfig), ...(graceOf(triggerConfig) ?? {}) })}
               options={HOUR_OPTIONS}
               searchPlaceholder="Buscar hora…"
               ariaLabel="Hora del saludo"
@@ -95,12 +96,17 @@ export function TriggerInspector({
             <SearchSelect
               id="trg-offset"
               value={String(offsetOf(triggerConfig))}
-              onChange={(v) => onChangeConfig({ hour, daysOffset: Number(v) })}
+              onChange={(v) => onChangeConfig({ hour, daysOffset: Number(v), ...(graceOf(triggerConfig) ?? {}) })}
               options={OFFSET_OPTIONS}
               searchPlaceholder="Buscar…"
               ariaLabel="Momento del envío"
             />
           </Field>
+          <BirthdayGraceFields
+            idPrefix="trg-grace"
+            grace={graceOf(triggerConfig)}
+            onChange={(g) => onChangeConfig({ hour, daysOffset: offsetOf(triggerConfig), ...(g ?? {}) })}
+          />
         </>
       )}
 

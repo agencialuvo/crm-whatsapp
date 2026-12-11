@@ -108,6 +108,36 @@ export function resolveDateVar(key: string, dates: DateVarsContext | null | unde
   return show(addDaysISO(today, n));
 }
 
+/** Margen opcional de la vigencia de un cumpleaños: desde ese día del mes de cumpleaños, el plazo se alarga unos días. */
+export type BirthdayGrace = { graceFromDay?: number | null; graceDays?: number | null };
+
+/**
+ * Hasta qué día vale el beneficio de quien cumple años el `birthdayISO` (`AAAA-MM-DD`): el ÚLTIMO día del MES DEL
+ * CUMPLEAÑOS (no el del mes en que sale el aviso; avisar el 30 de diciembre a quien cumple el 1 de enero da el 31 de
+ * enero). Con margen (`graceFromDay` y `graceDays` a la vez), un cumpleaños de ese día en adelante suma `graceDays`
+ * al cierre («desde el 25: +7 días»). Sin los dos, el corte es el fin de mes. `null` si la fecha no es válida.
+ */
+export function birthdayValidUntilISO(birthdayISO: string, grace?: BirthdayGrace | null): string | null {
+  const p = parseISO(birthdayISO);
+  const end = endOfMonthISO(birthdayISO);
+  if (!p || !end) return null;
+  const from = grace?.graceFromDay;
+  const days = grace?.graceDays;
+  const on = Number.isInteger(from) && Number.isInteger(days) && from! >= 1 && from! <= 31 && days! >= 1 && days! <= 30;
+  return on && p.day >= from! ? addDaysISO(end, days!) : end;
+}
+
+/**
+ * El mes (`AAAA-MM`) y el año con que se mira «ya aprovechó el descuento de cumpleaños». Un saludo sale días ANTES del
+ * cumpleaños, así que en una ejecución de saludo (`birthdayOn`) vale el mes y el año de ESE cumpleaños; sin él, los de
+ * `today`. Con los de `today`, avisar el 30 de dic. a quien cumple el 1 de ene. miraría el año que se acaba y
+ * descartaría a quien usó el descuento en su cumpleaños anterior.
+ */
+export function birthdayBenefitReference(today: string, birthdayOn?: string | null): { month: string; year: number } {
+  const ref = birthdayOn && isValidISODate(birthdayOn) ? birthdayOn : today;
+  return { month: ref.slice(0, 7), year: Number(ref.slice(0, 4)) };
+}
+
 /** Las variables de fecha disponibles, para mostrarlas en el editor y en la documentación. */
 export const DATE_VARIABLES = [
   { key: "{{hoy}}", label: "La fecha de hoy («9 de diciembre»)" },

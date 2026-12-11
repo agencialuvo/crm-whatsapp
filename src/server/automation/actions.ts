@@ -1,4 +1,5 @@
 import { asc, eq, gt, isNotNull } from "drizzle-orm";
+import { birthdayBenefitReference } from "@/lib/automation-dates";
 import { birthdaysDueOn, calendarDaysBetween, type ConditionFacts } from "@/lib/automation";
 import { stampsToNextMilestone as stampsToNext } from "@/lib/loyalty";
 import { parseRewardUnlocks, rewardStatusOf } from "@/lib/loyalty-expiry";
@@ -79,7 +80,8 @@ async function loadBenefitUsage(
   organizationId: string,
   contactId: string,
   today: string,
-  timezone: string
+  timezone: string,
+  birthdayOn?: string | null
 ): Promise<NonNullable<ConditionFacts["benefitUsed"]>> {
   const db = getDb();
   const year = Number(today.slice(0, 4));
@@ -89,13 +91,19 @@ async function loadBenefitUsage(
   const farFuture = new Date(Date.now() + 366 * 86_400_000);
   const none = { month: false, year: false };
   if (!monthStart || !yearStart || !nextYear) return { loyalty_reward: none, birthday: none };
+  // Un saludo de cumpleaños sale días ANTES (avisar el 30 de dic. a quien cumple el 1 de ene.): el descuento de cumpleaños se
+  // mira en el mes y el año de ESE cumpleaños, no en los del envío (con el año de envío, quien lo usó en su cumpleaños pasado
+  // quedaría excluido de este).
+  const bRef = birthdayBenefitReference(today, birthdayOn);
+  const bMonthStart = zonedWallClockToUtc(`${bRef.month}-01`, "00:00", timezone);
+  const bYear = bRef.year;
   const used = (benefit: BenefitKind, from: Date, to: Date) => benefitUsedBetween(db, organizationId, contactId, benefit, from, to);
   const [rewardMonth, rewardYear, birthdayMonth, birthdayYear] = await Promise.all([
     used("loyalty_reward", monthStart, farFuture),
     used("loyalty_reward", yearStart, nextYear),
-    used("birthday", monthStart, farFuture),
+    used("birthday", bMonthStart ?? monthStart, farFuture),
     // El descuento de cumpleaños es de una vez por año: se mira con la MISMA regla con que Caja lo concede.
-    birthdayUsedInYear(db, organizationId, contactId, year),
+    birthdayUsedInYear(db, organizationId, contactId, bYear),
   ]);
   return { loyalty_reward: { month: rewardMonth, year: rewardYear }, birthday: { month: birthdayMonth, year: birthdayYear } };
 }
@@ -108,6 +116,8 @@ async function loadBenefitUsage(
 export type ContactFactsOptions = {
   /** Calcula también `benefitUsed` (dos consultas más): solo si alguna regla del paso lo pide. */
   benefits?: boolean;
+  /** Fecha (`AAAA-MM-DD`) del cumpleaños que saluda la ejecución: «ya aprovechó el descuento de cumpleaños» se mira en su mes y año. */
+  birthdayOn?: string | null;
 };
 
 export async function contactFacts(
@@ -184,7 +194,7 @@ export async function contactFacts(
   return {
     today,
     rewardStatus: reward.status,
-    ...(opts.benefits ? { benefitUsed: await loadBenefitUsage(organizationId, contactId, today, timezone) } : {}),
+    ...(opts.benefits ? { benefitUsed: await loadBenefitUsage(organizationId, contactId, today, timezone, opts.birthdayOn) } : {}),
     tagIds,
     stageId: lead[0]?.stageId ?? null,
     hasUpcomingBooking: upcoming.length > 0,

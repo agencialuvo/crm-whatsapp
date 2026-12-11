@@ -22,6 +22,8 @@ import {
   endFlowConfigSchema,
   humanHandoffConfigSchema,
   readBirthdayContext,
+  readBirthdayTarget,
+  readBirthdayValidUntil,
   readRepurchaseContext,
   readLoyaltyContext,
   readSaleContext,
@@ -202,7 +204,7 @@ export type Deps = {
    * Etiquetas y etapa de hoy del contacto: lo que lee una condición. Los datos de cita, visita, sellos y cumpleaños
    * son opcionales (quien no los trae, los da por «no»).
    */
-  contactFacts(organizationId: string, contactId: string, now?: Date, opts?: { benefits?: boolean }): Promise<Pick<ConditionFacts, "tagIds" | "stageId"> & Partial<ConditionFacts>>;
+  contactFacts(organizationId: string, contactId: string, now?: Date, opts?: { benefits?: boolean; birthdayOn?: string | null }): Promise<Pick<ConditionFacts, "tagIds" | "stageId"> & Partial<ConditionFacts>>;
   /** `add_tag` / `remove_tag`: idempotente. */
   applyTag(organizationId: string, contactId: string, tagId: string, mode: "add" | "remove"): Promise<TagActionResult>;
   /** `set_stage`: por la puerta del embudo, sin disparar flujos de cambio de etapa (anti-bucle). */
@@ -497,7 +499,7 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
       else if (target.isTest) result = "sandbox"; // el Laboratorio nunca se toca
       else {
         const ctx = row.runId && deps.runContext ? await deps.runContext(row.organizationId, row.runId) : {};
-        const note = cfg.data.note ? renderVars(cfg.data.note, { name: target.contactName, dates: { today: todayInTz(now, await deps.timezone(row.organizationId)) }, vars: readVars(ctx), loyalty: readLoyaltyContext(ctx), sale: readSaleContext(ctx), birthday: readBirthdayContext(ctx), repurchase: readRepurchaseContext(ctx) }) : "";
+        const note = cfg.data.note ? renderVars(cfg.data.note, { name: target.contactName, dates: { today: todayInTz(now, await deps.timezone(row.organizationId)) }, vars: readVars(ctx), loyalty: readLoyaltyContext(ctx), sale: readSaleContext(ctx), birthday: readBirthdayContext(ctx), birthdayValidUntil: readBirthdayValidUntil(ctx), repurchase: readRepurchaseContext(ctx) }) : "";
         result = (await deps.handoff({ organizationId: row.organizationId, conversationId: target.conversationId, ...(note ? { note } : {}) })).status;
       }
       await deps.writeLog({
@@ -545,10 +547,12 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
       if (!cfg.success) return await fail("invalid_step_config", { detail: cfg.error.issues[0]?.message });
       // Datos de ahora, no de cuando se disparó el flujo: la confirmación o una etiqueta pudo llegar mientras esperaba.
       // «Ya aprovechó el beneficio» es una consulta aparte: solo se hace si la regla (o su combinación) lo pide.
-      const facts = await deps.contactFacts(row.organizationId, row.contactId, undefined, { benefits: ruleNeedsBenefits(cfg.data.rule) });
       // Las variables y el premio del disparo solo se leen si la regla los usa (una consulta menos en el caso común).
+      // «Ya aprovechó» también lo necesita: en un saludo de cumpleaños mira el mes y el año del CUMPLEAÑO, no los del envío.
+      const needsBenefits = ruleNeedsBenefits(cfg.data.rule);
       const usesCtx = ruleNeedsRunContext(cfg.data.rule);
-      const ctx = usesCtx && row.runId && deps.runContext ? await deps.runContext(row.organizationId, row.runId) : {};
+      const ctx = (usesCtx || needsBenefits) && row.runId && deps.runContext ? await deps.runContext(row.organizationId, row.runId) : {};
+      const facts = await deps.contactFacts(row.organizationId, row.contactId, undefined, { benefits: needsBenefits, birthdayOn: readBirthdayTarget(ctx) });
       const outcome = evaluateCondition(cfg.data.rule, {
         ...facts,
         booking,
@@ -573,9 +577,10 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
     if (step.stepType === "switch") {
       const cfg = switchConfigSchema.safeParse(step.config);
       if (!cfg.success) return await fail("invalid_step_config", { detail: cfg.error.issues[0]?.message });
-      const facts = await deps.contactFacts(row.organizationId, row.contactId, undefined, { benefits: cfg.data.cases.some((k) => ruleNeedsBenefits(k.rule)) });
+      const needsBenefits = cfg.data.cases.some((k) => ruleNeedsBenefits(k.rule));
       const usesCtx = cfg.data.cases.some((k) => ruleNeedsRunContext(k.rule));
-      const ctx = usesCtx && row.runId && deps.runContext ? await deps.runContext(row.organizationId, row.runId) : {};
+      const ctx = (usesCtx || needsBenefits) && row.runId && deps.runContext ? await deps.runContext(row.organizationId, row.runId) : {};
+      const facts = await deps.contactFacts(row.organizationId, row.contactId, undefined, { benefits: needsBenefits, birthdayOn: readBirthdayTarget(ctx) });
       const picked = evaluateSwitch(cfg.data.cases, {
         ...facts,
         booking,
@@ -616,6 +621,7 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
         loyalty: readLoyaltyContext(ctx),
         sale: readSaleContext(ctx),
         birthday: readBirthdayContext(ctx),
+        birthdayValidUntil: readBirthdayValidUntil(ctx),
         repurchase: readRepurchaseContext(ctx),
       });
       const merged = mergeVars(current, { [cfg.data.key]: value });
@@ -815,6 +821,8 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
       sale: readSaleContext(ctx),
       // Rescate de cumpleaños: `{{beneficio}}`, `{{cierre_mes}}`, `{{plazo}}`, `{{cumple}}`, `{{dias_restantes}}`.
       birthday: readBirthdayContext(ctx),
+      // Saludo de cumpleaños: `{{vigencia}}` = cierre del mes del cumpleaños (más el margen del flujo).
+      birthdayValidUntil: readBirthdayValidUntil(ctx),
       // Recordatorio de recompra: `{{dias_sin_venir}}`, `{{ciclo}}`, `{{ultima_visita}}`.
       repurchase: readRepurchaseContext(ctx),
       name: target.contactName,

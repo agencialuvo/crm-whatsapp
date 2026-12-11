@@ -4,6 +4,8 @@ import {
   bookingConfirmedDedupeKey,
   bookingCreatedDedupeKey,
   bookingNoShowDedupeKey,
+  BIRTHDAY_TARGET_KEY,
+  BIRTHDAY_VALID_UNTIL_KEY,
   birthdayDedupeKey,
   birthdaySendAt,
   birthdayTargetDate,
@@ -22,6 +24,7 @@ import {
   tagFlowMatches,
   BOOKING_ANCHOR_KEY,
 } from "@/lib/automation";
+import { birthdayValidUntilISO } from "@/lib/automation-dates";
 import { OPEN_CHAT_KEY, chatlessReadiness, decideBirthdayReach, type ReachDecision } from "@/lib/automation-reach";
 import type { LoyaltyMilestone } from "@/lib/db/schema";
 import { todayInTz } from "@/lib/time/slots";
@@ -90,6 +93,7 @@ export async function runBirthdayTrigger(
         // saludo «1 día antes» es del cumpleaños del 1 de ene. del año que viene).
         const { year } = splitISODate(target);
         const dedupeKey = birthdayDedupeKey(year);
+        const validUntil = birthdayValidUntilISO(target, config);
         // Si el flujo sirve para abrir un chat (solo plantillas aprobadas) se calcula una vez, y solo si hace falta.
         let readiness: ReturnType<typeof chatlessReadiness> | null = null;
         for (const candidate of contacts) {
@@ -121,7 +125,12 @@ export async function runBirthdayTrigger(
             scheduledFor: sendAt,
             dedupeKey,
             // Sin chat: el motor abre la conversación con la plantilla (y solo con plantilla).
-            ...(decision.openChat ? { context: { [OPEN_CHAT_KEY]: true } } : {}),
+            // `birthdayTarget`/`birthdayValidUntil`: el cumpleaños que saluda y hasta cuándo vale el beneficio (`{{vigencia}}`).
+            context: {
+              [BIRTHDAY_TARGET_KEY]: target,
+              ...(validUntil ? { [BIRTHDAY_VALID_UNTIL_KEY]: validUntil } : {}),
+              ...(decision.openChat ? { [OPEN_CHAT_KEY]: true } : {}),
+            },
           });
           if (inserted) run.enqueued += 1;
         }

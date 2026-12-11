@@ -1,13 +1,18 @@
 import { and, eq, gte, inArray, like, sql } from "drizzle-orm";
 import {
+  BIRTHDAY_TARGET_KEY,
+  BIRTHDAY_VALID_UNTIL_KEY,
   birthdayDedupeKey,
+  birthdayTargetDate,
   parseTriggerConfig,
   readBirthdayContext,
+  readBirthdayValidUntil,
   readLoyaltyContext,
   readSaleContext,
   readVars,
   renderVars,
 } from "@/lib/automation";
+import { birthdayValidUntilISO } from "@/lib/automation-dates";
 import { OPEN_CHAT_KEY, type SendPlan } from "@/lib/automation-reach";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
@@ -212,7 +217,7 @@ async function build(organizationId: string, opts: { flowId?: string; now: Date 
   const r = schema.automationRun;
   const [flows, contacts, chats, resent] = await Promise.all([
     db
-      .select({ id: f.id, name: f.name, active: f.active })
+      .select({ id: f.id, name: f.name, active: f.active, triggerConfig: f.triggerConfig })
       .from(f)
       .where(scoped(f.organizationId, organizationId, inArray(f.id, flowIds))),
     db
@@ -276,6 +281,13 @@ async function build(organizationId: string, opts: { flowId?: string; now: Date 
         birthday: buildBirthdayRunContext({ today: rescue.today, birthdayDay: client?.day ?? null, benefit: rescue.benefit, percent: rescue.percent ?? null }),
       };
     }
+    // Un saludo reenviado a mano lleva la misma vigencia que el automático: el cierre del mes del CUMPLEAÑOS (y el margen del flujo).
+    if (raw.kind === "greeting" && raw.date && !context[BIRTHDAY_TARGET_KEY]) {
+      const cfg = parseTriggerConfig(flow.triggerConfig);
+      const target = birthdayTargetDate(raw.date, cfg.daysOffset);
+      const until = birthdayValidUntilISO(target, cfg);
+      context = { ...context, [BIRTHDAY_TARGET_KEY]: target, ...(until ? { [BIRTHDAY_VALID_UNTIL_KEY]: until } : {}) };
+    }
     const servicio = typeof context.serviceName === "string" ? context.serviceName : typeof context.comboName === "string" ? context.comboName : null;
     const render = (raw: string) =>
       renderVars(raw, {
@@ -286,6 +298,7 @@ async function build(organizationId: string, opts: { flowId?: string; now: Date 
         loyalty: readLoyaltyContext(context),
         sale: readSaleContext(context),
         birthday: readBirthdayContext(context),
+        birthdayValidUntil: readBirthdayValidUntil(context),
       });
     const variableGaps = gapsOf(flowSteps, render).reduce((n, g) => n + g.gaps.length, 0);
     const resendKey = raw.hadRun ? resendDedupeKey(raw.key) : raw.key;

@@ -157,7 +157,8 @@ describe("runBirthdayTrigger — previo y día, con y sin chat (BROTHERS)", () =
     expect(enqueued.map((e) => `${e.flowId}:${e.contactId}`)).toEqual(["aut_previo:alejandro"]);
     expect(enqueued[0]!.scheduledFor.toISOString()).toBe("2026-11-30T15:00:00.000Z");
     expect(enqueued[0]!.dedupeKey).toBe("birthday:2026");
-    expect(enqueued[0]!.context).toEqual({ openChat: true });
+    // El previo del 1/12 avisado el 30/11 vale hasta el fin de DICIEMBRE (el mes del cumpleaños), no el de noviembre.
+    expect(enqueued[0]!.context).toEqual({ openChat: true, birthdayTarget: "2026-12-01", birthdayValidUntil: "2026-12-31" });
   });
 
   it("el 1/12 el saludo del DÍA a Alejandro; el 2/12 el previo de Santiago y salvador (sin chat) y de quien tiene chat; la baja, omitida", async () => {
@@ -170,8 +171,8 @@ describe("runBirthdayTrigger — previo y día, con y sin chat (BROTHERS)", () =
     expect(second.map((e) => `${e.flowId}:${e.contactId}`).sort()).toEqual(["aut_previo:con_chat", "aut_previo:salvador", "aut_previo:santiago"]);
     for (const e of second) expect(e.scheduledFor.toISOString()).toBe("2026-12-02T15:00:00.000Z");
     // Quien tiene chat no lleva `openChat`; quien no, sí.
-    expect(enqueued.find((e) => e.contactId === "con_chat")!.context).toBeUndefined();
-    expect(enqueued.find((e) => e.contactId === "santiago")!.context).toEqual({ openChat: true });
+    expect(enqueued.find((e) => e.contactId === "con_chat")!.context).toEqual({ birthdayTarget: "2026-12-03", birthdayValidUntil: "2026-12-31" });
+    expect(enqueued.find((e) => e.contactId === "santiago")!.context).toMatchObject({ openChat: true });
     expect(skips.get("aut_previo|baja|birthday:2026")).toMatchObject({ reason: "opted_out" });
     expect(run).toMatchObject({ enqueued: 3, skipped: 1 });
   });

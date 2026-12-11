@@ -83,7 +83,15 @@ const coord = z.number().int().min(-MAX_COORD).max(MAX_COORD);
  * algo que se guarde en silencio. `manual` y `lead_created` no llevan ajustes.
  */
 export const TRIGGER_CONFIG_SCHEMAS = {
-  birthday: z.object({ hour: z.number().int().min(0).max(23).optional(), daysOffset: daysOffsetSchema.optional() }).strict(),
+  birthday: z
+    .object({
+      hour: z.number().int().min(0).max(23).optional(),
+      daysOffset: daysOffsetSchema.optional(),
+      // Margen de `{{vigencia}}`: «desde el día N del mes, +M días». Solo vale con los dos; sin ellos, el fin del mes del cumpleaños.
+      graceFromDay: z.number().int().min(1).max(31).optional(),
+      graceDays: z.number().int().min(1).max(30).optional(),
+    })
+    .strict(),
   stage_changed: z.object({ toStageId: z.string().trim().min(1).max(64).nullish() }).strict(),
   lead_created: z.object({}).strict(),
   // Se dispara a mano para un contacto (`POST /api/automations/[id]/trigger`): no lleva ajustes.

@@ -10,6 +10,7 @@ import { Modal, ModalFooter } from "@/components/negocio/modal";
 import { BIRTHDAY_DEFAULT_HOUR, adScopeOf, loyaltyHitoWarning, loyaltyMilestoneLabel, parseAdReferralConfig, type AdReferralConfig } from "@/lib/automation";
 import { EXPIRY_REMINDER_DEFAULT_DAYS } from "@/lib/loyalty-expiry";
 import { useLoyaltyMilestones } from "@/components/automatizaciones/use-loyalty-milestones";
+import { BirthdayGraceFields, graceOf, type BirthdayGrace } from "@/components/automatizaciones/birthday-grace-fields";
 import { AdTriggerPicker } from "@/components/automatizaciones/ad-trigger-picker";
 import {
   flowCreateSchema,
@@ -70,6 +71,8 @@ export function FlowDialog({
     typeof flow?.triggerConfig?.hour === "number" ? String(flow.triggerConfig.hour) : String(BIRTHDAY_DEFAULT_HOUR)
   );
   const [daysOffset, setDaysOffset] = useState(String(offsetOf(flow?.triggerConfig ?? null)));
+  // Margen de `{{vigencia}}` (saludo de cumpleaños): apagado por defecto.
+  const [grace, setGrace] = useState<BirthdayGrace>(graceOf(flow?.triggerConfig ?? null));
   const [stageId, setStageId] = useState(
     typeof flow?.triggerConfig?.toStageId === "string" ? flow.triggerConfig.toStageId : ""
   );
@@ -118,7 +121,7 @@ export function FlowDialog({
 
   /** Los ajustes del disparador tal como los espera la API (`null` si no hay ninguno). */
   function buildConfig(): Record<string, unknown> | null {
-    if (triggerType === "birthday") return { hour: Number(hour), daysOffset: Number(daysOffset) };
+    if (triggerType === "birthday") return { hour: Number(hour), daysOffset: Number(daysOffset), ...(grace ?? {}) };
     if (triggerType === "stage_changed" && stageId) return { toStageId: stageId };
     if (triggerType === "ad_referral" && adScopeOf(adCfg).level !== "any") return { ...adCfg };
     if (triggerType === "tag_added" && tagId) return { tagId };
@@ -249,6 +252,18 @@ export function FlowDialog({
               disabled={busy}
             />
           </Field>
+        )}
+
+        {triggerType === "birthday" && (
+          <BirthdayGraceFields
+            idPrefix="flow-grace"
+            grace={grace}
+            disabled={busy}
+            onChange={(g) => {
+              setGrace(g);
+              clear("triggerConfig");
+            }}
+          />
         )}
 
         {triggerType === "birthday" && (
