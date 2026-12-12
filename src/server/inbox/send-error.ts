@@ -18,6 +18,11 @@ export class SendError extends Error {
   messageId?: string;
   /** 048: el código y el detalle que Meta devolvió (solo en `meta_error`), para decidir si un media_id venció. */
   metaError?: { code: number | null; details: unknown };
+  /**
+   * 041/Paso 3: el transporte no respondió a tiempo y el mensaje PUDO haber salido. La fila NO se marca `failed` de
+   * inmediato (se quedaría en rojo un mensaje que el cliente quizá recibió y el operador lo reenviaría duplicado).
+   */
+  ambiguous?: boolean;
 
   constructor(code: SendError["code"], message: string) {
     super(message);

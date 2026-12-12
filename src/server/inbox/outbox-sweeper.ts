@@ -16,9 +16,9 @@ const g = globalThis as unknown as { __voceroOutboxSweeper?: State };
 const state = (): State => (g.__voceroOutboxSweeper ??= { timer: null, running: false });
 
 /** Una barrida. Nunca lanza. */
-export async function tickOutbox(): Promise<{ rescued: number; purged: number }> {
+export async function tickOutbox(): Promise<{ rescued: number; purged: number; noAck: number }> {
   const s = state();
-  if (s.running) return { rescued: 0, purged: 0 };
+  if (s.running) return { rescued: 0, purged: 0, noAck: 0 };
   s.running = true;
   try {
     const res = await sweepOutbox();
@@ -28,7 +28,7 @@ export async function tickOutbox(): Promise<{ rescued: number; purged: number }>
     return res;
   } catch (err) {
     console.error("[envio] la barredera falló:", err instanceof Error ? err.message : err);
-    return { rescued: 0, purged: 0 };
+    return { rescued: 0, purged: 0, noAck: 0 };
   } finally {
     s.running = false;
   }

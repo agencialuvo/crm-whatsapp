@@ -35,7 +35,7 @@ export async function GET(req: Request) {
         }
       };
 
-      send(`: conectado\n\n`);
+      send(`: conectado\n\nevent: ping\ndata: {}\n\n`);
 
       const unsubscribe = subscribe(organizationId, (event) => {
         send(
@@ -45,7 +45,12 @@ export async function GET(req: Request) {
         );
       });
 
-      const heartbeat = setInterval(() => send(`: ping\n\n`), HEARTBEAT_MS);
+      // El comentario mantiene viva la conexión detrás de proxies; el `event: ping` SÍ lo ve el navegador, que lo usa
+      // para saber que la conexión sigue entregando (ver `src/lib/sse-watchdog.ts`).
+      const heartbeat = setInterval(
+        () => send(`: ping\n\nevent: ping\ndata: {}\n\n`),
+        HEARTBEAT_MS
+      );
 
       cleanup = () => {
         clearInterval(heartbeat);

@@ -207,3 +207,15 @@ cientos de archivos y miles de envíos al mes queda dentro de la capa gratuita.
 | Se sube pero «no llegó completo o su tamaño no coincide» | El navegador cortó la subida; se borra solo, vuelve a subirlo |
 | `pnpm doctor` marca R2 en ✗ | Variables incompletas, `R2_ENDPOINT` con el nombre del bucket, o token sin permiso sobre ese bucket |
 | Un paso «Enviar archivo» falla con «El archivo ya no está en el almacenamiento» | El objeto se borró del bucket y no hay `media_id` vigente: súbelo de nuevo a Medios |
+
+## Espacio del volumen y retención de adjuntos
+
+- **No hay expiración de historial**: ni mensajes ni conversaciones se borran por antigüedad, y los adjuntos tampoco. Solo se
+  borra lo que una persona elimina (una conversación o un medio) y los huérfanos que reconcilia `reconciliar-medios`.
+- **Sin R2**, los adjuntos entrantes y la biblioteca viven en `MEDIA_DIR` (en Render, el disco `/data` de 1 GB). Con tráfico
+  real de imágenes, audios y videos se llena. Meta elimina el original de sus servidores a los ~30 días, así que la copia local
+  es la única: por eso **no se expira por edad**.
+- **Vigilancia**: cada hora el mantenimiento mide el volumen (`src/server/medios/espacio.ts`) y deja en el log
+  `[medios] el volumen de adjuntos está al NN %` al pasar del 80 % y del 90 % (una vez por cambio de nivel). Solo informa.
+- **Qué hacer al ver el aviso**: encender `R2_STORAGE` (los adjuntos nuevos van a Cloudflare y el disco deja de crecer) o ampliar
+  el disco en `render.yaml`. Lo ya guardado en disco sigue sirviéndose.

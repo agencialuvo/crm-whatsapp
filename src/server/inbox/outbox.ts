@@ -97,6 +97,30 @@ export async function registrarFallo(fila: FilaRegistrada, motivo: string): Prom
   });
 }
 
+/**
+ * Paso 3 — El transporte no respondió a tiempo: la fila se QUEDA `pending` con el aviso en `error` (nada más escribe
+ * `error` en un `pending`, así que es la marca de «ambiguo»). No sube de estado ni se da por fallida: o llega un acuse de
+ * Meta y `status.ts` la adopta, o la barredera la cierra tras `AMBIGUO_ESPERA_MS`.
+ */
+export async function registrarAmbiguo(fila: FilaRegistrada, motivo: string): Promise<void> {
+  const updated = await getDb()
+    .update(schema.message)
+    .set({ error: motivo })
+    .where(
+      and(
+        eq(schema.message.id, fila.id),
+        eq(schema.message.status, "pending"),
+        sql`${schema.message.waMessageId} is null`
+      )
+    )
+    .returning({ id: schema.message.id });
+  if (!updated[0]) return;
+  publish(fila.organizationId, {
+    type: "message.status",
+    data: { conversationId: fila.conversationId, messageId: fila.id, status: "pending", error: motivo },
+  });
+}
+
 const ESPERAS_MS = [0, 150, 600];
 
 export type OpcionesConfirmar = {
@@ -205,9 +229,15 @@ export async function enviarYRegistrar(input: {
   try {
     waMessageId = await input.enviar();
   } catch (err) {
-    await registrarFallo(registrada, motivoDe(err)).catch((e) =>
-      console.error(`[envio] no se pudo marcar fallido ${registrada.id}:`, e)
-    );
+    if (err instanceof SendError && err.ambiguous) {
+      await registrarAmbiguo(registrada, motivoDe(err)).catch((e) =>
+        console.error(`[envio] no se pudo marcar ambiguo ${registrada.id}:`, e)
+      );
+    } else {
+      await registrarFallo(registrada, motivoDe(err)).catch((e) =>
+        console.error(`[envio] no se pudo marcar fallido ${registrada.id}:`, e)
+      );
+    }
     if (err instanceof SendError) err.messageId = registrada.id;
     throw err;
   }
@@ -231,35 +261,50 @@ export async function enviarYRegistrar(input: {
 export const SIN_CONFIRMAR =
   "No se pudo confirmar el envío (el servidor se reinició o Meta no respondió). Posible envío incompleto: verifica en la conversación o en Meta antes de reenviar";
 
+/** Paso 3: el intento ambiguo (Meta no respondió a tiempo) que ningún acuse llegó a confirmar. */
+export const SIN_CONFIRMAR_AMBIGUO =
+  "Meta no respondió a tiempo y no llegó ninguna confirmación. Es posible que el mensaje SÍ haya salido: verifica en el teléfono del cliente o en Meta antes de reenviarlo";
+
 const UMBRAL_POR_OMISION_MS = 180_000;
+/** Paso 3: cuánto se espera un acuse de Meta para un intento ambiguo antes de darlo por no confirmado. */
+export const AMBIGUO_ESPERA_MS = 15 * 60_000;
+/** Paso 4: un mensaje que Meta aceptó (tiene id) y sigue sin ningún acuse pasado este tiempo. */
+export const SIN_ACUSE_MS = 10 * 60_000;
 const TANDA = 200;
 const HUERFANOS_MAX_MS = 24 * 3_600_000;
+
+type FilaBarrida = { id: string; organization_id: string; conversation_id: string; error: string | null };
 
 /**
  * La barredera: rescata lo que ninguna respuesta va a cerrar.
  *
  * - Intentos `pending` sin `wa_message_id` de más de 3 minutos (el doble del tiempo máximo de
  *   una llamada a Graph) → `failed`: el proceso se reinició entre la intención y la respuesta.
- *   Las conversaciones de prueba no se tocan.
+ *   Los AMBIGUOS (Meta no respondió a tiempo; llevan el aviso en `error`) esperan 15 minutos a que llegue un
+ *   acuse que los adopte (`status.ts`) y recién entonces pasan a `failed` con un texto que dice que pudo salir.
+ * - Paso 4: `pending` CON `wa_message_id` y más de 10 minutos sin acuse → `sent`. Meta devolvió el id, o sea que
+ *   aceptó el mensaje (es lo que significa «enviado»); Graph no ofrece consultar el estado de un mensaje, así que
+ *   no hay con qué conciliar. Se cuenta y se avisa en el registro: si hay muchos, el webhook de estados no llega
+ *   (suscripción `messages`, firma/`META_APP_SECRET` o URL). Un acuse posterior sigue subiéndolo (monótono).
+ * - Las conversaciones de prueba no se tocan.
  * - Estados huérfanos de más de 24 h → fuera: eran de mensajes que nunca existieron aquí.
  *
  * Idempotente, por tandas y sin candados largos. `OUTBOX_SWEEP_AFTER_MS` existe solo para las
  * pruebas de extremo a extremo.
  */
 export async function sweepOutbox(
-  opts: { olderThanMs?: number } = {}
-): Promise<{ rescued: number; purged: number }> {
+  opts: { olderThanMs?: number; ambiguousAfterMs?: number; noAckAfterMs?: number } = {}
+): Promise<{ rescued: number; purged: number; noAck: number }> {
   const db = getDb();
   const env = Number(process.env.OUTBOX_SWEEP_AFTER_MS);
   const umbral =
     opts.olderThanMs ?? (Number.isFinite(env) && env > 0 ? env : UMBRAL_POR_OMISION_MS);
+  const umbralAmbiguo = opts.ambiguousAfterMs ?? AMBIGUO_ESPERA_MS;
+  const umbralSinAcuse = opts.noAckAfterMs ?? SIN_ACUSE_MS;
 
-  const rescued = await db.execute<{
-    id: string;
-    organization_id: string;
-    conversation_id: string;
-  }>(sql`
-    update message set status = 'failed', error = ${SIN_CONFIRMAR}
+  const rescued = await db.execute<FilaBarrida>(sql`
+    update message set status = 'failed',
+      error = case when error is null then ${SIN_CONFIRMAR} else ${SIN_CONFIRMAR_AMBIGUO} end
     where id in (
       select m.id from message m
       join conversation c on c.id = m.conversation_id
@@ -267,12 +312,15 @@ export async function sweepOutbox(
         and m.status = 'pending'
         and m.wa_message_id is null
         and c.is_test = false
-        and m.created_at < now() - (${umbral} * interval '1 millisecond')
+        and (
+          (m.error is null and m.created_at < now() - (${umbral} * interval '1 millisecond'))
+          or (m.error is not null and m.created_at < now() - (${umbralAmbiguo} * interval '1 millisecond'))
+        )
       order by m.created_at
       limit ${TANDA}
       for update of m skip locked
     )
-    returning id, organization_id, conversation_id
+    returning id, organization_id, conversation_id, error
   `);
   for (const r of rescued) {
     publish(r.organization_id, {
@@ -281,9 +329,41 @@ export async function sweepOutbox(
         conversationId: r.conversation_id,
         messageId: r.id,
         status: "failed",
-        error: SIN_CONFIRMAR,
+        error: r.error,
       },
     });
+  }
+
+  const noAck = await db.execute<FilaBarrida>(sql`
+    update message set status = 'sent', error = null
+    where id in (
+      select m.id from message m
+      join conversation c on c.id = m.conversation_id
+      where m.direction = 'out'
+        and m.status = 'pending'
+        and m.wa_message_id is not null
+        and c.is_test = false
+        and m.created_at < now() - (${umbralSinAcuse} * interval '1 millisecond')
+      order by m.created_at
+      limit ${TANDA}
+      for update of m skip locked
+    )
+    returning id, organization_id, conversation_id, error
+  `);
+  for (const r of noAck) {
+    publish(r.organization_id, {
+      type: "message.status",
+      data: { conversationId: r.conversation_id, messageId: r.id, status: "sent", error: null },
+    });
+  }
+  if (noAck.length > 0) {
+    const porOrg = new Map<string, number>();
+    for (const r of noAck) porOrg.set(r.organization_id, (porOrg.get(r.organization_id) ?? 0) + 1);
+    console.warn(
+      `[envio] ${noAck.length} mensaje(s) aceptados por Meta llevan más de ${Math.round(umbralSinAcuse / 60_000)} min sin acuse de estado ` +
+        `(pasan a «enviado»). Si se repite, el webhook de estados no está llegando; por organización:`,
+      Object.fromEntries(porOrg)
+    );
   }
 
   const purged = await db.execute<{ id: string }>(sql`
@@ -291,5 +371,5 @@ export async function sweepOutbox(
     where received_at < now() - (${HUERFANOS_MAX_MS} * interval '1 millisecond')
     returning id
   `);
-  return { rescued: rescued.length, purged: purged.length };
+  return { rescued: rescued.length, purged: purged.length, noAck: noAck.length };
 }

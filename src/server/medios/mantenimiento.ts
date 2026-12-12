@@ -1,3 +1,4 @@
+import { avisarEspacioDeMedios } from "@/server/medios/espacio";
 import { limpiarSubidasPendientes } from "@/server/medios/store";
 import { limpiarTemporales } from "@/server/medios/optimizar/temporales";
 import { reconciliarMedios } from "@/server/medios/reconciliar";
@@ -10,6 +11,8 @@ import { pruneWaMediaCache } from "@/server/whatsapp/media-cache";
  * - Cada hora: borra las subidas directas que se firmaron pero nunca se confirmaron (y su objeto huérfano en R2) y poda las
  *   filas vencidas de la caché del `media_id` de WhatsApp.
  * - Cada hora también: borra los temporales abandonados de `medios-tmp` (más de 2 h y sin arrendamiento vigente).
+ * - Cada hora también: mide el espacio del volumen (`espacio.ts`) y avisa en el log al llegar al 80 % y al 90 %. Solo
+ *   informa: nunca borra adjuntos por su cuenta.
  * - Hallazgo H, una vez al día: reconcilia archivos huérfanos entre la base, R2 y el disco (`reconciliar.ts`). **Por
  *   defecto solo INFORMA en el log**; borra por sí sola únicamente con `MEDIA_RECONCILE_AUTO=on` (y entonces con tope de
  *   100 por corrida y solo lo de más de 72 h). Para borrar a mano y con control: `pnpm reconciliar-medios`.
@@ -53,6 +56,7 @@ export async function tickMediaMaintenance(now = new Date()): Promise<void> {
     } catch (err) {
       console.error("[medios] la limpieza de temporales falló:", err instanceof Error ? err.message : err);
     }
+    await avisarEspacioDeMedios(); // no lanza
     if (now.getTime() - s.ultimaReconciliacion >= RECONCILIAR_CADA_MS) {
       s.ultimaReconciliacion = now.getTime();
       await tickReconciliacion(now);

@@ -815,9 +815,12 @@ export async function callGraphSend(
       }
       if (err.status === 0 || err.status >= 500) {
         // 041: un tiempo agotado es ambiguo (pudo haber salido) y su texto lo dice.
-        throw new SendError(
-          "meta_unavailable",
-          err.ambiguous ? err.message : "Meta no está disponible ahora"
+        throw Object.assign(
+          new SendError(
+            "meta_unavailable",
+            err.ambiguous ? err.message : "Meta no está disponible ahora"
+          ),
+          { ambiguous: err.ambiguous }
         );
       }
       // Solo código, subcódigo, tipo y texto de Meta: nunca el token ni el destinatario.

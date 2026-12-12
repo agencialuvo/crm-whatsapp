@@ -1,6 +1,7 @@
 import { and, eq, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
+import { normalizeMx } from "@/lib/meta/client";
 import { describeSendError } from "@/lib/meta/send-errors";
 import { publish } from "@/server/events/bus";
 import type { WebhookStatus } from "@/server/inbox/webhook";
@@ -141,6 +142,43 @@ export async function reclaimOrphanStatus(
   return true;
 }
 
+/** Paso 3: cuánto tiempo después de un envío ambiguo se acepta que un acuse desconocido sea de él. */
+const ADOPCION_VENTANA_MS = 15 * 60_000;
+
+/**
+ * Paso 3 — Un envío cuyo tiempo de espera se agotó (Meta pudo haberlo aceptado) no tiene `wa_message_id`: sigue
+ * `pending` con el aviso en `error`. Si llega el acuse de un mensaje DESCONOCIDO para ese mismo destinatario y hay
+ * exactamente UN intento ambiguo reciente hacia él, el acuse es de ese mensaje: se le asigna el id y desde ahí sigue
+ * la ruta normal (monótona). Con 0 o 2+ candidatos no se adivina: el acuse se estaciona como siempre.
+ */
+async function adoptarIntentoAmbiguo(
+  organizationId: string,
+  status: WebhookStatus
+): Promise<boolean> {
+  if (!status.recipient_id) return false;
+  const identidad = normalizeMx(status.recipient_id);
+  const candidatos = await getDb().execute<{ id: string }>(sql`
+    select m.id from message m
+    join conversation c on c.id = m.conversation_id
+    join contact ct on ct.id = c.contact_id
+    where m.organization_id = ${organizationId}
+      and m.direction = 'out'
+      and m.status = 'pending'
+      and m.wa_message_id is null
+      and m.error is not null
+      and m.created_at > now() - (${ADOPCION_VENTANA_MS} * interval '1 millisecond')
+      and (ct.wa_identity = ${identidad} or ct.phone = ${identidad})
+    limit 2
+  `);
+  if (candidatos.length !== 1) return false;
+  const adoptado = await getDb()
+    .update(schema.message)
+    .set({ waMessageId: status.id })
+    .where(and(eq(schema.message.id, candidatos[0]!.id), sql`${schema.message.waMessageId} is null`))
+    .returning({ id: schema.message.id });
+  return adoptado.length > 0;
+}
+
 /** Puntos de intercalación de las pruebas de concurrencia; en producción no se usan. */
 export type StatusHooks = { afterPark?: () => Promise<void> };
 
@@ -178,6 +216,12 @@ export async function applyStatusUpdate(
   if (await existeMensaje(organizationId, status.id)) {
     const otra = await aplicarEstado(organizationId, status.id, next as MessageStatus, error);
     if (otra) publicarEstado(organizationId, otra, next, error);
+    return;
+  }
+
+  if (await adoptarIntentoAmbiguo(organizationId, status)) {
+    const adoptada = await aplicarEstado(organizationId, status.id, next as MessageStatus, error);
+    if (adoptada) publicarEstado(organizationId, adoptada, next, error);
     return;
   }
 

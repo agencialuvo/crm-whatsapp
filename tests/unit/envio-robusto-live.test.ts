@@ -56,7 +56,7 @@ describe.skipIf(!live)("envío robusto contra Postgres", () => {
   };
 
   // La Graph simulada: `ok` acepta y devuelve un id; `fail` rechaza con un error de Meta.
-  let graph: "ok" | "fail" = "ok";
+  let graph: "ok" | "fail" | "timeout" = "ok";
   let fetchCalls = 0;
   const realFetch = globalThis.fetch;
 
@@ -79,6 +79,7 @@ describe.skipIf(!live)("envío robusto contra Postgres", () => {
       // Solo se simula la Graph API; cualquier otra cosa sigue su camino.
       if (!/\/(messages|media)(\?|$)/.test(url)) return realFetch(input);
       fetchCalls++;
+      if (graph === "timeout") throw new DOMException("The operation timed out.", "TimeoutError");
       if (graph === "fail") {
         return new Response(
           JSON.stringify({ error: { message: "(#131000) Something went wrong", code: 131000, type: "OAuthException" } }),
@@ -402,7 +403,8 @@ describe.skipIf(!live)("envío robusto contra Postgres", () => {
     // Envejecer a mano: la vieja, la que ya tiene id y la del Laboratorio.
     await db.execute(sql`update message set created_at = now() - interval '10 minutes' where id in (${vieja.id}, ${conId.id}, ${deLab.id})`);
 
-    const r1 = await outbox.sweepOutbox({ olderThanMs: 180_000 });
+    // `noAckAfterMs` enorme: aquí se prueba solo el rescate de lo SIN id (el de lo CON id va en 11).
+    const r1 = await outbox.sweepOutbox({ olderThanMs: 180_000, noAckAfterMs: 3_600_000_000 });
     expect(r1.rescued).toBeGreaterThanOrEqual(1);
     const m = await filaDe(vieja.id);
     expect(m.status).toBe("failed");
@@ -411,7 +413,7 @@ describe.skipIf(!live)("envío robusto contra Postgres", () => {
     expect((await filaDe(conId.id)).status).toBe("pending"); // tiene id: lo cierra su acuse
     expect((await filaDe(deLab.id)).status).toBe("pending"); // el Laboratorio no se toca
 
-    const r2 = await outbox.sweepOutbox({ olderThanMs: 180_000 });
+    const r2 = await outbox.sweepOutbox({ olderThanMs: 180_000, noAckAfterMs: 3_600_000_000 });
     expect(r2.rescued).toBe(0);
   });
 
@@ -425,6 +427,100 @@ describe.skipIf(!live)("envío robusto contra Postgres", () => {
     expect(r.purged).toBeGreaterThanOrEqual(1);
     expect(await huerfano(viejo)).toBeNull();
     expect(await huerfano(nuevo)).not.toBeNull();
+  });
+
+  it("10. un timeout ambiguo NO marca failed: la fila queda pending con el aviso, sin id, y el envío lanza el error", async () => {
+    const { conversationId } = await mkChat();
+    graph = "timeout";
+    const err = await send.sendText({ conversationId, organizationId: holder.org, text: "hola" }).then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(send.SendError);
+    expect((err as InstanceType<typeof send.SendError>).ambiguous).toBe(true);
+    const [m] = await mensajes(conversationId);
+    expect(m!.status).toBe("pending");
+    expect(m!.waMessageId).toBeNull();
+    expect(m!.error).toMatch(/no respondió a tiempo/i);
+  });
+
+  it("10b. un acuse desconocido hacia ese destinatario ADOPTA el intento ambiguo y lo avanza", async () => {
+    const { conversationId, contactId } = await mkChat();
+    const [c] = await db.select().from(schema.contact).where(eq(schema.contact.id, contactId));
+    graph = "timeout";
+    await send.sendText({ conversationId, organizationId: holder.org, text: "hola" }).catch(() => null);
+    graph = "ok";
+    const id = wamid();
+    await status.applyStatusUpdate(holder.org, { id, status: "delivered", timestamp: "0", recipient_id: c!.phone! });
+    const [m] = await mensajes(conversationId);
+    expect(m!.waMessageId).toBe(id);
+    expect(m!.status).toBe("delivered");
+    expect(m!.error).toBeNull();
+    expect(await huerfano(id)).toBeNull();
+    // Un read posterior sigue por la ruta normal.
+    await webhook(id, "read");
+    expect((await filaDe(m!.id)).status).toBe("read");
+  });
+
+  it("10c. con DOS intentos ambiguos hacia el mismo número no se adivina: el acuse se estaciona", async () => {
+    const { conversationId, contactId } = await mkChat();
+    const [c] = await db.select().from(schema.contact).where(eq(schema.contact.id, contactId));
+    graph = "timeout";
+    await send.sendText({ conversationId, organizationId: holder.org, text: "uno" }).catch(() => null);
+    await send.sendText({ conversationId, organizationId: holder.org, text: "dos" }).catch(() => null);
+    graph = "ok";
+    const id = wamid();
+    await status.applyStatusUpdate(holder.org, { id, status: "delivered", timestamp: "0", recipient_id: c!.phone! });
+    expect(await huerfano(id)).not.toBeNull();
+    for (const m of await mensajes(conversationId)) expect(m.waMessageId).toBeNull();
+  });
+
+  it("10d. un acuse sin recipient_id o de otro número no adopta nada", async () => {
+    const { conversationId } = await mkChat();
+    graph = "timeout";
+    await send.sendText({ conversationId, organizationId: holder.org, text: "hola" }).catch(() => null);
+    graph = "ok";
+    const a = wamid();
+    const b = wamid();
+    await webhook(a, "delivered");
+    await status.applyStatusUpdate(holder.org, { id: b, status: "delivered", timestamp: "0", recipient_id: "5219999999999" });
+    expect(await huerfano(a)).not.toBeNull();
+    expect(await huerfano(b)).not.toBeNull();
+    expect((await mensajes(conversationId))[0]!.waMessageId).toBeNull();
+  });
+
+  it("10e. la barredera espera 15 min a un intento ambiguo y luego lo cierra como failed con el texto de «pudo haber salido»", async () => {
+    const real = await mkChat();
+    const ambiguo = await intento(real.conversationId);
+    await outbox.registrarAmbiguo(ambiguo, "Meta no respondió a tiempo");
+    await db.execute(sql`update message set created_at = now() - interval '10 minutes' where id = ${ambiguo.id}`);
+    await outbox.sweepOutbox({ olderThanMs: 180_000, noAckAfterMs: 3_600_000_000 });
+    expect((await filaDe(ambiguo.id)).status).toBe("pending"); // 10 min < 15: aún se espera el acuse
+    await db.execute(sql`update message set created_at = now() - interval '20 minutes' where id = ${ambiguo.id}`);
+    await outbox.sweepOutbox({ olderThanMs: 180_000, noAckAfterMs: 3_600_000_000 });
+    const m = await filaDe(ambiguo.id);
+    expect(m.status).toBe("failed");
+    expect(m.error).toBe(outbox.SIN_CONFIRMAR_AMBIGUO);
+  });
+
+  it("11. un pending CON id y más de 10 min sin acuse pasa a sent; los recientes, de prueba o sin id no", async () => {
+    const real = await mkChat();
+    const prueba = await mkChat({ isTest: true });
+    const viejo = await intento(real.conversationId);
+    const reciente = await intento(real.conversationId);
+    const deLab = await intento(prueba.conversationId);
+    await outbox.confirmarEnvio(viejo, wamid(), "pending");
+    await outbox.confirmarEnvio(reciente, wamid(), "pending");
+    await db.execute(sql`update message set wa_message_id = ${wamid()} where id = ${deLab.id}`);
+    await db.execute(sql`update message set created_at = now() - interval '11 minutes' where id in (${viejo.id}, ${deLab.id})`);
+    const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const r = await outbox.sweepOutbox({ olderThanMs: 180_000 });
+    expect(r.noAck).toBeGreaterThanOrEqual(1);
+    expect(spy.mock.calls.some((c) => String(c[0]).includes("sin acuse"))).toBe(true);
+    spy.mockRestore();
+    expect((await filaDe(viejo.id)).status).toBe("sent");
+    expect((await filaDe(reciente.id)).status).toBe("pending");
+    expect((await filaDe(deLab.id)).status).toBe("pending");
+    // Un acuse tardío todavía sube el estado (monótono).
+    await webhook((await filaDe(viejo.id)).waMessageId!, "delivered");
+    expect((await filaDe(viejo.id)).status).toBe("delivered");
   });
 
   it("9. un estado de otra organización no toca el mensaje de esta", async () => {
