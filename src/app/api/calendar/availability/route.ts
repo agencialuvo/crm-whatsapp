@@ -1,7 +1,7 @@
-import { withAuth } from "@/lib/api";
+import { apiError, withAuth } from "@/lib/api";
 import { dayIsoInTz, timeInTz, dayLabelInTz } from "@/lib/time/slots";
 import { agendaDisabledResponse, agendaEnabled } from "@/server/agenda/flag";
-import { computeAvailability } from "@/server/agenda/availability";
+import { computeAvailability, computeRescheduleSlots } from "@/server/agenda/availability";
 import { getSettings } from "@/server/agenda/settings";
 import { moduleGate } from "@/server/business/saas-guard";
 
@@ -29,12 +29,18 @@ export const GET = withAuth(async (session, req: Request) => {
 
   const settings = await getSettings(session.organizationId);
   const now = new Date();
-  const slots = await computeAvailability(session.organizationId, {
+  const range = {
     fromISO: from && ISO_DATE.test(from) ? from : undefined,
     toISO: to && ISO_DATE.test(to) ? to : undefined,
     settings,
     now,
-  });
+  };
+  // Con `bookingId`: las horas para mover ESA cita (su duración real y sin que ella misma ocupe).
+  const bookingId = url.searchParams.get("bookingId");
+  const slots = bookingId
+    ? await computeRescheduleSlots(session.organizationId, bookingId, range)
+    : await computeAvailability(session.organizationId, range);
+  if (!slots) return apiError(404, "not_found", "Cita no encontrada");
 
   return Response.json({
     slots: slots.map((s) => ({

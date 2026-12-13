@@ -3,21 +3,24 @@ import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import {
   addDaysISO,
+  AGENDA_STEP_MS,
+  chainStarts,
   eachDateInRange,
-  expandWorkingDayToUtc,
   format12h,
   labelInTz,
-  overlaps,
+  subtractSpans,
   todayInTz,
   weekdayKeyOf,
   zonedWallClockToUtc,
   type SlotUtc,
+  type Span,
 } from "@/lib/time/slots";
 import { getSettings, type CalendarSettings } from "@/server/agenda/settings";
 import { itemDurationMinutes } from "@/server/agenda/item-duration";
 
 export { itemDurationMinutes };
 import {
+  DAY_INDEX,
   dayLoadMinutes,
   evaluateSlot,
   memberWorks,
@@ -33,6 +36,10 @@ import {
  * 015 — Motor de disponibilidad:
  *   horario semanal del negocio − bloqueos manuales − tramos sin nadie libre.
  *
+ * OFRECER y VALIDAR son cosas distintas. Se ofrecen horas «encadenadas» dentro de cada ventana libre
+ * (`offerCandidates`); al reservar solo se exige que la cita QUEPA en ese instante (`findSlot`), con la misma
+ * regla de cupos, horario, bloqueos y respiro. El respiro (`bufferMinutes`) va solo entre citas.
+ *
  * Cupos (`src/lib/agenda/capacity.ts`): una hora tiene tantos cupos como profesionales que reciben citas,
  * dan ese servicio, trabajan TODA la duración de la cita y no tienen otra encima. Sin equipo, una silla.
  *
@@ -45,60 +52,11 @@ import {
 export type AvailableSlot = SlotUtc & { label: string };
 
 /**
- * PURA: expande el horario semanal a slots candidatos en UTC. Sin BD, sin
- * reloj — se testea sola (tests/unit/availability.test.ts).
- */
-export function buildCandidateSlots(
-  settings: CalendarSettings,
-  fromISO: string,
-  toISO: string
-): SlotUtc[] {
-  const tz = settings.timezone;
-  const candidates: SlotUtc[] = [];
-  for (const date of eachDateInRange(fromISO, toISO)) {
-    const weekday = weekdayKeyOf(date, tz);
-    if (!weekday) continue;
-    const intervals = settings.weeklyHours[weekday] ?? [];
-    if (intervals.length === 0) continue; // día cerrado
-    candidates.push(
-      ...expandWorkingDayToUtc(
-        date,
-        intervals,
-        tz,
-        settings.slotMinutes,
-        settings.bufferMinutes
-      )
-    );
-  }
-  return candidates;
-}
-
-/**
- * PURA: descarta lo que ya pasó (con aviso mínimo) y lo que se solapa con algo
- * ocupado, ordena y etiqueta.
- */
-export function filterFreeSlots(
-  candidates: SlotUtc[],
-  busy: SlotUtc[],
-  opts: { now: Date; minNoticeHours: number; timezone: string }
-): AvailableSlot[] {
-  const minStartMs = opts.now.getTime() + opts.minNoticeHours * 3_600_000;
-  return candidates
-    .filter((c) => Date.parse(c.startUtc) >= minStartMs)
-    .filter(
-      (c) =>
-        !busy.some((b) => overlaps(c.startUtc, c.endUtc, b.startUtc, b.endUtc))
-    )
-    .sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc))
-    .map((c) => ({ ...c, label: labelInTz(c.startUtc, opts.timezone) }));
-}
-
-/**
  * Qué cita se quiere poner: cuánto dura, de qué servicio u oferta (para saber quién lo da) y, si se pidió,
  * con qué profesional. Todo opcional: sin nada es una franja estándar con cualquiera del equipo.
  */
 export type SlotTarget = {
-  /** Duración real de la cita; sin ella, una franja (`slotMinutes`). */
+  /** Duración real de la cita; sin ella, la duración por defecto (`slotMinutes`). */
   durationMinutes?: number;
   serviceId?: string | null;
   comboId?: string | null;
@@ -109,7 +67,11 @@ export type SlotTarget = {
 };
 
 /** Un hueco reservable con los profesionales que lo pueden tomar, en el orden en que se intentan. */
-export type BookableSlot = AvailableSlot & { staffIds: string[] };
+export type BookableSlot = AvailableSlot & {
+  staffIds: string[];
+  /** Solo para quien agenda a mano: quiénes pueden, incluidos los que no «reciben citas». */
+  assignableIds?: string[];
+};
 
 /** Lo mínimo que se necesita para leer: la base o una transacción (la reserva lee DENTRO de su candado). */
 type Reader = Pick<ReturnType<typeof getDb>, "select">;
@@ -121,6 +83,10 @@ type AvailabilityOpts = SlotTarget & {
   now?: Date;
   settings?: CalendarSettings;
   db?: Reader;
+  /** Agendar a mano: todas las horas (cada 5 min) en que cabe, con `assignableIds`. */
+  anyTime?: boolean;
+  /** Validar instantes concretos en vez de calcular las horas que se ofrecen. */
+  candidates?: SlotUtc[];
 };
 
 /** Una cita de hasta 600 min que empezó el día anterior todavía ocupa el principio del rango. */
@@ -276,6 +242,8 @@ export function bookableSlots(input: {
   now: Date;
   minNoticeHours: number;
   timezone: string;
+  /** Añade `assignableIds` (agendar a mano). */
+  listAssignable?: boolean;
 }): BookableSlot[] {
   const minStartMs = input.now.getTime() + input.minNoticeHours * 3_600_000;
   const span = input.durationMinutes * 60_000;
@@ -286,22 +254,21 @@ export function bookableSlots(input: {
     if (Number.isNaN(startMs) || startMs < minStartMs) continue;
     if (!input.open.some((o) => startMs >= o.startMs && endMs <= o.endMs)) continue;
     if (input.snapshot.blocks.some((b) => b.startMs < endMs && startMs < b.endMs)) continue;
-    const verdict = evaluateSlot(
-      {
-        members: input.snapshot.members,
-        sessions: input.snapshot.sessions,
-        timezone: input.timezone,
-        staffBusy: input.snapshot.staffBusy,
-      },
-      {
-        startMs,
-        endMs,
-        providers: input.snapshot.providers,
-        staffId: input.target.staffId ?? null,
-        allowExcludedStaff: input.target.allowExcludedStaff,
-        excludeBookingId: input.excludeBookingId,
-      }
-    );
+    const ctx = {
+      members: input.snapshot.members,
+      sessions: input.snapshot.sessions,
+      timezone: input.timezone,
+      staffBusy: input.snapshot.staffBusy,
+    };
+    const query = {
+      startMs,
+      endMs,
+      providers: input.snapshot.providers,
+      staffId: input.target.staffId ?? null,
+      allowExcludedStaff: input.target.allowExcludedStaff,
+      excludeBookingId: input.excludeBookingId,
+    };
+    const verdict = evaluateSlot(ctx, query);
     if (!verdict.ok) continue;
     const startUtc = new Date(startMs).toISOString();
     out.push({
@@ -309,56 +276,98 @@ export function bookableSlots(input: {
       endUtc: new Date(endMs).toISOString(),
       label: labelInTz(startUtc, input.timezone),
       staffIds: verdict.staffIds,
+      ...(input.listAssignable && {
+        assignableIds: input.snapshot.members
+          .filter((m) => evaluateSlot(ctx, { ...query, staffId: m.id, allowExcludedStaff: true }).ok)
+          .map((m) => m.id),
+      }),
     });
   }
   return out.sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc));
 }
 
-/** Los empalmes se redondean hacia arriba a este paso, para no ofrecer horas como «9:37» por un bloqueo de Google. */
-const FOLLOW_ON_ROUND_MS = 5 * 60_000;
+/** El turno de un profesional recorta las ventanas de ese día (sin turno guardado = horario del negocio). */
+function shiftSpans(member: CapacityMember, date: string, open: Span[], timezone: string): Span[] {
+  const weekday = weekdayKeyOf(date, timezone);
+  const shift = weekday ? member.shifts.get(DAY_INDEX[weekday]) : undefined;
+  if (!shift) return open;
+  if (shift.isOff) return [];
+  const from = zonedWallClockToUtc(date, shift.startTime.slice(0, 5), timezone)?.getTime();
+  const to = zonedWallClockToUtc(date, shift.endTime.slice(0, 5), timezone)?.getTime();
+  if (from === undefined || to === undefined) return open;
+  return open
+    .map((o) => ({ startMs: Math.max(o.startMs, from), endMs: Math.min(o.endMs, to) }))
+    .filter((o) => o.endMs > o.startMs);
+}
 
 /**
- * PURA: candidatos «de empalme». Además de la cuadrícula (`slotMinutes + bufferMinutes`), un hueco puede empezar
- * justo cuando termina una cita o un bloqueo que ya existe, más el respiro. Sin esto, un servicio de 35 min a las
- * 9:00 dejaba perdidos los minutos hasta el siguiente punto de la cuadrícula (10:00 en vez de 9:35).
+ * PURA: las horas que se OFRECEN. Por cada día y cada persona que puede atender (sin equipo, una silla) se sacan sus
+ * ventanas libres —horario abierto ∩ su turno, menos bloqueos y menos sus citas ensanchadas con el respiro— y en
+ * cada una se encadenan horas (`chainStarts`). Así el respiro queda solo entre citas, nunca junto a un bloqueo ni al
+ * cierre. Son CANDIDATOS: `bookableSlots` decide después cupos y aviso mínimo.
  *
- * Solo cuentan las citas y bloqueos que le importan a ESTA cita: los del negocio (sin profesional), las citas sin
- * asignar y las de quien puede atenderla (si se pidió una persona, solo la suya). Los que ya caen en la cuadrícula
- * no se duplican. Estos instantes son solo CANDIDATOS: `bookableSlots` les exige después la duración completa, el
- * horario abierto, el aviso mínimo y cupo, igual que a los de la cuadrícula.
+ * Las citas sin asignar gastan un cupo pero no se sabe de quién: se miran las ventanas con ellas y sin ellas.
  */
-export function followOnCandidates(input: {
-  snapshot: Pick<AgendaSnapshot, "sessions" | "blocks" | "staffBusy" | "providers">;
-  staffId?: string | null;
-  bufferMinutes: number;
+export function offerCandidates(input: {
+  settings: Pick<CalendarSettings, "weeklyHours" | "timezone" | "bufferMinutes">;
+  fromISO: string;
+  toISO: string;
+  snapshot: AgendaSnapshot;
   durationMinutes: number;
-  /** Ventana en que se aceptan (ms epoch). */
-  fromMs: number;
-  toMs: number;
-  /** `startUtc` que ya existen (la cuadrícula). */
-  existing: ReadonlySet<string>;
+  target: Pick<SlotTarget, "staffId" | "allowExcludedStaff">;
+  excludeBookingId?: string | null;
 }): SlotUtc[] {
-  const { snapshot, staffId } = input;
-  const relevant = (id: string | null): boolean => {
-    if (id === null) return true;
-    if (staffId) return id === staffId;
-    return !snapshot.providers || snapshot.providers.length === 0 || snapshot.providers.includes(id);
-  };
-  const ends: number[] = [
-    ...snapshot.blocks.map((b) => b.endMs),
-    ...snapshot.sessions.filter((s) => relevant(s.staffId)).map((s) => s.endMs),
-    ...(snapshot.staffBusy ?? []).filter((b) => relevant(b.staffId)).map((b) => b.endMs),
-  ];
-  const buffer = Math.max(0, input.bufferMinutes) * 60_000;
+  const { settings, snapshot, target } = input;
+  const tz = settings.timezone;
+  const buffer = Math.max(0, settings.bufferMinutes) * 60_000;
+  const duration = input.durationMinutes * 60_000;
+  const sessions = snapshot.sessions.filter((s) => s.id !== input.excludeBookingId);
+  const padded = (list: CapacitySession[]): Span[] =>
+    list.map((s) => ({ startMs: s.startMs - buffer, endMs: s.endMs + buffer }));
+  const unassigned = padded(sessions.filter((s) => s.staffId === null));
+
+  const members =
+    snapshot.members.length === 0
+      ? [null]
+      : snapshot.members.filter((m) =>
+          target.staffId
+            ? m.id === target.staffId && (m.acceptsBookings || !!target.allowExcludedStaff)
+            : m.acceptsBookings && (!snapshot.providers?.length || snapshot.providers.includes(m.id))
+        );
+
+  const starts = new Set<number>();
+  for (const date of eachDateInRange(input.fromISO, input.toISO)) {
+    const open = openIntervals(settings, date, date);
+    if (open.length === 0) continue;
+    for (const m of members) {
+      const own = m
+        ? [
+            ...padded(sessions.filter((s) => s.staffId === m.id)),
+            ...(snapshot.staffBusy ?? []).filter((b) => b.staffId === m.id),
+          ]
+        : // Sin equipo, toda cita ocupa la única «silla» del negocio.
+          padded(sessions);
+      const free = subtractSpans(m ? shiftSpans(m, date, open, tz) : open, [...snapshot.blocks, ...own]);
+      for (const t of chainStarts(free, duration, buffer)) starts.add(t);
+      if (m && unassigned.length > 0) {
+        for (const t of chainStarts(subtractSpans(free, unassigned), duration, buffer)) starts.add(t);
+      }
+    }
+  }
+  return [...starts]
+    .sort((a, b) => a - b)
+    .map((t) => ({ startUtc: new Date(t).toISOString(), endUtc: new Date(t + duration).toISOString() }));
+}
+
+/** Todos los instantes cada 5 min dentro del horario (agendar a mano). */
+function everyStep(open: Span[], durationMinutes: number): SlotUtc[] {
   const out: SlotUtc[] = [];
-  const seen = new Set(input.existing);
-  for (const end of ends) {
-    const startMs = Math.ceil((end + buffer) / FOLLOW_ON_ROUND_MS) * FOLLOW_ON_ROUND_MS;
-    if (startMs < input.fromMs || startMs > input.toMs) continue;
-    const startUtc = new Date(startMs).toISOString();
-    if (seen.has(startUtc)) continue;
-    seen.add(startUtc);
-    out.push({ startUtc, endUtc: new Date(startMs + input.durationMinutes * 60_000).toISOString() });
+  const duration = durationMinutes * 60_000;
+  for (const o of open) {
+    const first = Math.ceil(o.startMs / AGENDA_STEP_MS) * AGENDA_STEP_MS;
+    for (let t = first; t + duration <= o.endMs; t += AGENDA_STEP_MS) {
+      out.push({ startUtc: new Date(t).toISOString(), endUtc: new Date(t + duration).toISOString() });
+    }
   }
   return out;
 }
@@ -386,6 +395,46 @@ export async function computeBookableSlots(organizationId: string, opts?: Availa
   return bookable(organizationId, opts);
 }
 
+/**
+ * Las horas para MOVER una cita desde el panel: con su duración y su servicio reales, sin que ella misma estorbe y
+ * sin re-ofrecer su hora actual. Valen las de cualquiera libre y las de quien ya la atiende (aunque haya dejado de
+ * recibir citas), igual que valida `rescheduleBooking`. `null` = la cita no existe en este negocio.
+ */
+export async function computeRescheduleSlots(
+  organizationId: string,
+  bookingId: string,
+  opts?: Pick<AvailabilityOpts, "fromISO" | "toISO" | "settings" | "now">
+): Promise<AvailableSlot[] | null> {
+  const [booking] = await getDb()
+    .select({
+      scheduledAt: schema.booking.scheduledAt,
+      durationMinutes: schema.booking.durationMinutes,
+      serviceId: schema.booking.serviceId,
+      comboId: schema.booking.comboId,
+      staffId: schema.booking.staffId,
+    })
+    .from(schema.booking)
+    .where(scoped(schema.booking.organizationId, organizationId, eq(schema.booking.id, bookingId)))
+    .limit(1);
+  if (!booking) return null;
+  const base: AvailabilityOpts = {
+    ...opts,
+    durationMinutes: booking.durationMinutes,
+    serviceId: booking.serviceId,
+    comboId: booking.comboId,
+    excludeBookingId: bookingId,
+  };
+  const lists = await Promise.all([
+    computeAvailability(organizationId, base),
+    ...(booking.staffId
+      ? [computeAvailability(organizationId, { ...base, staffId: booking.staffId, allowExcludedStaff: true })]
+      : []),
+  ]);
+  const byStart = new Map(lists.flat().map((s) => [s.startUtc, s]));
+  byStart.delete(booking.scheduledAt.toISOString());
+  return [...byStart.values()].sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc));
+}
+
 export async function computeAvailability(
   organizationId: string,
   opts?: AvailabilityOpts
@@ -401,10 +450,10 @@ async function bookable(organizationId: string, opts?: AvailabilityOpts): Promis
   const from = opts?.fromISO ?? todayInTz(now, tz);
   const to = opts?.toISO ?? addDaysISO(from, settings.maxDaysAhead);
 
-  const candidates = buildCandidateSlots(settings, from, to);
-  if (candidates.length === 0) return [];
+  const open = openIntervals(settings, from, to);
+  if (open.length === 0) return [];
 
-  // Etapa 2.2: con un servicio u oferta y sin duración pedida, la de su catálogo (no la franja estándar).
+  // Etapa 2.2: con un servicio u oferta y sin duración pedida, la de su catálogo (no la duración por defecto).
   const target: SlotTarget = await resolveSlotTarget(opts?.db ?? getDb(), organizationId, opts ?? {});
   const snapshot = await loadSnapshot(opts?.db ?? getDb(), organizationId, {
     fromUtc: zonedWallClockToUtc(from, "00:00", tz) ?? new Date(0),
@@ -414,23 +463,23 @@ async function bookable(organizationId: string, opts?: AvailabilityOpts): Promis
     target,
   });
 
-  // Empalme: además de la cuadrícula, desde donde termina cada cita o bloqueo aplicable (+ respiro). La reserva
-  // (`findSlot`) pasa por aquí, así que acepta esos mismos instantes.
   const durationMinutes = durationOf(target, settings);
-  const fromMs = zonedWallClockToUtc(from, "00:00", tz)?.getTime() ?? 0;
-  const toMs = zonedWallClockToUtc(addDaysISO(to, 1), "00:00", tz)?.getTime() ?? now.getTime() + 86_400_000 * 61;
-  const followOn = followOnCandidates({
-    snapshot,
-    staffId: target.staffId ?? null,
-    bufferMinutes: settings.bufferMinutes,
-    durationMinutes,
-    fromMs,
-    toMs,
-    existing: new Set(candidates.map((c) => c.startUtc)),
-  });
+  const candidates =
+    opts?.candidates ??
+    (opts?.anyTime
+      ? everyStep(open, durationMinutes)
+      : offerCandidates({
+          settings,
+          fromISO: from,
+          toISO: to,
+          snapshot,
+          durationMinutes,
+          target,
+          excludeBookingId: opts?.excludeBookingId,
+        }));
 
   // Respiro REAL: cada cita ya agendada ocupa también `bufferMinutes` antes y después, así una cita nueva
-  // nunca queda pegada a otra (ni por la cuadrícula ni por un empalme).
+  // nunca queda pegada a otra. Los bloqueos y el cierre no lo llevan.
   const pad = Math.max(0, settings.bufferMinutes) * 60_000;
   const padded: AgendaSnapshot =
     pad > 0
@@ -438,8 +487,9 @@ async function bookable(organizationId: string, opts?: AvailabilityOpts): Promis
       : snapshot;
 
   return bookableSlots({
-    candidates: followOn.length > 0 ? [...candidates, ...followOn] : candidates,
-    open: openIntervals(settings, from, to),
+    candidates,
+    open,
+    listAssignable: opts?.anyTime,
     snapshot: padded,
     durationMinutes,
     target,
@@ -470,8 +520,11 @@ export async function findSlot(
   const db = opts?.db ?? getDb();
   const dayInTz = todayInTz(new Date(target), settings.timezone);
 
+  // Validar no es ofrecer: se comprueba ESTE instante, esté o no en la lista encadenada.
   const slots = await bookable(organizationId, {
     ...opts,
+    candidates: [{ startUtc: new Date(target).toISOString(), endUtc: new Date(target).toISOString() }],
+    anyTime: false,
     fromISO: addDaysISO(dayInTz, -1),
     toISO: addDaysISO(dayInTz, 1),
     settings,
@@ -531,62 +584,6 @@ export async function bookableStaff(organizationId: string): Promise<{ id: strin
       )
     )
     .orderBy(asc(schema.staff.createdAt), asc(schema.staff.name));
-}
-
-/** Una cita o un bloqueo, ya con sus instantes (lo que necesita el cálculo de ocupación). */
-export type BusyRow = { kind: "session" | "block"; startUtc: string; endUtc: string };
-
-/**
- * PURA: qué intervalos NO se pueden ofrecer, dadas las citas del rango y el
- * número de sillas. Es la vista AGREGADA del multicupo (sin mirar quién atiende cada cita); el motor ya
- * decide por profesional con `evaluateSlot` (`src/lib/agenda/capacity.ts`).
- *
- *  - Un BLOQUEO manual ocupa su intervalo completo sea cual sea el número de
- *    sillas: es tiempo que el negocio no atiende, no una cita más.
- *  - Con N sillas, el negocio solo se llena cuando N citas coinciden EN EL
- *    TIEMPO: se barre la línea de tiempo y se devuelven los tramos donde hay N
- *    o más citas a la vez, con su duración real. (Contar solo las que empiezan
- *    a la misma hora dejaba pasar citas de distinta duración que sí se pisan, y
- *    ignoraba cuánto dura cada una.)
- *  - Con una sola silla es exactamente lo de siempre: cada cita ocupa su
- *    intervalo.
- */
-export function buildBusyIntervals(rows: BusyRow[], chairs: number): SlotUtc[] {
-  const capacity = Math.max(1, Math.floor(chairs));
-  const busy: SlotUtc[] = rows
-    .filter((r) => r.kind === "block")
-    .map((r) => ({ startUtc: r.startUtc, endUtc: r.endUtc }));
-
-  // Barrido: +1 al empezar una cita, −1 al terminar. Al empatar en el tiempo,
-  // primero se cierran las que terminan: dos citas pegadas (10:00–10:30 y
-  // 10:30–11:00) nunca cuentan como simultáneas.
-  const events: { at: number; delta: 1 | -1 }[] = [];
-  for (const r of rows) {
-    if (r.kind !== "session") continue;
-    const start = Date.parse(r.startUtc);
-    const end = Date.parse(r.endUtc);
-    if (Number.isNaN(start) || Number.isNaN(end) || end <= start) continue;
-    events.push({ at: start, delta: 1 }, { at: end, delta: -1 });
-  }
-  events.sort((a, b) => a.at - b.at || a.delta - b.delta);
-
-  let active = 0;
-  let fullSince: number | null = null;
-  for (const ev of events) {
-    active += ev.delta;
-    if (active >= capacity && fullSince === null) {
-      fullSince = ev.at;
-    } else if (active < capacity && fullSince !== null) {
-      if (ev.at > fullSince) {
-        busy.push({
-          startUtc: new Date(fullSince).toISOString(),
-          endUtc: new Date(ev.at).toISOString(),
-        });
-      }
-      fullSince = null;
-    }
-  }
-  return busy;
 }
 
 /** Por qué un horario NO se puede reservar, dicho para una persona. `code` es estable (lo usan las rutas y los tests). */
@@ -726,8 +723,7 @@ export function diagnoseSlot(input: {
 
 /**
  * Explica POR QUÉ no se puede reservar un instante para esta cita (o `null` si se puede). Lo usan las pantallas de
- * quien agenda a mano: el motor sigue decidiendo, esto solo traduce su veredicto. Un instante que cumple todo pero no
- * es ni de la cuadrícula ni un empalme se reporta como `slot_off_grid`.
+ * quien agenda a mano: `findSlot` sigue decidiendo, esto solo traduce su veredicto.
  */
 export async function explainSlot(
   organizationId: string,
@@ -765,18 +761,5 @@ export async function explainSlot(
     itemName: opts.itemName,
     staffNames: new Map(names.map((n) => [n.id, n.name])),
   });
-  if (rejection) return rejection;
-  const slot = await findSlot(organizationId, new Date(startMs).toISOString(), {
-    ...target,
-    excludeBookingId: opts.excludeBookingId,
-    now,
-    settings,
-    db,
-  });
-  return slot
-    ? null
-    : {
-        code: "slot_off_grid",
-        message: `Esa hora no está entre las que ofrece la agenda (cada ${settings.slotMinutes + Math.max(0, settings.bufferMinutes)} min desde que abre, o justo al terminar otra cita más el respiro).`,
-      };
+  return rejection;
 }

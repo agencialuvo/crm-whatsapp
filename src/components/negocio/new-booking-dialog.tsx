@@ -19,14 +19,14 @@ import { overlaps } from "@/lib/time/slots";
 const PHONE_DIGITS = 9;
 
 /** Una hora en que se puede agendar (del motor o, mientras llega, del tablero). */
-type StartOption = { startUtc: string; time: string; free: number };
+type StartOption = { startUtc: string; time: string; free: number; staffIds?: string[] };
 
 /**
  * Módulo SALON — «Agendar cita» desde la agenda por sillas: cliente, hora,
  * servicio u oferta y profesional, contra el mismo tablero que se está viendo.
  *
- * La cita dura lo que dura el servicio u oferta, así que solo se ofrecen las horas
- * en que cabe entera (todas sus franjas libres y sin bloqueo) y, para esa hora,
+ * La cita dura lo que dura el servicio u oferta, así que se ofrece cualquier hora
+ * (cada 5 min) en que cabe entera y, para esa hora,
  * los profesionales que dan ese servicio, están de turno todo el tramo y no tienen
  * otra cita encima. El servidor vuelve a validar todo (dos personas pueden agendar
  * el mismo hueco a la vez) y su mensaje se muestra tal cual.
@@ -85,7 +85,7 @@ export function NewBookingDialog({
     const list = kind === "service" ? options?.services : kind === "combo" ? options?.combos : undefined;
     return list?.find((x) => x.id === id) ?? null;
   }, [itemValue, options]);
-  // Sin duración definida, la cita ocupa la franja estándar de la agenda.
+  // Sin duración definida, la cita ocupa la duración por defecto de la agenda.
   const duration = item ? (item.durationMinutes ?? board.slotMinutes) : 0;
 
   /** Las franjas que cubriría una cita que empieza en `slot` y dura `minutes`. */
@@ -103,8 +103,8 @@ export function NewBookingDialog({
     [board.slots]
   );
 
-  // Las horas en que cabe la cita las decide el MOTOR (el mismo del agente: cuadrícula + empalme tras cada cita,
-  // duración real, respiro, cupos y turnos). Mientras llegan, o si falla, se usa la vista del tablero.
+  // Las horas en que cabe la cita las decide el MOTOR (mismas reglas que el agente: duración real, respiro, cupos y
+  // turnos), cada 5 min. Mientras llegan, o si falla, se usan las filas del tablero.
   const itemId = item?.id ?? null;
   const itemKind = itemValue.split(":")[0];
   const [engine, setEngine] = useState<{ key: string; starts: StartOption[] } | null>(null);
@@ -135,9 +135,11 @@ export function NewBookingDialog({
       .map((s) => ({ startUtc: s.startUtc, time: s.time, free: s.free }));
   }, [engine, engineKey, board.slots, spanOf, duration]);
 
-  // Si cambiar el servicio deja la hora elegida sin lugar, se pasa a la primera que cabe.
+  // Si la hora elegida no tiene lugar, se pasa a la siguiente que cabe (y, si no hay, a la primera).
   useEffect(() => {
-    if (!bookable.some((s) => s.startUtc === startUtc)) setStartUtc(bookable[0]?.startUtc ?? "");
+    if (bookable.some((s) => s.startUtc === startUtc)) return;
+    const next = bookable.find((s) => s.startUtc > startUtc) ?? bookable[0];
+    setStartUtc(next?.startUtc ?? "");
   }, [bookable, startUtc]);
 
   const slot = bookable.find((s) => s.startUtc === startUtc) ?? null;
@@ -145,6 +147,8 @@ export function NewBookingDialog({
   // Los profesionales que sí pueden atender: dan el servicio, de turno todo el tramo y sin otra cita encima.
   const availableChairs = useMemo(() => {
     if (!slot) return [];
+    // El motor ya dice quiénes pueden a esa hora (turno, citas, respiro y calendario).
+    if (slot.staffIds) return board.chairs.filter((c) => slot.staffIds!.includes(c.id));
     const span = spanOf(slot, duration || 1) ?? [];
     const endIso = new Date(Date.parse(slot.startUtc) + Math.max(duration, 1) * 60_000).toISOString();
     const canGive = itemValue ? new Set(staffForItem(options, itemValue).map((m) => m.id)) : null;

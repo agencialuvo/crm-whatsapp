@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildCandidateSlots,
-  filterFreeSlots,
-} from "@/server/agenda/availability";
+import { bookableSlots, openIntervals } from "@/server/agenda/availability";
 import {
   DEFAULT_CALENDAR_SETTINGS,
   normalizeWeeklyHours,
   type CalendarSettings,
 } from "@/server/agenda/settings";
 import { daysWithAgenda, spreadByDay } from "@/server/agenda/spread";
+import { huecosLibres } from "./helpers/agenda-libres";
 
 /** 015 — El motor: horario − ocupado, con aviso mínimo. Sin BD ni reloj real. */
 
@@ -18,133 +16,80 @@ function settings(over: Partial<CalendarSettings> = {}): CalendarSettings {
   return { ...DEFAULT_CALENDAR_SETTINGS, ...over };
 }
 
-describe("buildCandidateSlots", () => {
-  it("solo genera slots en los días con horario (L-V por defecto)", () => {
+const span = (from: string, to: string) => ({
+  startMs: Date.parse(`2026-08-05T${from}:00.000Z`),
+  endMs: Date.parse(`2026-08-05T${to}:00.000Z`),
+});
+
+describe("horas ofrecidas con la agenda vacía", () => {
+  const antes = new Date("2026-08-01T00:00:00.000Z");
+
+  it("solo hay horas en los días con horario (L-V por defecto)", () => {
     // 2026-08-08 es sábado; 2026-08-10 lunes.
-    const slots = buildCandidateSlots(settings(), "2026-08-08", "2026-08-10");
-    const días = new Set(slots.map((s) => s.startUtc.slice(0, 10)));
-    expect(días.has("2026-08-08")).toBe(false); // sábado cerrado
-    expect(días.has("2026-08-09")).toBe(false); // domingo cerrado
-    expect(días.size).toBeGreaterThan(0); // el lunes sí
+    const slots = huecosLibres(settings(), "2026-08-08", "2026-08-10", antes);
+    expect(new Set(slots.map((s) => s.startUtc.slice(0, 10)))).toEqual(new Set(["2026-08-10"]));
   });
 
-  it("respeta la duración configurada", () => {
-    const cortos = buildCandidateSlots(
-      settings({ slotMinutes: 30 }),
-      "2026-08-05",
-      "2026-08-05"
-    );
-    const largos = buildCandidateSlots(
-      settings({ slotMinutes: 60 }),
-      "2026-08-05",
-      "2026-08-05"
-    );
-    // 09:00-18:00 ⇒ 18 slots de 30 min, 9 de 60.
-    expect(cortos).toHaveLength(18);
-    expect(largos).toHaveLength(9);
+  it("respeta la duración pedida", () => {
+    const de = (slotMinutes: number) => huecosLibres(settings({ slotMinutes }), "2026-08-05", "2026-08-05", antes);
+    // 09:00-18:00 ⇒ 18 citas de 30 min seguidas, 9 de 60.
+    expect(de(30)).toHaveLength(18);
+    expect(de(60)).toHaveLength(9);
   });
 
   it("un horario vacío no genera nada (negocio sin configurar días)", () => {
-    expect(
-      buildCandidateSlots(
-        settings({ weeklyHours: {} }),
-        "2026-08-03",
-        "2026-08-07"
-      )
-    ).toEqual([]);
+    expect(huecosLibres(settings({ weeklyHours: {} }), "2026-08-03", "2026-08-07", antes)).toEqual([]);
   });
 });
 
-describe("filterFreeSlots", () => {
-  const tz = MX;
-  const candidates = buildCandidateSlots(
-    settings(),
-    "2026-08-05",
-    "2026-08-05"
-  );
+describe("lo que se descarta de las horas ofrecidas", () => {
+  const medianoche = new Date("2026-08-05T00:00:00.000Z");
+  const dia = (now: Date, over: Parameters<typeof huecosLibres>[4] = {}, minNoticeHours = 0) =>
+    huecosLibres(settings({ minNoticeHours }), "2026-08-05", "2026-08-05", now, over);
 
   it("descarta lo que no cumple el aviso mínimo", () => {
     // "Ahora" son las 09:00 locales del mismo día, con 2 h de aviso ⇒ el
     // primer hueco ofrecible es a las 11:00 locales (17:00Z).
-    const now = new Date("2026-08-05T15:00:00.000Z");
-    const free = filterFreeSlots(candidates, [], {
-      now,
-      minNoticeHours: 2,
-      timezone: tz,
-    });
+    const free = dia(new Date("2026-08-05T15:00:00.000Z"), {}, 2);
     expect(free[0]!.startUtc).toBe("2026-08-05T17:00:00.000Z");
   });
 
   it("sin aviso mínimo ofrece desde el instante actual", () => {
-    const now = new Date("2026-08-05T15:00:00.000Z");
-    const free = filterFreeSlots(candidates, [], {
-      now,
-      minNoticeHours: 0,
-      timezone: tz,
-    });
+    const free = dia(new Date("2026-08-05T15:00:00.000Z"));
     expect(free[0]!.startUtc).toBe("2026-08-05T15:00:00.000Z");
   });
 
   it("una cita ocupada retira su hueco y solo ese", () => {
-    const now = new Date("2026-08-05T00:00:00.000Z");
-    const ocupado = [
-      {
-        startUtc: "2026-08-05T16:00:00.000Z",
-        endUtc: "2026-08-05T16:30:00.000Z",
-      },
-    ];
-    const libres = filterFreeSlots(candidates, ocupado, {
-      now,
-      minNoticeHours: 0,
-      timezone: tz,
-    });
-    const inicios = libres.map((s) => s.startUtc);
+    const sessions = [{ id: "b1", staffId: null, ...span("16:00", "16:30") }];
+    const inicios = dia(medianoche, { sessions }).map((s) => s.startUtc);
     expect(inicios).not.toContain("2026-08-05T16:00:00.000Z");
     expect(inicios).toContain("2026-08-05T16:30:00.000Z");
     expect(inicios).toContain("2026-08-05T15:30:00.000Z");
   });
 
   it("un bloqueo largo retira todos los huecos que toca", () => {
-    const now = new Date("2026-08-05T00:00:00.000Z");
-    const bloqueo = [
-      {
-        startUtc: "2026-08-05T15:00:00.000Z",
-        endUtc: "2026-08-05T17:00:00.000Z", // 2 h ⇒ 4 slots de 30
-      },
-    ];
-    const libres = filterFreeSlots(candidates, bloqueo, {
-      now,
-      minNoticeHours: 0,
-      timezone: tz,
-    });
-    expect(libres).toHaveLength(candidates.length - 4);
+    // 2 h ⇒ 4 citas de 30
+    expect(dia(medianoche, { blocks: [span("15:00", "17:00")] })).toHaveLength(dia(medianoche).length - 4);
   });
 
   it("devuelve los huecos ordenados y etiquetados", () => {
-    const now = new Date("2026-08-05T00:00:00.000Z");
-    const libres = filterFreeSlots([...candidates].reverse(), [], {
-      now,
+    const s = settings();
+    const libres = bookableSlots({
+      candidates: ["16:00", "15:00", "15:30"].map((h) => ({ startUtc: `2026-08-05T${h}:00.000Z`, endUtc: "" })),
+      open: openIntervals(s, "2026-08-05", "2026-08-05"),
+      snapshot: { members: [], sessions: [], blocks: [], providers: null },
+      durationMinutes: 30,
+      target: {},
+      now: medianoche,
       minNoticeHours: 0,
-      timezone: tz,
+      timezone: s.timezone,
     });
-    const tiempos = libres.map((s) => Date.parse(s.startUtc));
-    expect([...tiempos].sort((a, b) => a - b)).toEqual(tiempos);
+    expect(libres.map((x) => x.startUtc.slice(11, 16))).toEqual(["15:00", "15:30", "16:00"]);
     expect(libres[0]!.label).toContain("9:00 a.m.");
   });
 
   it("agenda llena ⇒ lista vacía, no error", () => {
-    const now = new Date("2026-08-05T00:00:00.000Z");
-    const todo = candidates.map((c) => ({
-      startUtc: c.startUtc,
-      endUtc: c.endUtc,
-    }));
-    expect(
-      filterFreeSlots(candidates, todo, {
-        now,
-        minNoticeHours: 0,
-        timezone: tz,
-      })
-    ).toEqual([]);
+    expect(dia(medianoche, { blocks: [span("15:00", "23:59")] })).toEqual([]);
   });
 });
 
@@ -158,11 +103,7 @@ describe("spreadByDay", () => {
   // el día en la zona del negocio, no en la del servidor.)
   const now = new Date("2026-08-05T14:00:00.000Z");
   // Mié 5 a vie 7 de agosto, 09:00-18:00, citas de 30 ⇒ 18 huecos por día.
-  const libres = filterFreeSlots(
-    buildCandidateSlots(settings(), "2026-08-05", "2026-08-07"),
-    [],
-    { now, minNoticeHours: 0, timezone: MX }
-  );
+  const libres = huecosLibres(settings({ minNoticeHours: 0 }), "2026-08-05", "2026-08-07", now);
 
   it("toma como mucho `perDay` de cada día, en vez de los N más próximos", () => {
     const spread = spreadByDay(libres, {

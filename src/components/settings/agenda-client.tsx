@@ -244,29 +244,13 @@ export function AgendaClient() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Cómo se generan los huecos</CardTitle>
+          <CardTitle>Reglas de reserva</CardTitle>
           <CardDescription>
-            Aquí defines cada cuánto se ofrece un horario. La duración de cada cita la define su servicio u oferta
-            (Servicios → Duración): un servicio de 35 min ocupa 35 min aunque el intervalo base sea otro. Esta
-            pantalla no la reemplaza.
+            Los horarios se calculan solos: según tu horario de atención, lo que dura cada servicio (Servicios →
+            Duración) y las citas que ya tienes.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="slot" required>Intervalo base entre horarios (min)</Label>
-            <Input
-              id="slot"
-              type="number"
-              min={10}
-              max={240}
-              value={settings.slotMinutes}
-              onChange={(e) => patch({ slotMinutes: Number(e.target.value) })}
-            />
-            <p className="text-xs text-text-3">
-              Cada cuántos minutos arranca un horario ofrecido. También es la duración de una cita sin servicio. No
-              cambia lo que dura cada servicio.
-            </p>
-          </div>
           <div className="space-y-1.5">
             <Label htmlFor="buffer" required>Respiro entre citas (min)</Label>
             <Input
@@ -277,9 +261,7 @@ export function AgendaClient() {
               value={settings.bufferMinutes}
               onChange={(e) => patch({ bufferMinutes: Number(e.target.value) })}
             />
-            <p className="text-xs text-text-3">
-              Se suma al intervalo base al generar los horarios. No cambia la duración de ningún servicio.
-            </p>
+            <p className="text-xs text-text-3">Tiempo libre entre una cita y la siguiente.</p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="notice" required>Aviso mínimo (horas)</Label>
@@ -291,9 +273,10 @@ export function AgendaClient() {
               value={settings.minNoticeHours}
               onChange={(e) => patch({ minNoticeHours: Number(e.target.value) })}
             />
+            <p className="text-xs text-text-3">Con cuánta anticipación, como mínimo, se puede reservar.</p>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="ahead" required>Agenda abierta (días)</Label>
+            <Label htmlFor="ahead" required>Se puede reservar con hasta (días)</Label>
             <Input
               id="ahead"
               type="number"
@@ -302,6 +285,19 @@ export function AgendaClient() {
               value={settings.maxDaysAhead}
               onChange={(e) => patch({ maxDaysAhead: Number(e.target.value) })}
             />
+            <p className="text-xs text-text-3">Hasta qué fecha futura se le ofrecen horarios al cliente.</p>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="slot" required>Duración si no hay servicio (min)</Label>
+            <Input
+              id="slot"
+              type="number"
+              min={10}
+              max={240}
+              value={settings.slotMinutes}
+              onChange={(e) => patch({ slotMinutes: Number(e.target.value) })}
+            />
+            <p className="text-xs text-text-3">Para citas sin servicio u oferta, o cuyo servicio no tiene duración.</p>
           </div>
           <div className="col-span-2 space-y-1.5">
             <Label htmlFor="tz">Zona horaria</Label>

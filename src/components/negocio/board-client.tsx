@@ -137,7 +137,11 @@ export function BoardClient({
     () => (query ? sessions.filter((b) => bookingMatches(query, b)).length : 0),
     [sessions, query]
   );
-  const unassigned = useMemo(() => sessions.filter((b) => !b.staffId), [sessions]);
+  // Sin profesional, o con uno que ya no tiene columna (desactivado): van aquí para que no desaparezcan.
+  const unassigned = useMemo(
+    () => sessions.filter((b) => !b.staffId || !board?.chairs.some((c) => c.id === b.staffId)),
+    [sessions, board]
+  );
   const showUnassigned = !!board && (unassigned.length > 0 || board.chairs.length === 0);
 
   // Los bloqueos del negocio (sin profesional); los de un profesional (su Google Calendar) van en su silla.
@@ -321,7 +325,7 @@ export function BoardClient({
               </p>
             )}
 
-            {!board.open || board.slots.length === 0 ? (
+            {board.slots.length === 0 ? (
               <div className="rounded-lg border border-dashed border-border-strong bg-card py-8">
                 <EmptyState
                   icon={CalendarOff}
@@ -427,47 +431,42 @@ export function BoardClient({
 
 /* ------------------------------ una franja ------------------------------ */
 
-/** Una cita dentro de una columna: cuántas franjas abarca y si solo continúa la de arriba. */
-type CellEntry = { booking: BoardBooking; span: number; continues: boolean };
-
 /** Lo que una columna (un profesional o «sin asignar») pinta por franja. */
 type ColumnPlan = {
-  /** Franja → las citas que EMPIEZAN a pintarse ahí. */
-  starts: Map<number, CellEntry[]>;
-  /** Franjas que ya cubre la tarjeta de una cita larga (la celda no se pinta). */
+  /** Franja → la celda que EMPIEZA ahí: sus citas y cuántas franjas abarca. */
+  starts: Map<number, { bookings: BoardBooking[]; span: number }>;
+  /** Franjas que ya cubre una celda de más arriba (no se pintan). */
   covered: Set<number>;
 };
 
 /**
- * Reparte las citas de una columna entre las franjas. Una cita que dura más que
- * una franja se pinta UNA vez, con la altura de todas las que abarca (`rowSpan`),
- * así un servicio de 60 o 90 min se ve tan largo como dura. Si en la misma columna
- * hay otra cita encima en el tiempo (datos viejos o sin asignar), no se funden:
- * cada franja muestra su cita, la continuación en pequeño.
+ * Reparte las citas de una columna entre las franjas. Las que comparten alguna franja (una termina 9:40 y la otra
+ * empieza 9:40, o datos encimados) van juntas, apiladas en UNA celda que abarca las franjas de todas: así ninguna
+ * queda tapada por la altura de otra.
  */
 function planColumn(slots: BoardSlot[], bookings: BoardBooking[]): ColumnPlan {
-  const starts = new Map<number, CellEntry[]>();
+  const ranged = bookings
+    .map((booking) => {
+      const rows = slots.flatMap((s, i) => (overlaps(s.startUtc, s.endUtc, booking.startUtc, booking.endUtc) ? [i] : []));
+      return { booking, first: rows[0] ?? -1, last: rows[rows.length - 1] ?? -1 };
+    })
+    .filter((r) => r.first >= 0)
+    .sort((a, b) => a.first - b.first || Date.parse(a.booking.startUtc) - Date.parse(b.booking.startUtc));
+
+  const cells: { first: number; last: number; bookings: BoardBooking[] }[] = [];
+  for (const r of ranged) {
+    const open = cells[cells.length - 1];
+    if (open && r.first <= open.last) {
+      open.bookings.push(r.booking);
+      open.last = Math.max(open.last, r.last);
+    } else cells.push({ first: r.first, last: r.last, bookings: [r.booking] });
+  }
+
+  const starts: ColumnPlan["starts"] = new Map();
   const covered = new Set<number>();
-  const push = (row: number, entry: CellEntry) => {
-    const list = starts.get(row);
-    if (list) list.push(entry);
-    else starts.set(row, [entry]);
-  };
-  for (const b of bookings) {
-    const rows: number[] = [];
-    slots.forEach((s, i) => {
-      if (overlaps(s.startUtc, s.endUtc, b.startUtc, b.endUtc)) rows.push(i);
-    });
-    if (rows.length === 0) continue;
-    const alone = !bookings.some(
-      (o) => o.id !== b.id && overlaps(b.startUtc, b.endUtc, o.startUtc, o.endUtc)
-    );
-    if (alone) {
-      push(rows[0]!, { booking: b, span: rows.length, continues: false });
-      rows.slice(1).forEach((r) => covered.add(r));
-    } else {
-      rows.forEach((r, k) => push(r, { booking: b, span: 1, continues: k > 0 }));
-    }
+  for (const c of cells) {
+    starts.set(c.first, { bookings: c.bookings, span: c.last - c.first + 1 });
+    for (let i = c.first + 1; i <= c.last; i++) covered.add(i);
   }
   return { starts, covered };
 }
@@ -498,7 +497,7 @@ function SlotRow({
   onBook: (startUtc: string, staffId: string) => void;
 }) {
   const blockHere = blocks.find((b) => overlaps(slot.startUtc, slot.endUtc, b.startUtc, b.endUtc));
-  const rowSpanOf = (entries: CellEntry[]) => (entries.length === 1 ? entries[0]!.span : 1);
+  const loose = unassignedPlan.starts.get(rowIndex);
 
   return (
     <tr
@@ -518,11 +517,11 @@ function SlotRow({
       {chairs.map((chair) => {
         const plan = plans.get(chair.id);
         if (plan?.covered.has(rowIndex)) return null;
-        const entries = plan?.starts.get(rowIndex) ?? [];
+        const cell = plan?.starts.get(rowIndex);
         const offShift = !slot.workingStaffIds.includes(chair.id);
         // Mejora 3: ocupado en su Google Calendar (solo él; las demás sillas siguen libres).
         const googleBusy = slot.busyStaffIds?.includes(chair.id) ?? false;
-        const span = rowSpanOf(entries);
+        const span = cell?.span ?? 1;
         return (
           <td
             key={chair.id}
@@ -530,24 +529,15 @@ function SlotRow({
             className={cn(
               "border-l px-2 py-1.5 align-top",
               span > 1 && "h-px",
-              entries.length === 0 && (slot.blocked || offShift || googleBusy) && "booking-hatch"
+              !cell && (slot.blocked || slot.outside || offShift || googleBusy) && "booking-hatch"
             )}
           >
-            {entries.length > 0 ? (
-              <div className={cn("space-y-1", span > 1 && "h-full")}>
-                {entries.map((e) => (
-                  <Chip
-                    key={`${e.booking.id}-${e.continues}`}
-                    booking={e.booking}
-                    span={e.span}
-                    continues={e.continues}
-                    timezone={timezone}
-                    onOpen={onOpen}
-                  />
-                ))}
-              </div>
+            {cell ? (
+              <CellBookings cell={cell} timezone={timezone} onOpen={onOpen} />
             ) : slot.blocked ? (
               <span className="text-xs text-text-3">Bloqueado</span>
+            ) : slot.outside ? (
+              <span className="text-xs text-text-3">Fuera de horario</span>
             ) : googleBusy && !offShift ? (
               <span className="text-xs text-text-3" title={`${chair.name} está ocupado en su Google Calendar`}>
                 Ocupado en Google
@@ -569,28 +559,11 @@ function SlotRow({
       {showUnassigned &&
         (unassignedPlan.covered.has(rowIndex) ? null : (
           <td
-            rowSpan={rowSpanOf(unassignedPlan.starts.get(rowIndex) ?? [])}
-            className={cn(
-              "border-l px-2 py-1.5 align-top",
-              rowSpanOf(unassignedPlan.starts.get(rowIndex) ?? []) > 1 && "h-px"
-            )}
+            rowSpan={loose?.span ?? 1}
+            className={cn("border-l px-2 py-1.5 align-top", (loose?.span ?? 1) > 1 && "h-px")}
           >
-            <div
-              className={cn(
-                "space-y-1",
-                rowSpanOf(unassignedPlan.starts.get(rowIndex) ?? []) > 1 && "h-full"
-              )}
-            >
-              {(unassignedPlan.starts.get(rowIndex) ?? []).map((e) => (
-                <Chip
-                  key={`${e.booking.id}-${e.continues}`}
-                  booking={e.booking}
-                  span={e.span}
-                  continues={e.continues}
-                  timezone={timezone}
-                  onOpen={onOpen}
-                />
-              ))}
+            <div className={cn("space-y-1", (loose?.span ?? 1) > 1 && "h-full")}>
+              {loose && <CellBookings cell={loose} timezone={timezone} onOpen={onOpen} />}
               {blockHere && (
                 <p className="booking-hatch rounded-sm px-2 py-1 text-xs text-text-2">
                   Bloqueo{blockHere.notes ? `: ${blockHere.notes}` : ""}
@@ -603,6 +576,8 @@ function SlotRow({
       <td className="border-l px-3 py-2 text-right align-top">
         {slot.blocked ? (
           <Badge variant="secondary">Bloqueado</Badge>
+        ) : slot.outside ? (
+          <Badge variant="secondary">Cerrado</Badge>
         ) : slot.capacity === 0 ? (
           <Badge variant="secondary">Sin equipo</Badge>
         ) : (
@@ -653,21 +628,34 @@ function FreeCell({
   );
 }
 
-/**
- * Una cita dentro de una columna. Si abarca varias franjas (`span > 1`) la tarjeta
- * ocupa toda esa altura y dice de qué hora a qué hora va; la continuación de una
- * cita encimada se pinta compacta.
- */
+/** Las citas de una celda, apiladas; si la celda abarca varias franjas se reparten su altura. */
+function CellBookings({
+  cell,
+  timezone,
+  onOpen,
+}: {
+  cell: { bookings: BoardBooking[]; span: number };
+  timezone: string;
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <div className={cn("flex flex-col gap-1", cell.span > 1 && "h-full")}>
+      {cell.bookings.map((b) => (
+        <Chip key={b.id} booking={b} fill={cell.span > 1} timezone={timezone} onOpen={onOpen} />
+      ))}
+    </div>
+  );
+}
+
+/** Una cita dentro de una columna: quién, qué y de qué hora a qué hora. */
 function Chip({
   booking,
-  span,
-  continues,
+  fill,
   timezone,
   onOpen,
 }: {
   booking: BoardBooking;
-  span: number;
-  continues: boolean;
+  fill: boolean;
   timezone: string;
   onOpen: (id: string) => void;
 }) {
@@ -687,28 +675,22 @@ function Chip({
         booking.sold || booking.status === "realizada"
           ? "border-success-soft bg-success-tint text-success-text"
           : "border-brand-soft bg-brand-tint text-brand-text hover:border-brand",
-        span > 1 && "h-full",
-        continues ? "py-0.5 text-[11px] opacity-80" : "py-1.5 text-xs",
+        fill && "flex-1",
+        "py-1.5 text-xs",
         dimmed && "opacity-30"
       )}
     >
-      {continues ? (
-        <span className="truncate">↳ {name}</span>
-      ) : (
-        <>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate font-semibold">{name}</span>
-            {booking.itemName && <span className="block truncate text-[11px]">{booking.itemName}</span>}
-            <span className="block text-[11px] opacity-80">
-              {booking.time}–{endTime} · {durationLabel(booking.durationMinutes)}
-            </span>
-          </span>
-          {booking.source === "ai" && <Bot className="h-3.5 w-3.5 shrink-0" aria-label="Agendada por el agente" />}
-          {booking.sold && <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-label="Cobrada" />}
-          {booking.googleConflict && (
-            <CalendarX2 className="h-3.5 w-3.5 shrink-0 text-warning-text" aria-label="Choca con tu Google Calendar" />
-          )}
-        </>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-semibold">{name}</span>
+        {booking.itemName && <span className="block truncate text-[11px]">{booking.itemName}</span>}
+        <span className="block text-[11px] opacity-80">
+          {booking.time}–{endTime} · {durationLabel(booking.durationMinutes)}
+        </span>
+      </span>
+      {booking.source === "ai" && <Bot className="h-3.5 w-3.5 shrink-0" aria-label="Agendada por el agente" />}
+      {booking.sold && <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-label="Cobrada" />}
+      {booking.googleConflict && (
+        <CalendarX2 className="h-3.5 w-3.5 shrink-0 text-warning-text" aria-label="Choca con tu Google Calendar" />
       )}
     </button>
   );

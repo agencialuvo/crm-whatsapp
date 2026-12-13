@@ -83,7 +83,15 @@ vi.mock("@/server/agenda/availability", async (importOriginal) => {
       h.computeCalls.push({ fromISO: opts.fromISO, toISO: opts.toISO });
       const from = opts.fromISO ?? todayInTz(opts.now, SETTINGS.timezone);
       const to = opts.toISO ?? addDaysISO(from, SETTINGS.maxDaysAhead);
-      return real.filterFreeSlots(real.buildCandidateSlots(SETTINGS, from, to), [], {
+      const snapshot = { members: [], sessions: [], blocks: [], providers: null };
+      const durationMinutes = SETTINGS.slotMinutes;
+      // Con las piezas puras de `real`: el ayudante de las otras pruebas importa este mismo módulo (ciclo).
+      return real.bookableSlots({
+        candidates: real.offerCandidates({ settings: SETTINGS, fromISO: from, toISO: to, snapshot, durationMinutes, target: {} }),
+        open: real.openIntervals(SETTINGS, from, to),
+        snapshot,
+        durationMinutes,
+        target: {},
         now: opts.now,
         minNoticeHours: SETTINGS.minNoticeHours,
         timezone: SETTINGS.timezone,

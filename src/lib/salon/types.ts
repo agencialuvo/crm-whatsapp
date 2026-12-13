@@ -253,6 +253,8 @@ export type BoardSlot = {
   free: number;
   blocked: boolean;
   past: boolean;
+  /** Fila fuera del horario del negocio, solo para mostrar una cita que quedó ahí. */
+  outside?: boolean;
 };
 
 export type BoardDto = {

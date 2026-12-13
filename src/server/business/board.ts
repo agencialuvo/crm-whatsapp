@@ -6,15 +6,19 @@ import type { BoardBooking, BoardDto, BoardSlot } from "@/lib/salon/types";
 import { hhmm, wallClock } from "@/lib/time/calendar";
 import {
   addDaysISO,
+  AGENDA_STEP_MS,
+  mergeSpans,
   overlaps,
+  subtractSpans,
   timeInTz,
   todayInTz,
   weekdayKeyOf,
   zonedWallClockToUtc,
+  type Span,
   type WeekdayKey,
 } from "@/lib/time/slots";
 import { shiftCovers, type StaffShift } from "@/lib/agenda/capacity";
-import { buildCandidateSlots, explainSlot } from "@/server/agenda/availability";
+import { explainSlot, openIntervals } from "@/server/agenda/availability";
 import { BookingError, createSessionBooking } from "@/server/agenda/service";
 import { getSettings } from "@/server/agenda/settings";
 import { SalonError, isPgError, UNIQUE_VIOLATION } from "@/server/business/http";
@@ -24,8 +28,8 @@ import { requestCalendarSync } from "@/server/agenda/calendar-sync/sync";
 /**
  * Módulo SALON — el tablero de la agenda por sillas.
  *
- * Parte de las MISMAS franjas que ofrece el motor de disponibilidad (horario
- * semanal del negocio, `buildCandidateSlots`) y les pone encima lo que el
+ * Las filas son tramos de 30 min del horario del negocio (`boardRows`), más las
+ * que hagan falta para que ninguna cita quede fuera. Encima se pone lo que el
  * motor no dibuja: cuántos profesionales atienden en cada franja (su horario y
  * días libres), qué citas la ocupan y cuántos cupos quedan.
  *
@@ -57,6 +61,39 @@ const validDate = (d: string): boolean =>
 /** El turno de un profesional un día de la semana (una fila de `staff_schedule`). */
 export type { StaffShift };
 
+/** Alto de cada fila del tablero. No limita a qué hora se puede agendar. */
+const ROW_MS = 30 * 60_000;
+
+/**
+ * PURA: las filas de un día. El horario abierto en tramos de 30 min (el último se recorta al cierre, así no se
+ * pierde ningún resto) y, marcadas `outside`, las que hagan falta para las citas que caen fuera de ese horario.
+ */
+export function boardRows(
+  open: readonly Span[],
+  bookings: readonly Span[],
+  day: Span
+): { startUtc: string; endUtc: string; outside?: boolean }[] {
+  const slice = (spans: readonly Span[], outside: boolean) =>
+    spans.flatMap((s) => {
+      const rows: { startUtc: string; endUtc: string; outside?: boolean }[] = [];
+      for (let t = s.startMs; t < s.endMs; t += ROW_MS) {
+        rows.push({
+          startUtc: new Date(t).toISOString(),
+          endUtc: new Date(Math.min(t + ROW_MS, s.endMs)).toISOString(),
+          ...(outside && { outside }),
+        });
+      }
+      return rows;
+    });
+  const inDay = bookings.map((b) => ({
+    startMs: Math.max(b.startMs, day.startMs),
+    endMs: Math.min(b.endMs, day.endMs),
+  }));
+  return [...slice(open, false), ...slice(subtractSpans(mergeSpans(inDay), open), true)].sort((a, b) =>
+    a.startUtc.localeCompare(b.startUtc)
+  );
+}
+
 /**
  * PURA: pone cupos a las franjas de un día.
  *
@@ -72,7 +109,7 @@ export type { StaffShift };
  *  - Sin ningún profesional dado de alta hay una silla (como el motor).
  */
 export function buildBoardSlots(input: {
-  candidates: { startUtc: string; endUtc: string }[];
+  candidates: { startUtc: string; endUtc: string; outside?: boolean }[];
   members: { id: string; acceptsBookings?: boolean }[];
   shifts: Map<string, StaffShift>;
   sessions: (Pick<BoardBooking, "startUtc" | "endUtc"> & { staffId?: string | null })[];
@@ -137,8 +174,9 @@ export function buildBoardSlots(input: {
       busyStaffIds,
       capacity,
       booked,
-      free: blocked ? 0 : Math.max(0, capacity - consumed),
+      free: blocked || c.outside ? 0 : Math.max(0, capacity - consumed),
       blocked,
+      ...(c.outside && { outside: true, capacity: 0 }),
       past: Date.parse(c.endUtc) <= now.getTime(),
     };
   });
@@ -164,7 +202,6 @@ export async function getBoard(
   const weekday = weekdayKeyOf(date, tz);
   const dayIndex = weekday ? DAY_INDEX[weekday] : -1;
   const open = weekday ? (settings.weeklyHours[weekday] ?? []).length > 0 : false;
-  const candidates = buildCandidateSlots(settings, date, date);
 
   const [members, schedules, rows] = await Promise.all([
     db
@@ -251,6 +288,11 @@ export async function getBoard(
   const sessions = bookings.filter((b) => b.kind === "session");
   const blocks = bookings.filter((b) => b.kind === "block");
 
+  const candidates = boardRows(
+    openIntervals(settings, date, date),
+    sessions.map((b) => ({ startMs: Date.parse(b.startUtc), endMs: Date.parse(b.endUtc) })),
+    { startMs: dayStart.getTime(), endMs: dayEnd.getTime() }
+  );
   const slots = buildBoardSlots({
     candidates,
     members,
@@ -373,6 +415,9 @@ export async function createBoardBooking(
   const staffId = input.staffId ?? null;
   const startMs = Date.parse(input.startUtc);
   if (Number.isNaN(startMs)) throw new SalonError("invalid_start", 422, "La hora no es válida");
+  if (startMs % AGENDA_STEP_MS !== 0) {
+    throw new SalonError("invalid_start", 422, "La hora debe ser un múltiplo de 5 minutos.");
+  }
   if (!input.serviceId === !input.comboId) {
     throw new SalonError("item_required", 422, "Elige el servicio u oferta");
   }
@@ -428,10 +473,10 @@ export async function createBoardBooking(
   if (!item) throw new SalonError("item_not_found", 404, "El servicio u oferta no existe o está inactivo.");
 
   const settings = await getSettings(organizationId);
-  // Sin duración definida, la cita ocupa la franja estándar de la agenda.
+  // Sin duración definida, la cita ocupa la duración por defecto de la agenda.
   const durationMinutes = item.durationMinutes ?? settings.slotMinutes;
 
-  // Misma regla que el agente: lo decide el motor de disponibilidad (`bookableSlots`/`evaluateSlot`: horario
+  // Misma regla que el agente: lo decide el motor de disponibilidad (`findSlot`/`evaluateSlot`: horario
   // abierto, bloqueos, profesional, cupos y respiro). Aquí solo se traduce su veredicto a un motivo concreto.
   const rejection = await explainSlot(organizationId, startMs, {
     durationMinutes,

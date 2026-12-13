@@ -339,3 +339,57 @@ export function partsInTz(
     weekday: f.weekday.format(d),
   };
 }
+
+/* ------------------------------ ventanas libres ------------------------------ */
+
+/** Un tramo en milisegundos epoch, `[startMs, endMs)`. */
+export type Span = { startMs: number; endMs: number };
+
+/** Paso de las horas de la agenda: se ofrecen y se agendan a mano en múltiplos de 5 min. */
+export const AGENDA_STEP_MS = 5 * 60_000;
+
+/** Une tramos que se pisan o se tocan, ordenados. */
+export function mergeSpans(spans: readonly Span[]): Span[] {
+  const out: Span[] = [];
+  for (const s of spans.filter((x) => x.endMs > x.startMs).sort((a, b) => a.startMs - b.startMs)) {
+    const last = out[out.length - 1];
+    if (last && s.startMs <= last.endMs) last.endMs = Math.max(last.endMs, s.endMs);
+    else out.push({ startMs: s.startMs, endMs: s.endMs });
+  }
+  return out;
+}
+
+/** Lo que queda de `base` al quitarle `busy`. */
+export function subtractSpans(base: readonly Span[], busy: readonly Span[]): Span[] {
+  const taken = mergeSpans(busy);
+  const out: Span[] = [];
+  for (const b of base) {
+    let from = b.startMs;
+    for (const t of taken) {
+      if (t.endMs <= from || t.startMs >= b.endMs) continue;
+      if (t.startMs > from) out.push({ startMs: from, endMs: t.startMs });
+      from = Math.max(from, t.endMs);
+    }
+    if (b.endMs > from) out.push({ startMs: from, endMs: b.endMs });
+  }
+  return out;
+}
+
+/**
+ * Las horas que se OFRECEN dentro de cada ventana libre, para una cita de `durationMs`: desde el inicio de la
+ * ventana avanzando «duración + respiro», más la que termina justo donde acaba la ventana. Todas en múltiplos de
+ * 5 min y sin repetir.
+ */
+export function chainStarts(windows: readonly Span[], durationMs: number, gapMs: number): number[] {
+  if (durationMs <= 0) return [];
+  const step = durationMs + Math.max(0, gapMs);
+  const out = new Set<number>();
+  const ceil = (ms: number) => Math.ceil(ms / AGENDA_STEP_MS) * AGENDA_STEP_MS;
+  for (const w of windows) {
+    const first = ceil(w.startMs);
+    for (let t = first; t + durationMs <= w.endMs; t = ceil(t + step)) out.add(t);
+    const last = Math.floor((w.endMs - durationMs) / AGENDA_STEP_MS) * AGENDA_STEP_MS;
+    if (last >= first) out.add(last);
+  }
+  return [...out].sort((a, b) => a - b);
+}

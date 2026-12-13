@@ -16,9 +16,9 @@ const query = z.object({
 });
 
 /**
- * Módulo SALON — las horas en que cabe un servicio u oferta un día concreto, calculadas por el MISMO motor que usa el
- * agente (`bookableSlots`: cuadrícula + empalme tras cada cita, duración real, respiro, cupos y turnos). Es lo que
- * ofrece «Agendar cita» del tablero, así quien agenda a mano y el agente ven los mismos huecos.
+ * Módulo SALON — las horas en que cabe un servicio u oferta un día concreto, con las MISMAS reglas que el agente
+ * (duración real, respiro, cupos y turnos). Quien agenda a mano puede elegir cualquiera cada 5 min donde quepa, no
+ * solo las que se le ofrecen al cliente.
  */
 export const GET = withAuth(async (session, req: Request) => {
   const denied = salonGate(session, "member");
@@ -40,12 +40,14 @@ export const GET = withAuth(async (session, req: Request) => {
     serviceId: serviceId ?? null,
     comboId: comboId ?? null,
     settings,
+    anyTime: true,
   });
   return Response.json({
     starts: slots.map((s) => ({
       startUtc: s.startUtc,
       time: timeInTz(s.startUtc, settings.timezone),
       free: Math.max(1, s.staffIds.length),
+      staffIds: s.assignableIds ?? [],
     })),
   });
 });

@@ -7,8 +7,8 @@ import { agendaDisabledResponse, agendaEnabled } from "@/server/agenda/flag";
 import { moduleGate } from "@/server/business/saas-guard";
 import { addDaysISO, todayInTz } from "@/lib/time/slots";
 import {
-  buildCandidateSlots,
   computeAvailability,
+  openIntervals,
 } from "@/server/agenda/availability";
 import { getSettings } from "@/server/agenda/settings";
 import { armarHuecos, daysWithAgenda } from "@/server/agenda/spread";
@@ -128,7 +128,7 @@ export async function GET(req: Request) {
     days,
     date,
     candidatosDelDia:
-      date && dentro ? buildCandidateSlots(settings, date, date).length : 0,
+      date && dentro ? openIntervals(settings, date, date).length : 0,
   });
 
   // Reemplazo completo: la oferta vigente es siempre la última. Pero una

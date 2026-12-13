@@ -265,6 +265,7 @@ export function BookingDrawer({
 
           {rescheduling && (
             <Reschedule
+              bookingId={b.id}
               today={today}
               busy={busy}
               onCancel={() => setRescheduling(false)}
@@ -378,11 +379,13 @@ export function BookingDrawer({
  * nadie estuviera reprogramando.
  */
 function Reschedule({
+  bookingId,
   today,
   busy,
   onCancel,
   onPick,
 }: {
+  bookingId: string;
   today: string;
   busy: boolean;
   onCancel: () => void;
@@ -397,9 +400,9 @@ function Reschedule({
     const abort = new AbortController();
     let alive = true;
     void (async () => {
-      const res = await fetch("/api/calendar/availability", { signal: abort.signal }).catch(
-        () => null
-      );
+      const res = await fetch(`/api/calendar/availability?bookingId=${encodeURIComponent(bookingId)}`, {
+        signal: abort.signal,
+      }).catch(() => null);
       if (!alive) return;
       if (!res?.ok) {
         setFailed(true);
@@ -413,7 +416,7 @@ function Reschedule({
       alive = false;
       abort.abort();
     };
-  }, []);
+  }, [bookingId]);
 
   const days = useMemo(() => groupSlotsByDay(slots ?? []), [slots]);
   const selected = day ?? days[0]?.[0] ?? null;

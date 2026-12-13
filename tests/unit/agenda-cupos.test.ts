@@ -9,7 +9,7 @@ import {
   type CapacitySession,
   type StaffShift,
 } from "@/lib/agenda/capacity";
-import { bookableSlots, buildCandidateSlots, openIntervals, type AgendaSnapshot } from "@/server/agenda/availability";
+import { bookableSlots, openIntervals, type AgendaSnapshot } from "@/server/agenda/availability";
 import type { CalendarSettings } from "@/server/agenda/settings";
 import { buildBoardSlots } from "@/server/business/board";
 import { AgentAction } from "@/server/ai/actions";
@@ -197,7 +197,8 @@ describe("huecos reservables con la duración real del servicio", () => {
     maxDaysAhead: 7,
     timezone: TZ,
   } as unknown as CalendarSettings;
-  const candidates = buildCandidateSlots(settings, "2026-10-19", "2026-10-19");
+  // Horas a comprobar (aquí se prueba el FILTRO; cuáles se ofrecen lo cubre `agenda-empalme`).
+  const candidates = [iso(9), iso(9, 30), iso(10), iso(10, 30)].map((startUtc) => ({ startUtc, endUtc: startUtc }));
   const open = openIntervals(settings, "2026-10-19", "2026-10-19");
   const snap = (over: Partial<AgendaSnapshot> = {}): AgendaSnapshot => ({
     members: [ANA],

@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildCandidateSlots,
-  filterFreeSlots,
-  type AvailableSlot,
-} from "@/server/agenda/availability";
+import { openIntervals, type AvailableSlot } from "@/server/agenda/availability";
 import {
   DEFAULT_CALENDAR_SETTINGS,
   type CalendarSettings,
@@ -15,6 +11,7 @@ import {
   spreadByDay,
 } from "@/server/agenda/spread";
 import type { SlotUtc } from "@/lib/time/slots";
+import { huecosLibres } from "./helpers/agenda-libres";
 
 /**
  * Huecos por fecha, repartidos a lo largo del día, y hasta dónde llega lo
@@ -58,11 +55,8 @@ function libres(
   now: Date = NOW,
   busy: SlotUtc[] = []
 ): AvailableSlot[] {
-  return filterFreeSlots(buildCandidateSlots(s, from, to), busy, {
-    now,
-    minNoticeHours: s.minNoticeHours,
-    timezone: s.timezone,
-  });
+  const blocks = busy.map((b) => ({ startMs: Date.parse(b.startUtc), endMs: Date.parse(b.endUtc) }));
+  return huecosLibres(s, from, to, now, { blocks });
 }
 
 /** Una consulta por fecha, armada como la arma la ruta. */
@@ -81,7 +75,7 @@ function porFecha(
     perDay: 3,
     days: 5,
     date,
-    candidatosDelDia: buildCandidateSlots(s, date, date).length,
+    candidatosDelDia: openIntervals(s, date, date).length,
   });
 }
 

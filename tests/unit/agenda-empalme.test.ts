@@ -1,38 +1,62 @@
 import { describe, expect, it } from "vitest";
-import { diagnoseSlot, followOnCandidates, type AgendaSnapshot } from "@/server/agenda/availability";
+import { diagnoseSlot, offerCandidates, type AgendaSnapshot } from "@/server/agenda/availability";
 
-/** Empalme tras citas/bloqueos con respiro y diagnóstico de rechazo. Puro: sin BD ni reloj real. */
+/** Horas ofrecidas (encadenadas) y diagnóstico de rechazo. Puro: sin BD ni reloj real. */
 
-const MIN = 60_000;
 const t = (iso: string) => Date.parse(iso);
 const vacio: AgendaSnapshot = { members: [], sessions: [], blocks: [], providers: null };
 
-describe("followOnCandidates", () => {
-  const base = { staffId: null, durationMinutes: 35, fromMs: t("2026-12-10T14:00:00Z"), toMs: t("2026-12-10T23:00:00Z"), existing: new Set<string>() };
-
-  it("propone el instante en que termina una cita más el respiro, redondeado hacia arriba a 5 min", () => {
-    const snapshot = { ...vacio, sessions: [{ id: "b1", staffId: null, startMs: t("2026-12-10T15:00:00Z"), endMs: t("2026-12-10T15:37:00Z") }] };
-    const out = followOnCandidates({ ...base, snapshot, bufferMinutes: 10 });
-    expect(out.map((s) => s.startUtc)).toEqual(["2026-12-10T15:50:00.000Z"]);
-    expect(Date.parse(out[0]!.endUtc) - Date.parse(out[0]!.startUtc)).toBe(35 * MIN);
+describe("offerCandidates", () => {
+  // 2026-12-10 es jueves; Lima es UTC-5: 9:00–12:00 = 14:00Z–17:00Z.
+  const settings = { weeklyHours: { thu: [{ start: "09:00", end: "12:00" }] }, timezone: "America/Lima", bufferMinutes: 0 };
+  const horas = (over: Partial<Parameters<typeof offerCandidates>[0]> = {}) =>
+    offerCandidates({
+      settings,
+      fromISO: "2026-12-10",
+      toISO: "2026-12-10",
+      snapshot: vacio,
+      durationMinutes: 40,
+      target: {},
+      ...over,
+    }).map((s) => s.startUtc.slice(11, 16));
+  const cita = (id: string, from: string, to: string, staffId: string | null = null) => ({
+    id,
+    staffId,
+    startMs: t(`2026-12-10T${from}:00Z`),
+    endMs: t(`2026-12-10T${to}:00Z`),
   });
 
-  it("también tras un bloqueo, y sin respiro cae justo al terminar", () => {
-    const snapshot = { ...vacio, blocks: [{ startMs: t("2026-12-10T16:00:00Z"), endMs: t("2026-12-10T17:00:00Z") }] };
-    const out = followOnCandidates({ ...base, snapshot, bufferMinutes: 0 });
-    expect(out.map((s) => s.startUtc)).toEqual(["2026-12-10T17:00:00.000Z"]);
+  it("encadena desde la apertura y añade la que termina justo al cierre", () => {
+    expect(horas()).toEqual(["14:00", "14:40", "15:20", "16:00", "16:20"]);
   });
 
-  it("no repite lo que ya está en la cuadrícula ni lo que cae fuera de la ventana", () => {
-    const snapshot = { ...vacio, sessions: [{ id: "b1", staffId: null, startMs: t("2026-12-10T15:00:00Z"), endMs: t("2026-12-10T15:30:00Z") }, { id: "b2", staffId: null, startMs: t("2026-12-10T22:30:00Z"), endMs: t("2026-12-10T23:30:00Z") }] };
-    const out = followOnCandidates({ ...base, snapshot, bufferMinutes: 0, existing: new Set(["2026-12-10T15:30:00.000Z"]) });
-    expect(out).toEqual([]);
+  it("el respiro va solo entre citas: nada de margen tras la apertura, el cierre o un bloqueo", () => {
+    const conRespiro = { ...settings, bufferMinutes: 10 };
+    const bloqueo = { ...vacio, blocks: [{ startMs: t("2026-12-10T15:00:00Z"), endMs: t("2026-12-10T16:00:00Z") }] };
+    expect(horas({ settings: conRespiro, snapshot: bloqueo })).toEqual(["14:00", "14:20", "16:00", "16:20"]);
+    const ocupado = { ...vacio, sessions: [cita("b1", "15:00", "16:00")] };
+    expect(horas({ settings: conRespiro, snapshot: ocupado })).toEqual(["14:00", "14:10", "16:10", "16:20"]);
   });
 
-  it("solo cuentan las citas relevantes: con un profesional pedido, las de otro no", () => {
-    const snapshot = { ...vacio, sessions: [{ id: "b1", staffId: "ana", startMs: t("2026-12-10T15:00:00Z"), endMs: t("2026-12-10T15:40:00Z") }] };
-    expect(followOnCandidates({ ...base, snapshot, bufferMinutes: 0, staffId: "luis" })).toEqual([]);
-    expect(followOnCandidates({ ...base, snapshot, bufferMinutes: 0, staffId: "ana" })).toHaveLength(1);
+  it("aprovecha el resto justo antes y justo después de una cita", () => {
+    const snapshot = { ...vacio, sessions: [cita("b1", "14:40", "15:20")] };
+    expect(horas({ snapshot, durationMinutes: 20 })).toEqual(expect.arrayContaining(["14:20", "15:20", "16:40"]));
+  });
+
+  it("la cita que se está moviendo no estorba", () => {
+    const snapshot = { ...vacio, sessions: [cita("b1", "14:00", "17:00")] };
+    expect(horas({ snapshot })).toEqual([]);
+    expect(horas({ snapshot, excludeBookingId: "b1" })).toHaveLength(5);
+  });
+
+  it("cada profesional encadena desde el inicio de su turno", () => {
+    const luis = {
+      id: "luis",
+      acceptsBookings: true,
+      createdAtMs: 0,
+      shifts: new Map([[4, { isOff: false, startTime: "10:15", endTime: "12:00" }]]),
+    };
+    expect(horas({ snapshot: { ...vacio, members: [luis] } })).toEqual(["15:15", "15:55", "16:20"]);
   });
 });
 
