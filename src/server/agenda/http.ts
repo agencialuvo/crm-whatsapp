@@ -50,6 +50,7 @@ export function bookingErrorStatus(code: BookingError["code"]): number {
     case "already_booked":
     case "ambiguous_booking":
     case "reschedule_limit":
+    case "not_allowed":
       return 409;
   }
 }

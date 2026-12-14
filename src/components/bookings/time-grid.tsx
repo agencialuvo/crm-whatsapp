@@ -1,6 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  DndContext,
+  DragOverlay,
+  MouseSensor,
+  pointerWithin,
+  TouchSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragMoveEvent,
+} from "@dnd-kit/core";
 import { AlertTriangle, CalendarX2, Sparkles } from "lucide-react";
 import {
   bookingSegments,
@@ -11,6 +24,7 @@ import {
   workingBands,
   type DaySegment,
 } from "@/lib/time/calendar";
+import { AGENDA_STEP_MS, zonedWallClockToUtc } from "@/lib/time/slots";
 import type { WeeklyHours } from "@/server/agenda/settings";
 import { cn } from "@/lib/utils";
 import { bookingTitle, bookingTone, googleConflictOf, hasDeliveryIssue, type Booking } from "./booking-look";
@@ -46,6 +60,7 @@ export function TimeGrid({
   onSelect,
   onEmptySlot,
   onOpenDay,
+  onMove,
 }: {
   days: string[];
   bookings: Booking[];
@@ -61,6 +76,8 @@ export function TimeGrid({
   onSelect: (b: Booking) => void;
   onEmptySlot: (day: string, time: string) => void;
   onOpenDay: (day: string) => void;
+  /** Se soltó una cita en otra hora o día: falta confirmarlo. */
+  onMove: (b: Booking, startUtc: string, day: string, time: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrolledFor = useRef<string | null>(null);
@@ -96,10 +113,53 @@ export function TimeGrid({
     el.scrollTop = Math.max(0, ((target - 45) / 60) * HOUR_PX);
   }, [ready, rangeKey, days, weeklyHours, byDay]);
 
+  const [dragging, setDragging] = useState<{ booking: Booking; time: string | null } | null>(null);
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    // En el celular hay que mantener presionado: deslizar sigue desplazando.
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 6 } })
+  );
+
+  /** Dónde caería la cita arrastrada: día de la columna y hora en múltiplos de 5 min. */
+  function targetOf(e: DragMoveEvent | DragEndEvent) {
+    const booking = bookings.find((b) => b.id === e.active.id);
+    const day = days.find((d) => d === e.over?.id);
+    const placed = [...byDay.values()].flat().find((p) => p.booking.id === e.active.id);
+    if (!booking || !day || !placed) return null;
+    const step = AGENDA_STEP_MS / 60_000;
+    const raw = placed.startMin + (e.delta.y / HOUR_PX) * 60;
+    const minutes = Math.min(24 * 60 - step, Math.max(0, Math.round(raw / step) * step));
+    return { booking, day, time: hhmm(minutes) };
+  }
+
+  function drop(e: DragEndEvent) {
+    const target = targetOf(e);
+    setDragging(null);
+    if (!target) return;
+    const start = zonedWallClockToUtc(target.day, target.time, timezone);
+    if (!start || start.getTime() === Date.parse(target.booking.scheduledAtUtc)) return;
+    onMove(target.booking, start.toISOString(), target.day, target.time);
+  }
+
   const multi = days.length > 1;
   const columns = `3.5rem repeat(${days.length}, minmax(${multi ? "5.5rem" : "0"}, 1fr))`;
 
   return (
+    <DndContext
+      id="calendar-dnd"
+      sensors={sensors}
+      collisionDetection={pointerWithin}
+      onDragStart={(e) => {
+        const booking = bookings.find((b) => b.id === e.active.id);
+        if (booking) setDragging({ booking, time: null });
+      }}
+      onDragMove={(e) => {
+        const target = targetOf(e);
+        if (target) setDragging({ booking: target.booking, time: target.time });
+      }}
+      onDragCancel={() => setDragging(null)}
+      onDragEnd={drop}
+    >
     <div
       ref={scrollRef}
       className="relative min-h-0 flex-1 overflow-auto rounded-lg border bg-card"
@@ -164,6 +224,15 @@ export function TimeGrid({
         ))}
       </div>
     </div>
+      <DragOverlay dropAnimation={null}>
+        {dragging && (
+          <div className="rounded-[6px] border border-brand bg-brand-tint px-2 py-1 text-[11.5px] text-brand-text shadow-pop">
+            <span className="block truncate font-semibold">{bookingTitle(dragging.booking)}</span>
+            {dragging.time && <span className="block font-mono">{dragging.time}</span>}
+          </div>
+        )}
+      </DragOverlay>
+    </DndContext>
   );
 }
 
@@ -187,8 +256,10 @@ function DayColumn({
   onSelect: (b: Booking) => void;
   onEmptySlot: (day: string, time: string) => void;
 }) {
+  const { setNodeRef } = useDroppable({ id: day });
   return (
     <div
+      ref={setNodeRef}
       data-day={day}
       className="cal-hours relative isolate cursor-pointer border-l"
       style={{ height: DAY_PX }}
@@ -254,10 +325,16 @@ function EventBlock({
   // además comparte el ancho, el nombre manda y la hora queda en el panel.
   const compact = height < 36;
   const showTime = !compact || cols === 1;
+  // Se arrastra lo que sigue en pie: ni lo que viene de Google (se cambia allí) ni lo que cruza la medianoche.
+  const fixed =
+    b.status !== "agendada" || b.busySource === "google" || placed.continuesBefore || placed.continuesAfter;
+  const { setNodeRef, listeners, isDragging } = useDraggable({ id: b.id, disabled: fixed });
 
   return (
     <button
+      ref={setNodeRef}
       type="button"
+      {...listeners}
       onClick={(e) => {
         e.stopPropagation();
         onSelect(b);
@@ -270,7 +347,9 @@ function EventBlock({
         // segunda línea que queda oculta: se ve entera o no se ve.
         compact ? "flex flex-wrap content-start items-center gap-x-1 text-[11px]" : "py-1 text-[11.5px]",
         bookingTone(b).box,
-        selected && "ring-2 ring-brand ring-offset-1 ring-offset-background"
+        selected && "ring-2 ring-brand ring-offset-1 ring-offset-background",
+        !fixed && "cursor-grab",
+        isDragging && "opacity-30"
       )}
       style={{
         top: top + 1,

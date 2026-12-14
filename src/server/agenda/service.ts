@@ -10,6 +10,8 @@ import {
   findSlot,
   type AvailableSlot,
   type SlotTarget,
+  explainSlot,
+  isActiveStaff,
 } from "@/server/agenda/availability";
 import { getSettings, type CalendarSettings } from "@/server/agenda/settings";
 import { itemDurationMinutes } from "@/server/agenda/item-duration";
@@ -76,7 +78,9 @@ export type BookingErrorCode =
   /** D6 — Al reprogramar, el contacto tiene dos o más citas vigentes: lo decide una persona (handoff). */
   | "ambiguous_booking"
   /** D3 — El agente ya movió esta cita el máximo de veces: lo decide una persona (handoff). */
-  | "reschedule_limit";
+  | "reschedule_limit"
+  /** El estado de la cita no admite esa acción (cancelar una cobrada, mover una realizada). */
+  | "not_allowed";
 
 /** La cita que ya tiene el contacto (en `already_booked`). */
 export type ExistingBooking = { bookingId: string; startUtc: string; label: string };
@@ -145,7 +149,9 @@ export async function createSessionBooking(input: {
   now?: Date;
 }): Promise<BookingResult> {
   const db = getDb();
-  const settings = await getSettings(input.organizationId);
+  const loaded = await getSettings(input.organizationId);
+  // El aviso mínimo es para el cliente: quien agenda a mano puede saltárselo (el respiro no).
+  const settings = input.source === "manual" ? { ...loaded, minNoticeHours: 0 } : loaded;
 
   if (Number.isNaN(Date.parse(input.startUtc))) {
     throw new BookingError("invalid", "Instante inválido");
@@ -469,6 +475,11 @@ export async function rescheduleBooking(input: {
   now?: Date;
   /** D3 — La mueve el agente de IA: suma una reprogramación (`booking.agent_reschedules`) en el mismo UPDATE. */
   byAgent?: boolean;
+  /**
+   * La mueve el equipo desde el panel: sin aviso mínimo, sin cambiarle el profesional a escondidas (si quien la
+   * tiene no puede a esa hora, se rechaza) y explicando el motivo del rechazo.
+   */
+  manual?: boolean;
 }): Promise<BookingResult> {
   const db = getDb();
   const booking = await getOwnBooking(input.organizationId, input.bookingId);
@@ -476,8 +487,23 @@ export async function rescheduleBooking(input: {
   if (booking.status === "cancelada") {
     throw new BookingError("invalid", "La cita está cancelada");
   }
+  if (booking.kind === "session" && (booking.status === "realizada" || booking.status === "no_show")) {
+    throw new BookingError("not_allowed", "Solo se puede reprogramar una cita agendada.");
+  }
 
-  const settings = await getSettings(input.organizationId);
+  const loaded = await getSettings(input.organizationId);
+  const settings = input.manual ? { ...loaded, minNoticeHours: 0 } : loaded;
+  const keepStaff =
+    input.manual && !input.staffId && booking.kind === "session" && booking.staffId
+      ? (await isActiveStaff(db, input.organizationId, booking.staffId))
+        ? booking.staffId
+        : null
+      : null;
+  // Con quién se exige que quede: quien se pidió o, moviendo a mano, quien ya la tiene.
+  const wanted = input.staffId ?? keepStaff;
+  // Moviendo a mano, cambiar solo de profesional no es reprogramar: se conservan la confirmación y los avisos.
+  let timeChanged = true;
+  let rejection: string | null = null;
   const base: SlotTarget = {
     durationMinutes: booking.durationMinutes,
     serviceId: booking.serviceId,
@@ -505,17 +531,37 @@ export async function rescheduleBooking(input: {
       // Primero, quien se pidió o quien ya la tenía (si ya era suya, vale aunque no reciba citas nuevas).
       const preferred = input.staffId ?? booking.staffId;
       if (preferred) {
-        slot = await find({ staffId: preferred, allowExcludedStaff: !input.staffId || preferred === booking.staffId });
+        // A mano vale también quien tiene «Recibe citas» apagado.
+        slot = await find({
+          staffId: preferred,
+          allowExcludedStaff: input.manual || !input.staffId || preferred === booking.staffId,
+        });
         if (slot) candidates = [preferred];
       }
       // Si no se pidió a nadie en concreto y quien la tenía ya no puede, cualquiera libre.
-      if (!slot && !input.staffId) {
+      if (!slot && !input.staffId && !keepStaff) {
         slot = await find({});
         if (slot) candidates = slot.staffIds.length > 0 ? slot.staffIds : [null];
       }
     }
-    if (!slot) return { slot: null, next: null };
+    if (!slot) {
+      if (input.manual) {
+        const why = await explainSlot(input.organizationId, Date.parse(input.startUtc), {
+          ...base,
+          staffId: wanted,
+          allowExcludedStaff: !!wanted,
+          excludeBookingId: booking.id,
+          itemName: "Esta cita",
+          now: input.now,
+          settings,
+          db: tx,
+        });
+        rejection = why?.message ?? null;
+      }
+      return { slot: null, next: null };
+    }
 
+    timeChanged = !input.manual || Date.parse(slot.startUtc) !== booking.scheduledAt.getTime();
     for (const staffId of candidates) {
       try {
         const next = await tx.transaction(async (sp) => {
@@ -525,7 +571,7 @@ export async function rescheduleBooking(input: {
             .set({
               scheduledAt: new Date(slot.startUtc),
               ...(booking.kind === "session" && { staffId }),
-              confirmedAt: null,
+              ...(timeChanged && { confirmedAt: null }),
               // Mejora 1: la hora nueva ya se validó libre (también de lo ocupado en Google).
               googleConflictStart: null,
               googleConflictEnd: null,
@@ -545,7 +591,7 @@ export async function rescheduleBooking(input: {
   });
 
   if (!outcome.slot) {
-    throw new BookingError("slot_taken", "Ese horario ya no está disponible");
+    throw new BookingError("slot_taken", rejection ?? "Ese horario ya no está disponible");
   }
   if (!outcome.next) {
     throw new BookingError("slot_taken", "Ese horario acaba de ocuparse");
@@ -556,13 +602,15 @@ export async function rescheduleBooking(input: {
   // Mover la reunión en el proveedor conserva el enlace: es la MISMA reunión,
   // en otra hora. Un fallo aquí no deshace nada — el enlace anterior sigue
   // sirviendo en la práctica.
-  await withConnector(next, settings, async (conn, externalRef) => {
-    await conn.updateMeeting(externalRef, {
-      startUtc: slot.startUtc,
-      durationMinutes: next.durationMinutes,
-      timezone: settings.timezone,
+  if (timeChanged) {
+    await withConnector(next, settings, async (conn, externalRef) => {
+      await conn.updateMeeting(externalRef, {
+        startUtc: slot.startUtc,
+        durationMinutes: next.durationMinutes,
+        timezone: settings.timezone,
+      });
     });
-  });
+  }
   await requestCalendarSync(input.organizationId, next.id);
 
   publish(input.organizationId, {
@@ -572,7 +620,7 @@ export async function rescheduleBooking(input: {
 
   // Automatizaciones: lo pendiente estaba anclado a la hora vieja; se cancela y el flujo se rearma con la
   // hora nueva. Nunca lanza.
-  if (next.kind === "session") {
+  if (next.kind === "session" && timeChanged) {
     await onBookingRescheduled({
       organizationId: input.organizationId,
       bookingId: next.id,
@@ -761,6 +809,20 @@ export async function cancelBooking(input: {
   const booking = await getOwnBooking(input.organizationId, input.bookingId);
   assertNotExternal(booking);
   if (booking.status === "cancelada") return;
+  // Una cita ya atendida o cobrada es historial (y su venta sigue en Caja): no se cancela.
+  if (booking.kind === "session") {
+    if (booking.status === "realizada") {
+      throw new BookingError("not_allowed", "Esta cita ya se realizó: no se puede cancelar.");
+    }
+    const [sale] = await db
+      .select({ id: schema.serviceSale.id })
+      .from(schema.serviceSale)
+      .where(
+        scoped(schema.serviceSale.organizationId, input.organizationId, eq(schema.serviceSale.bookingId, booking.id))
+      )
+      .limit(1);
+    if (sale) throw new BookingError("not_allowed", "Esta cita ya está cobrada: no se puede cancelar.");
+  }
 
   await db
     .update(schema.booking)

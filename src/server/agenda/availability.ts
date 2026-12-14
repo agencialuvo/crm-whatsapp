@@ -397,13 +397,14 @@ export async function computeBookableSlots(organizationId: string, opts?: Availa
 
 /**
  * Las horas para MOVER una cita desde el panel: con su duración y su servicio reales, sin que ella misma estorbe y
- * sin re-ofrecer su hora actual. Valen las de cualquiera libre y las de quien ya la atiende (aunque haya dejado de
- * recibir citas), igual que valida `rescheduleBooking`. `null` = la cita no existe en este negocio.
+ * sin re-ofrecer su hora actual. Si la atiende alguien activo, solo valen SUS horas (mover no le cambia el
+ * profesional; aunque haya dejado de recibir citas); si no, las de cualquiera libre. Es del equipo, así que no
+ * aplica el aviso mínimo. Igual que valida `rescheduleBooking`. `null` = la cita no existe en este negocio.
  */
 export async function computeRescheduleSlots(
   organizationId: string,
   bookingId: string,
-  opts?: Pick<AvailabilityOpts, "fromISO" | "toISO" | "settings" | "now">
+  opts?: Pick<AvailabilityOpts, "fromISO" | "toISO" | "settings" | "now" | "anyTime">
 ): Promise<AvailableSlot[] | null> {
   const [booking] = await getDb()
     .select({
@@ -417,22 +418,20 @@ export async function computeRescheduleSlots(
     .where(scoped(schema.booking.organizationId, organizationId, eq(schema.booking.id, bookingId)))
     .limit(1);
   if (!booking) return null;
-  const base: AvailabilityOpts = {
+  const settings = opts?.settings ?? (await getSettings(organizationId));
+  const own =
+    booking.staffId && (await isActiveStaff(getDb(), organizationId, booking.staffId)) ? booking.staffId : null;
+  const slots = await computeAvailability(organizationId, {
     ...opts,
+    settings: { ...settings, minNoticeHours: 0 },
     durationMinutes: booking.durationMinutes,
     serviceId: booking.serviceId,
     comboId: booking.comboId,
     excludeBookingId: bookingId,
-  };
-  const lists = await Promise.all([
-    computeAvailability(organizationId, base),
-    ...(booking.staffId
-      ? [computeAvailability(organizationId, { ...base, staffId: booking.staffId, allowExcludedStaff: true })]
-      : []),
-  ]);
-  const byStart = new Map(lists.flat().map((s) => [s.startUtc, s]));
-  byStart.delete(booking.scheduledAt.toISOString());
-  return [...byStart.values()].sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc));
+    ...(own && { staffId: own, allowExcludedStaff: true }),
+  });
+  const current = booking.scheduledAt.toISOString();
+  return slots.filter((s) => s.startUtc !== current);
 }
 
 export async function computeAvailability(
@@ -567,6 +566,76 @@ export async function findSlot(
   };
 }
 
+/** ¿Existe en este negocio y está activo? */
+export async function isActiveStaff(db: Reader, organizationId: string, staffId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: schema.staff.id })
+    .from(schema.staff)
+    .where(
+      scoped(schema.staff.organizationId, organizationId, eq(schema.staff.id, staffId), eq(schema.staff.active, true))
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
+/** Un profesional activo y, si no puede atender ESA cita, por qué (`rejection: null` = puede). */
+export type StaffEligibility = { id: string; rejection: SlotRejection | null };
+
+/**
+ * Quién del equipo puede quedarse con una cita que YA existe (reasignarla), con las mismas reglas que al crearla:
+ * horario del negocio, bloqueos, servicio, turno y día libre, Google Calendar, otras citas, cupos y respiro. La
+ * propia cita no se estorba. A mano vale también quien tiene «Recibe citas» apagado. El aviso mínimo lo quita
+ * quien llama (es del cliente, no del equipo).
+ */
+export async function staffEligibility(
+  organizationId: string,
+  input: {
+    bookingId: string;
+    startMs: number;
+    durationMinutes: number;
+    serviceId: string | null;
+    comboId: string | null;
+    itemName: string;
+    settings: CalendarSettings;
+    now?: Date;
+    db?: Reader;
+  }
+): Promise<StaffEligibility[]> {
+  const db = input.db ?? getDb();
+  const tz = input.settings.timezone;
+  const day = todayInTz(new Date(input.startMs), tz);
+  const from = addDaysISO(day, -1);
+  const to = addDaysISO(day, 1);
+  const snapshot = await loadSnapshot(db, organizationId, {
+    fromUtc: zonedWallClockToUtc(from, "00:00", tz) ?? new Date(0),
+    toUtc: zonedWallClockToUtc(addDaysISO(to, 1), "00:00", tz) ?? new Date(input.startMs + 86_400_000 * 2),
+    target: { serviceId: input.serviceId, comboId: input.comboId },
+  });
+  const names = await db
+    .select({ id: schema.staff.id, name: schema.staff.name })
+    .from(schema.staff)
+    .where(scoped(schema.staff.organizationId, organizationId));
+  const staffNames = new Map(names.map((n) => [n.id, n.name]));
+  const open = openIntervals(input.settings, from, to);
+  return snapshot.members.map((m) => ({
+    id: m.id,
+    rejection: diagnoseSlot({
+      startMs: input.startMs,
+      durationMinutes: input.durationMinutes,
+      open,
+      snapshot,
+      target: { staffId: m.id, allowExcludedStaff: true },
+      excludeBookingId: input.bookingId,
+      now: input.now ?? new Date(),
+      minNoticeHours: input.settings.minNoticeHours,
+      bufferMinutes: input.settings.bufferMinutes,
+      timezone: tz,
+      itemName: input.itemName,
+      staffNames,
+    }),
+  }));
+}
+
 /**
  * Los profesionales que reciben citas (activos y con «Recibe citas»), para decirle al agente a quién puede
  * nombrar. Vacío = sin equipo: la cita no lleva profesional.
@@ -624,7 +693,7 @@ export function diagnoseSlot(input: {
   if (endMs > containing.endMs) {
     return {
       code: "slot_too_short",
-      message: `${what} dura ${input.durationMinutes} min y no cabe: el negocio cierra a las ${format12h(new Date(containing.endMs), tz)}. Elige una hora más temprana.`,
+      message: `${what} dura ${input.durationMinutes} min y no cabe: el negocio cierra a las ${format12h(new Date(containing.endMs), tz).replace(/\.$/, "")}. Elige una hora más temprana.`,
     };
   }
   if (snapshot.blocks.some((b) => b.startMs < endMs && startMs < b.endMs)) {

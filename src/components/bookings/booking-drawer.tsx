@@ -14,6 +14,8 @@ import {
 } from "@/lib/time/calendar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { parseTimeInput } from "@/lib/salon/board-layout";
 import { cn } from "@/lib/utils";
 import {
   bookingTitle,
@@ -57,11 +59,13 @@ export function BookingDrawer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rescheduling, setRescheduling] = useState(false);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   // Otra cita, otro panel: ni el error ni el selector de horarios se heredan.
   useEffect(() => {
     setError(null);
     setRescheduling(false);
+    setConfirmingCancel(false);
   }, [b.id]);
 
   // Escape cierra: el mismo gesto que el cajón del Pipeline.
@@ -311,7 +315,28 @@ export function BookingDrawer({
           )}
         </div>
 
-        {active && (
+        {active && confirmingCancel && (
+          <footer className="space-y-3 border-t p-4">
+            <p className="text-sm font-medium">
+              {isSession ? "¿Cancelar esta cita? Su horario queda libre." : "¿Quitar este bloqueo?"}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => setConfirmingCancel(false)}>
+                Volver
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={busy}
+                onClick={() => void run({ action: "cancel" }).then(() => setConfirmingCancel(false))}
+              >
+                {isSession ? "Sí, cancelar la cita" : "Sí, quitarlo"}
+              </Button>
+            </div>
+          </footer>
+        )}
+
+        {active && !confirmingCancel && (
           <footer className="flex flex-wrap gap-2 border-t p-4">
             <Button
               size="sm"
@@ -360,7 +385,10 @@ export function BookingDrawer({
               variant="ghost"
               disabled={busy}
               className="text-danger-text"
-              onClick={() => void run({ action: "cancel" })}
+              onClick={() => {
+                setRescheduling(false);
+                setConfirmingCancel(true);
+              }}
             >
               {isSession ? "Cancelar cita" : "Quitar bloqueo"}
             </Button>
@@ -378,7 +406,7 @@ export function BookingDrawer({
  * agendaba la IA) recalculaba la disponibilidad de toda la ventana aunque
  * nadie estuviera reprogramando.
  */
-function Reschedule({
+export function Reschedule({
   bookingId,
   today,
   busy,
@@ -394,15 +422,19 @@ function Reschedule({
   const [slots, setSlots] = useState<DaySlot[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [day, setDay] = useState<string | null>(null);
+  // La hora tocada: no se mueve nada hasta confirmarla.
+  const [pending, setPending] = useState<DaySlot | null>(null);
+  // Todas las horas del día elegido (cada 5 min) y lo que se escribe para buscarlas.
+  const [exact, setExact] = useState<{ day: string; slots: DaySlot[] } | null>(null);
+  const [typed, setTyped] = useState("");
+  const url = `/api/calendar/availability?bookingId=${encodeURIComponent(bookingId)}`;
 
   useEffect(() => {
     // Cerrar el panel (o cambiar de cita) cancela la consulta en vuelo.
     const abort = new AbortController();
     let alive = true;
     void (async () => {
-      const res = await fetch(`/api/calendar/availability?bookingId=${encodeURIComponent(bookingId)}`, {
-        signal: abort.signal,
-      }).catch(() => null);
+      const res = await fetch(url, { signal: abort.signal }).catch(() => null);
       if (!alive) return;
       if (!res?.ok) {
         setFailed(true);
@@ -416,11 +448,27 @@ function Reschedule({
       alive = false;
       abort.abort();
     };
-  }, [bookingId]);
+  }, [url]);
 
   const days = useMemo(() => groupSlotsByDay(slots ?? []), [slots]);
   const selected = day ?? days[0]?.[0] ?? null;
-  const times = days.find(([d]) => d === selected)?.[1] ?? [];
+
+  useEffect(() => {
+    if (!selected) return;
+    const abort = new AbortController();
+    void fetch(`${url}&from=${selected}&to=${selected}&anyTime=1`, { signal: abort.signal })
+      .then((res) => (res.ok ? (res.json() as Promise<{ slots: DaySlot[] }>) : null))
+      .then((data) => data && setExact({ day: selected, slots: data.slots }))
+      .catch(() => null);
+    return () => abort.abort();
+  }, [url, selected]);
+
+  // Mientras llegan todas (o si fallan) se muestran las horas ya conocidas de ese día.
+  const all = exact && exact.day === selected ? exact.slots : (days.find(([d]) => d === selected)?.[1] ?? []);
+  const wanted = parseTimeInput(typed);
+  const times = typed.trim()
+    ? all.filter((s) => wanted.includes(parseTimeInput(s.time)[0] ?? -1))
+    : all;
 
   return (
     <section className="space-y-3 border-b p-4" aria-label="Mover a">
@@ -444,10 +492,27 @@ function Reschedule({
         </p>
       )}
 
-      {days.length > 0 && (
+      {pending && (
+        <div className="space-y-3 rounded-sm bg-subtle p-3">
+          <p className="text-sm">
+            ¿Mover la cita al <span className="font-semibold">{longDayLabel(pending.dayIso)}</span> a las{" "}
+            <span className="font-semibold">{pending.time}</span>?
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => setPending(null)}>
+              Elegir otra hora
+            </Button>
+            <Button size="sm" disabled={busy} onClick={() => onPick(pending.startUtc)}>
+              {busy ? "Moviendo…" : "Sí, mover"}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {!pending && days.length > 0 && (
         <>
           <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="group" aria-label="Días con huecos">
-            {days.map(([d, list]) => {
+            {days.map(([d]) => {
               const h = dayHeading(d);
               const prefix = d === today ? "Hoy" : d === addDaysISO(today, 1) ? "Mañana" : h.weekday;
               return (
@@ -466,19 +531,32 @@ function Reschedule({
                   <span className="text-sm font-semibold tabular-nums">
                     {h.day} {h.month}
                   </span>
-                  <span className="text-[10.5px] text-text-3">{list.length} libres</span>
                 </button>
               );
             })}
           </div>
-          <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Horarios libres">
+          <Input
+            aria-label="Escribir la hora"
+            placeholder="Escribe una hora (ej. 1045)"
+            value={typed}
+            maxLength={12}
+            onChange={(e) => setTyped(e.target.value)}
+          />
+          {typed.trim() && times.length === 0 && (
+            <p className="text-sm text-text-3">A esa hora no cabe. Se puede cada 5 min, en las horas de la lista.</p>
+          )}
+          <div
+            className="grid max-h-56 grid-cols-3 gap-1.5 overflow-y-auto"
+            role="group"
+            aria-label="Horarios libres"
+          >
             {times.map((s) => (
               <button
                 key={s.startUtc}
                 type="button"
                 data-start={s.startUtc}
                 disabled={busy}
-                onClick={() => onPick(s.startUtc)}
+                onClick={() => setPending(s)}
                 className="rounded-md border px-1 py-1.5 font-mono text-[12.5px] transition-colors hover:border-brand hover:bg-brand-tint hover:text-brand-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-soft disabled:opacity-50"
               >
                 {s.time}

@@ -261,6 +261,8 @@ export type BoardDto = {
   date: string;
   timezone: string;
   slotMinutes: number;
+  /** Respiro entre citas: a qué distancia del final de una se pega la siguiente. */
+  bufferMinutes: number;
   /** El negocio abre este día. */
   open: boolean;
   /** Profesionales activos; `acceptsBookings` apagado = no suma cupos (se le puede asignar a mano). */

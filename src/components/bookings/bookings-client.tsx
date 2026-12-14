@@ -24,6 +24,7 @@ import {
   workingBands,
   type CalendarView,
   type DateRange,
+  longDayLabel,
 } from "@/lib/time/calendar";
 import { addDaysISO, dayIsoInTz } from "@/lib/time/slots";
 import type { WeeklyHours } from "@/server/agenda/settings";
@@ -31,7 +32,8 @@ import { cn } from "@/lib/utils";
 import { AgendaList } from "./agenda-list";
 import { BlockDialog } from "./block-dialog";
 import { BookingDrawer, type ActResult } from "./booking-drawer";
-import type { Booking } from "./booking-look";
+import { MoveConfirm, type MoveProposal } from "./move-confirm";
+import { bookingTitle, type Booking } from "./booking-look";
 import { bookingMatches, useCitasQuery } from "@/components/negocio/citas-tabs";
 import { CalendarToolbar } from "./calendar-toolbar";
 import { MonthGrid } from "./month-grid";
@@ -111,6 +113,8 @@ export function BookingsClient({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<Booking | null>(null);
   const [blockDraft, setBlockDraft] = useState<{ day: string; time: string } | null>(null);
+  // Una cita soltada en otra hora, a la espera de confirmación.
+  const [move, setMove] = useState<MoveProposal | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [now, setNow] = useState<number | null>(null);
   const seq = useRef(0);
@@ -413,6 +417,14 @@ export function BookingsClient({
                 onSelect={select}
                 onEmptySlot={(day, time) => openBlock(day, time)}
                 onOpenDay={openDay}
+                onMove={(b, startUtc, day, time) =>
+                  setMove({
+                    bookingId: b.id,
+                    startUtc,
+                    title: `Mover a las ${time}`,
+                    detail: `${bookingTitle(b)} · ${longDayLabel(day)}`,
+                  })
+                }
               />
             ) : view === "mes" ? (
               <MonthGrid
@@ -450,6 +462,17 @@ export function BookingsClient({
           />
         )}
       </div>
+
+      {move && (
+        <MoveConfirm
+          move={move}
+          onClose={() => setMove(null)}
+          onMoved={() => {
+            setMove(null);
+            void reload();
+          }}
+        />
+      )}
 
       {blockDraft && (
         <BlockDialog

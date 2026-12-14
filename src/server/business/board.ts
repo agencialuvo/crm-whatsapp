@@ -18,8 +18,8 @@ import {
   type WeekdayKey,
 } from "@/lib/time/slots";
 import { shiftCovers, type StaffShift } from "@/lib/agenda/capacity";
-import { explainSlot, openIntervals } from "@/server/agenda/availability";
-import { BookingError, createSessionBooking } from "@/server/agenda/service";
+import { explainSlot, openIntervals, staffEligibility } from "@/server/agenda/availability";
+import { BookingError, createSessionBooking, lockAgenda } from "@/server/agenda/service";
 import { getSettings } from "@/server/agenda/settings";
 import { SalonError, isPgError, UNIQUE_VIOLATION } from "@/server/business/http";
 import { publish } from "@/server/events/bus";
@@ -309,6 +309,7 @@ export async function getBoard(
     date,
     timezone: tz,
     slotMinutes: settings.slotMinutes,
+    bufferMinutes: settings.bufferMinutes,
     open,
     chairs: members,
     slots,
@@ -317,28 +318,25 @@ export async function getBoard(
   };
 }
 
-/**
- * Asigna (o quita, con `null`) el profesional de una cita.
- *
- * La base impide que un mismo profesional tenga dos citas activas a la misma
- * hora (índice único por instante y silla): ese choque llega como 23505 y se
- * traduce a un 409 con el nombre de quien ya está ocupado.
- */
-export async function assignBookingStaff(
-  organizationId: string,
-  bookingId: string,
-  staffId: string | null
-): Promise<void> {
-  const db = getDb();
-
-  const [bk] = await db
+/** La cita que se va a reasignar, con el nombre de su servicio u oferta para los mensajes. */
+async function assignableBooking(organizationId: string, bookingId: string) {
+  const [bk] = await getDb()
     .select({
       id: schema.booking.id,
       kind: schema.booking.kind,
       status: schema.booking.status,
       isTest: schema.booking.isTest,
+      scheduledAt: schema.booking.scheduledAt,
+      durationMinutes: schema.booking.durationMinutes,
+      serviceId: schema.booking.serviceId,
+      comboId: schema.booking.comboId,
+      staffId: schema.booking.staffId,
+      serviceName: serviceNameSql(),
+      comboName: schema.combo.name,
     })
     .from(schema.booking)
+    .leftJoin(schema.service, eq(schema.booking.serviceId, schema.service.id))
+    .leftJoin(schema.combo, eq(schema.booking.comboId, schema.combo.id))
     .where(
       scoped(schema.booking.organizationId, organizationId, eq(schema.booking.id, bookingId))
     )
@@ -347,6 +345,63 @@ export async function assignBookingStaff(
   if (bk.kind !== "session" || bk.isTest || !["agendada", "realizada"].includes(bk.status)) {
     throw new SalonError("not_assignable", 409, "Esa cita no admite un profesional.");
   }
+  return bk;
+}
+
+/**
+ * Solo las citas que todavía vienen se validan contra la agenda. En las pasadas o realizadas, cambiar quién
+ * atendió es corregir el registro.
+ */
+const needsValidation = (bk: { status: string; scheduledAt: Date }, now: Date): boolean =>
+  bk.status === "agendada" && bk.scheduledAt.getTime() > now.getTime();
+
+async function eligibilityFor(
+  organizationId: string,
+  bk: Awaited<ReturnType<typeof assignableBooking>>,
+  db?: Parameters<typeof staffEligibility>[1]["db"]
+) {
+  const settings = await getSettings(organizationId);
+  return staffEligibility(organizationId, {
+    bookingId: bk.id,
+    startMs: bk.scheduledAt.getTime(),
+    durationMinutes: bk.durationMinutes,
+    serviceId: bk.serviceId,
+    comboId: bk.comboId,
+    itemName: bk.comboName ?? bk.serviceName ?? "Esta cita",
+    settings: { ...settings, minNoticeHours: 0 },
+    db,
+  });
+}
+
+/**
+ * A quién se le puede dar una cita. `validated: false` = es pasada o realizada y vale cualquiera; si no, cada
+ * profesional activo con el motivo por el que no puede (o `null`).
+ */
+export async function getBookingStaffOptions(
+  organizationId: string,
+  bookingId: string,
+  now: Date = new Date()
+): Promise<{ validated: boolean; options: { id: string; reason: string | null }[] }> {
+  const bk = await assignableBooking(organizationId, bookingId);
+  if (!needsValidation(bk, now)) return { validated: false, options: [] };
+  const list = await eligibilityFor(organizationId, bk);
+  return { validated: true, options: list.map((e) => ({ id: e.id, reason: e.rejection?.message ?? null })) };
+}
+
+/**
+ * Asigna (o quita, con `null`) el profesional de una cita.
+ *
+ * En una cita que todavía viene, la persona tiene que poder atenderla (las reglas de crear una cita), y se
+ * comprueba bajo el candado de la agenda. La base además impide dos citas activas de un profesional en el mismo
+ * instante (índice único): ese choque llega como 23505 y se traduce a un 409.
+ */
+export async function assignBookingStaff(
+  organizationId: string,
+  bookingId: string,
+  staffId: string | null
+): Promise<void> {
+  const db = getDb();
+  const bk = await assignableBooking(organizationId, bookingId);
 
   let staffName = "";
   if (staffId) {
@@ -362,13 +417,23 @@ export async function assignBookingStaff(
     staffName = member.name;
   }
 
-  try {
-    await db
+  const save = (conn: Pick<typeof db, "update">) =>
+    conn
       .update(schema.booking)
       .set({ staffId, updatedAt: new Date() })
       .where(
         scoped(schema.booking.organizationId, organizationId, eq(schema.booking.id, bookingId))
       );
+
+  try {
+    if (staffId && staffId !== bk.staffId && needsValidation(bk, new Date())) {
+      await db.transaction(async (tx) => {
+        await lockAgenda(tx, organizationId);
+        const mine = (await eligibilityFor(organizationId, bk, tx)).find((e) => e.id === staffId);
+        if (mine?.rejection) throw new SalonError(mine.rejection.code, 409, mine.rejection.message);
+        await save(tx);
+      });
+    } else await save(db);
   } catch (err) {
     if (isPgError(err, UNIQUE_VIOLATION)) {
       throw new SalonError(
@@ -472,7 +537,8 @@ export async function createBoardBooking(
       )[0];
   if (!item) throw new SalonError("item_not_found", 404, "El servicio u oferta no existe o está inactivo.");
 
-  const settings = await getSettings(organizationId);
+  // Agendar a mano se salta el aviso mínimo (es para el cliente); todo lo demás se respeta.
+  const settings = { ...(await getSettings(organizationId)), minNoticeHours: 0 };
   // Sin duración definida, la cita ocupa la duración por defecto de la agenda.
   const durationMinutes = item.durationMinutes ?? settings.slotMinutes;
 

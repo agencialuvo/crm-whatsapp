@@ -1,8 +1,8 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { BadgeCheck, Bot, CalendarOff, CalendarX2, ChevronLeft, ChevronRight, Plus, RefreshCw } from "lucide-react";
+import { CalendarOff, ChevronLeft, ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -13,21 +13,18 @@ import { NewBookingDialog } from "@/components/negocio/new-booking-dialog";
 import { SaleDialog } from "@/components/negocio/sale-dialog";
 import { StatCard } from "@/components/results/stat-card";
 import { useEvents } from "@/components/use-events";
+import { Reschedule } from "@/components/bookings/booking-drawer";
+import { MoveConfirm, type MoveProposal } from "@/components/bookings/move-confirm";
+import { BoardGrid, BoardQueryContext } from "@/components/negocio/board-grid";
 import { durationLabel, money } from "@/lib/salon/format";
 import { loyaltyNotice } from "@/lib/loyalty";
-import type { BoardBooking, BoardDto, BoardSlot, RegisteredSaleDto } from "@/lib/salon/types";
+import type { BoardBooking, BoardDto, RegisteredSaleDto } from "@/lib/salon/types";
 import { longDayLabel } from "@/lib/time/calendar";
-import { addDaysISO, format12h, overlaps, timeInTz } from "@/lib/time/slots";
+import { addDaysISO, dayIsoInTz, format12h, timeInTz } from "@/lib/time/slots";
 import { cn } from "@/lib/utils";
 import { SearchSelect } from "@/components/ui/search-select";
 import { PAGE_CONTAINER } from "@/lib/page-container";
 import { bookingMatches, useCitasQuery } from "@/components/negocio/citas-tabs";
-
-/**
- * El buscador de Citas en la vista por equipo: las citas que NO coinciden se atenúan en vez de ocultarse
- * (ocultarlas haría ver su hueco como un cupo libre). `null` = sin búsqueda.
- */
-const BoardQueryContext = createContext<string | null>(null);
 
 /** La agenda se refresca sola cada minuto aunque no llegue ningún evento. */
 const POLL_MS = 60_000;
@@ -35,7 +32,7 @@ const POLL_MS = 60_000;
 /**
  * Módulo SALON — la agenda por sillas de un día.
  *
- * Filas = franjas del motor de disponibilidad; columnas = cada profesional
+ * Eje vertical = tiempo real (`BoardGrid`); columnas = cada profesional
  * («silla») más las citas aún sin asignar. Cada celda dice si la silla está
  * libre, atendiendo a alguien o fuera de turno, y la última columna cuántos
  * cupos quedan en la franja.
@@ -77,6 +74,8 @@ export function BoardClient({
     openNewOnLoad ? {} : null
   );
   const [notice, setNotice] = useState<string | null>(null);
+  // Una cita soltada en otro sitio, a la espera de confirmación.
+  const [move, setMove] = useState<MoveProposal | null>(null);
   const ctrlRef = useRef<AbortController | null>(null);
   const dateRef = useRef(date);
   dateRef.current = date;
@@ -143,19 +142,6 @@ export function BoardClient({
     [sessions, board]
   );
   const showUnassigned = !!board && (unassigned.length > 0 || board.chairs.length === 0);
-
-  // Los bloqueos del negocio (sin profesional); los de un profesional (su Google Calendar) van en su silla.
-  const blocks = useMemo(() => board?.bookings.filter((b) => b.kind === "block" && !b.staffId) ?? [], [board]);
-
-  // Qué pinta cada columna en cada franja (las citas largas abarcan varias).
-  const plans = useMemo(() => {
-    const byChair = new Map<string, ReturnType<typeof planColumn>>();
-    if (!board) return { byChair, unassigned: planColumn([], []) };
-    for (const c of board.chairs) {
-      byChair.set(c.id, planColumn(board.slots, sessions.filter((b) => b.staffId === c.id)));
-    }
-    return { byChair, unassigned: planColumn(board.slots, unassigned) };
-  }, [board, sessions, unassigned]);
 
   const stats = useMemo(() => {
     if (!board) return null;
@@ -334,48 +320,24 @@ export function BoardClient({
                 />
               </div>
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-border-strong bg-card shadow-sm">
-                <table className="w-full min-w-[640px] border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b bg-subtle text-left text-xs font-semibold text-text-2">
-                      <th scope="col" className="sticky left-0 z-10 w-16 bg-subtle px-3 py-2.5">
-                        Hora
-                      </th>
-                      {board.chairs.map((c) => (
-                        <th key={c.id} scope="col" className="min-w-36 border-l px-3 py-2.5">
-                          {c.name}
-                        </th>
-                      ))}
-                      {showUnassigned && (
-                        <th scope="col" className="min-w-36 border-l px-3 py-2.5 text-text-3">
-                          Sin asignar
-                        </th>
-                      )}
-                      <th scope="col" className="w-24 border-l px-3 py-2.5 text-right">
-                        Cupos
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {board.slots.map((slot, rowIndex) => (
-                      <SlotRow
-                        key={slot.startUtc}
-                        slot={slot}
-                        rowIndex={rowIndex}
-                        chairs={board.chairs}
-                        plans={plans.byChair}
-                        unassignedPlan={plans.unassigned}
-                        blocks={blocks}
-                        showUnassigned={showUnassigned}
-                        isNow={stats?.current?.startUtc === slot.startUtc}
-                        timezone={board.timezone}
-                        onOpen={setSelectedId}
-                        onBook={(startUtc, staffId) => setNewBooking({ startUtc, staffId })}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <BoardGrid
+                board={board}
+                unassigned={unassigned}
+                showUnassigned={showUnassigned}
+                onOpen={setSelectedId}
+                onBook={(startUtc, staffId) => setNewBooking({ startUtc, staffId })}
+                onMove={(booking, startUtc, staffId, staffName) =>
+                  setMove({
+                    bookingId: booking.id,
+                    startUtc,
+                    staffId,
+                    title: `Mover a las ${timeInTz(startUtc, board.timezone)}${staffName ? ` con ${staffName}` : ""}`,
+                    detail: `${booking.contact?.name ?? "Cita sin nombre"} · hoy está a las ${booking.time}${
+                      staffName || board.chairs.length === 0 ? "" : " · se asigna a quien esté libre"
+                    }`,
+                  })
+                }
+              />
             )}
 
             <Legend />
@@ -384,8 +346,17 @@ export function BoardClient({
 
         {selected && selected.kind === "session" && board && (
           <BookingPanel
+            key={selected.id}
             booking={selected}
             chairs={board.chairs}
+            today={today}
+            onMoved={(startUtc) => {
+              setSelectedId(null);
+              const day = dayIsoInTz(new Date(startUtc), board.timezone);
+              setNotice(`Cita movida: ${longDayLabel(day)} a las ${timeInTz(startUtc, board.timezone)}.`);
+              if (day === date) refresh();
+              else setDate(day);
+            }}
             onClose={() => setSelectedId(null)}
             onChanged={() => {
               setSelectedId(null);
@@ -410,6 +381,18 @@ export function BoardClient({
           />
         )}
 
+        {move && board && (
+          <MoveConfirm
+            move={move}
+            onClose={() => setMove(null)}
+            onMoved={() => {
+              setNotice(`${move.title.replace("Mover", "Cita movida")}.`);
+              setMove(null);
+              refresh();
+            }}
+          />
+        )}
+
         {chargeFor && (
           <SaleDialog
             currency={currency}
@@ -429,280 +412,9 @@ export function BoardClient({
   );
 }
 
-/* ------------------------------ una franja ------------------------------ */
-
-/** Lo que una columna (un profesional o «sin asignar») pinta por franja. */
-type ColumnPlan = {
-  /** Franja → la celda que EMPIEZA ahí: sus citas y cuántas franjas abarca. */
-  starts: Map<number, { bookings: BoardBooking[]; span: number }>;
-  /** Franjas que ya cubre una celda de más arriba (no se pintan). */
-  covered: Set<number>;
-};
-
-/**
- * Reparte las citas de una columna entre las franjas. Las que comparten alguna franja (una termina 9:40 y la otra
- * empieza 9:40, o datos encimados) van juntas, apiladas en UNA celda que abarca las franjas de todas: así ninguna
- * queda tapada por la altura de otra.
- */
-function planColumn(slots: BoardSlot[], bookings: BoardBooking[]): ColumnPlan {
-  const ranged = bookings
-    .map((booking) => {
-      const rows = slots.flatMap((s, i) => (overlaps(s.startUtc, s.endUtc, booking.startUtc, booking.endUtc) ? [i] : []));
-      return { booking, first: rows[0] ?? -1, last: rows[rows.length - 1] ?? -1 };
-    })
-    .filter((r) => r.first >= 0)
-    .sort((a, b) => a.first - b.first || Date.parse(a.booking.startUtc) - Date.parse(b.booking.startUtc));
-
-  const cells: { first: number; last: number; bookings: BoardBooking[] }[] = [];
-  for (const r of ranged) {
-    const open = cells[cells.length - 1];
-    if (open && r.first <= open.last) {
-      open.bookings.push(r.booking);
-      open.last = Math.max(open.last, r.last);
-    } else cells.push({ first: r.first, last: r.last, bookings: [r.booking] });
-  }
-
-  const starts: ColumnPlan["starts"] = new Map();
-  const covered = new Set<number>();
-  for (const c of cells) {
-    starts.set(c.first, { bookings: c.bookings, span: c.last - c.first + 1 });
-    for (let i = c.first + 1; i <= c.last; i++) covered.add(i);
-  }
-  return { starts, covered };
-}
-
-function SlotRow({
-  slot,
-  rowIndex,
-  chairs,
-  plans,
-  unassignedPlan,
-  blocks,
-  showUnassigned,
-  isNow,
-  timezone,
-  onOpen,
-  onBook,
-}: {
-  slot: BoardSlot;
-  rowIndex: number;
-  chairs: BoardDto["chairs"];
-  plans: Map<string, ColumnPlan>;
-  unassignedPlan: ColumnPlan;
-  blocks: BoardBooking[];
-  showUnassigned: boolean;
-  isNow: boolean;
-  timezone: string;
-  onOpen: (id: string) => void;
-  onBook: (startUtc: string, staffId: string) => void;
-}) {
-  const blockHere = blocks.find((b) => overlaps(slot.startUtc, slot.endUtc, b.startUtc, b.endUtc));
-  const loose = unassignedPlan.starts.get(rowIndex);
-
-  return (
-    <tr
-      className={cn("border-b last:border-0", slot.past && "opacity-60", isNow && "bg-brand-tint")}
-      aria-current={isNow ? "time" : undefined}
-    >
-      <th
-        scope="row"
-        className={cn(
-          "sticky left-0 z-10 px-3 py-2 text-left align-top font-mono text-xs font-medium tabular-nums",
-          isNow ? "bg-brand-tint text-brand-text" : "bg-card text-text-2"
-        )}
-      >
-        {slot.time}
-      </th>
-
-      {chairs.map((chair) => {
-        const plan = plans.get(chair.id);
-        if (plan?.covered.has(rowIndex)) return null;
-        const cell = plan?.starts.get(rowIndex);
-        const offShift = !slot.workingStaffIds.includes(chair.id);
-        // Mejora 3: ocupado en su Google Calendar (solo él; las demás sillas siguen libres).
-        const googleBusy = slot.busyStaffIds?.includes(chair.id) ?? false;
-        const span = cell?.span ?? 1;
-        return (
-          <td
-            key={chair.id}
-            rowSpan={span}
-            className={cn(
-              "border-l px-2 py-1.5 align-top",
-              span > 1 && "h-px",
-              !cell && (slot.blocked || slot.outside || offShift || googleBusy) && "booking-hatch"
-            )}
-          >
-            {cell ? (
-              <CellBookings cell={cell} timezone={timezone} onOpen={onOpen} />
-            ) : slot.blocked ? (
-              <span className="text-xs text-text-3">Bloqueado</span>
-            ) : slot.outside ? (
-              <span className="text-xs text-text-3">Fuera de horario</span>
-            ) : googleBusy && !offShift ? (
-              <span className="text-xs text-text-3" title={`${chair.name} está ocupado en su Google Calendar`}>
-                Ocupado en Google
-              </span>
-            ) : offShift ? (
-              <span className="text-xs text-text-3">Fuera de turno</span>
-            ) : (
-              <FreeCell
-                past={slot.past}
-                canBook={slot.free > 0}
-                label={`Agendar a las ${slot.time} con ${chair.name}`}
-                onBook={() => onBook(slot.startUtc, chair.id)}
-              />
-            )}
-          </td>
-        );
-      })}
-
-      {showUnassigned &&
-        (unassignedPlan.covered.has(rowIndex) ? null : (
-          <td
-            rowSpan={loose?.span ?? 1}
-            className={cn("border-l px-2 py-1.5 align-top", (loose?.span ?? 1) > 1 && "h-px")}
-          >
-            <div className={cn("space-y-1", (loose?.span ?? 1) > 1 && "h-full")}>
-              {loose && <CellBookings cell={loose} timezone={timezone} onOpen={onOpen} />}
-              {blockHere && (
-                <p className="booking-hatch rounded-sm px-2 py-1 text-xs text-text-2">
-                  Bloqueo{blockHere.notes ? `: ${blockHere.notes}` : ""}
-                </p>
-              )}
-            </div>
-          </td>
-        ))}
-
-      <td className="border-l px-3 py-2 text-right align-top">
-        {slot.blocked ? (
-          <Badge variant="secondary">Bloqueado</Badge>
-        ) : slot.outside ? (
-          <Badge variant="secondary">Cerrado</Badge>
-        ) : slot.capacity === 0 ? (
-          <Badge variant="secondary">Sin equipo</Badge>
-        ) : (
-          <Badge variant={slot.free > 0 ? "success" : "destructive"}>
-            {slot.free}/{slot.capacity}
-          </Badge>
-        )}
-      </td>
-    </tr>
-  );
-}
-
-/** Silla libre. Si aún se puede agendar, la celda entera es el atajo a «Agendar cita» con la hora y la silla puestas. */
-function FreeCell({
-  past,
-  canBook,
-  label,
-  onBook,
-}: {
-  past: boolean;
-  canBook: boolean;
-  label: string;
-  onBook: () => void;
-}) {
-  const content = (
-    <>
-      <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full", past ? "bg-text-4" : "bg-success")} />
-      Libre
-    </>
-  );
-  if (past || !canBook) {
-    return (
-      <span className={cn("inline-flex items-center gap-1.5 text-xs", past ? "text-text-4" : "text-success-text")}>
-        {content}
-      </span>
-    );
-  }
-  return (
-    <button
-      type="button"
-      onClick={onBook}
-      aria-label={label}
-      title={label}
-      className="inline-flex w-full items-center gap-1.5 rounded-sm px-1.5 py-1 text-xs text-success-text transition-colors hover:bg-success-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      {content}
-    </button>
-  );
-}
-
-/** Las citas de una celda, apiladas; si la celda abarca varias franjas se reparten su altura. */
-function CellBookings({
-  cell,
-  timezone,
-  onOpen,
-}: {
-  cell: { bookings: BoardBooking[]; span: number };
-  timezone: string;
-  onOpen: (id: string) => void;
-}) {
-  return (
-    <div className={cn("flex flex-col gap-1", cell.span > 1 && "h-full")}>
-      {cell.bookings.map((b) => (
-        <Chip key={b.id} booking={b} fill={cell.span > 1} timezone={timezone} onOpen={onOpen} />
-      ))}
-    </div>
-  );
-}
-
-/** Una cita dentro de una columna: quién, qué y de qué hora a qué hora. */
-function Chip({
-  booking,
-  fill,
-  timezone,
-  onOpen,
-}: {
-  booking: BoardBooking;
-  fill: boolean;
-  timezone: string;
-  onOpen: (id: string) => void;
-}) {
-  const name = booking.contact?.name ?? "Sin nombre";
-  const endTime = timeInTz(booking.endUtc, timezone);
-  const query = useContext(BoardQueryContext);
-  const dimmed = query !== null && !bookingMatches(query, booking);
-
-  return (
-    <button
-      type="button"
-      onClick={() => onOpen(booking.id)}
-      aria-label={`${name}, ${booking.time} a ${endTime}, ${durationLabel(booking.durationMinutes)}${booking.itemName ? `, ${booking.itemName}` : ""}${booking.sold ? ", cobrada" : ""}${booking.googleConflict ? ", choca con tu Google Calendar" : ""}`}
-      className={cn(
-        "flex w-full items-start gap-1.5 rounded-sm border px-2 text-left transition-colors",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        booking.sold || booking.status === "realizada"
-          ? "border-success-soft bg-success-tint text-success-text"
-          : "border-brand-soft bg-brand-tint text-brand-text hover:border-brand",
-        fill && "flex-1",
-        "py-1.5 text-xs",
-        dimmed && "opacity-30"
-      )}
-    >
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-semibold">{name}</span>
-        {booking.itemName && <span className="block truncate text-[11px]">{booking.itemName}</span>}
-        <span className="block text-[11px] opacity-80">
-          {booking.time}–{endTime} · {durationLabel(booking.durationMinutes)}
-        </span>
-      </span>
-      {booking.source === "ai" && <Bot className="h-3.5 w-3.5 shrink-0" aria-label="Agendada por el agente" />}
-      {booking.sold && <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-label="Cobrada" />}
-      {booking.googleConflict && (
-        <CalendarX2 className="h-3.5 w-3.5 shrink-0 text-warning-text" aria-label="Choca con tu Google Calendar" />
-      )}
-    </button>
-  );
-}
-
 function Legend() {
   return (
     <ul className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-text-3" aria-label="Leyenda">
-      <li className="flex items-center gap-1.5">
-        <span aria-hidden className="h-2 w-2 rounded-full bg-success" />
-        Silla libre
-      </li>
       <li className="flex items-center gap-1.5">
         <span aria-hidden className="h-3 w-5 rounded-sm border border-brand-soft bg-brand-tint" />
         Cita agendada
@@ -715,6 +427,7 @@ function Legend() {
         <span aria-hidden className="booking-hatch h-3 w-5 rounded-sm border" />
         Fuera de turno o bloqueado
       </li>
+      <li>Haz clic en un hueco para agendar; arrastra una cita para moverla.</li>
     </ul>
   );
 }
@@ -724,13 +437,18 @@ function Legend() {
 function BookingPanel({
   booking,
   chairs,
+  today,
   onClose,
   onChanged,
+  onMoved,
   onCharge,
 }: {
   booking: BoardBooking;
   chairs: BoardDto["chairs"];
+  today: string;
   onClose: () => void;
+  /** La cita se movió de hora: el tablero salta a su día. */
+  onMoved: (startUtc: string) => void;
   onChanged: () => void;
   onCharge: () => void;
 }) {
@@ -738,6 +456,43 @@ function BookingPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dirty = staffId !== (booking.staffId ?? "");
+  const [mode, setMode] = useState<"detail" | "reschedule" | "cancel">("detail");
+  // Quién puede quedarse con la cita. `null` mientras llega; vacío = no se filtra (cita pasada o realizada).
+  const [reasons, setReasons] = useState<Map<string, string | null> | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    apiFetch<{ validated: boolean; options: { id: string; reason: string | null }[] }>(
+      `/api/negocio/agenda/citas/${booking.id}/profesional`
+    )
+      .then((r) => alive && setReasons(new Map(r.options.map((o) => [o.id, o.reason]))))
+      // Sin la lista se muestran todos: el servidor vuelve a validar al guardar.
+      .catch(() => alive && setReasons(new Map()));
+    return () => {
+      alive = false;
+    };
+  }, [booking.id, booking.startUtc]);
+
+  const choices = chairs.filter((c) => c.id === booking.staffId || !reasons?.get(c.id));
+  const excluded = chairs.flatMap((c) => {
+    const reason = c.id === booking.staffId ? null : reasons?.get(c.id);
+    // Algunos motivos son de la franja («el negocio no atiende») y no nombran a nadie.
+    return reason ? [{ id: c.id, reason: reason.startsWith(c.name) ? reason : `${c.name}: ${reason}` }] : [];
+  });
+  // Mover y cancelar: solo lo que sigue agendado y sin cobrar (el servidor lo vuelve a comprobar).
+  const changeable = booking.status === "agendada" && !booking.sold;
+
+  async function patch(body: Record<string, unknown>, done: () => void) {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch(`/api/bookings/${booking.id}`, { method: "PATCH", json: body });
+      done();
+    } catch (err) {
+      setError(describeError(err));
+      setBusy(false);
+    }
+  }
 
   async function assign() {
     setBusy(true);
@@ -798,15 +553,75 @@ function BookingPanel({
           id="bk-staff"
           value={staffId}
           onChange={setStaffId}
-          options={chairs.map((c) => ({ value: c.id, label: c.name }))}
+          options={choices.map((c) => ({ value: c.id, label: c.name }))}
           emptyLabel="Sin asignar"
           searchPlaceholder="Buscar profesional…"
-          disabled={busy}
+          disabled={busy || reasons === null}
         />
-        <p className="text-xs text-text-3">
-          Un profesional no puede tener dos citas a la misma hora.
-        </p>
+        {excluded.length > 0 && (
+          <div className="text-xs text-text-3">
+            <p>No pueden atender esta cita:</p>
+            <ul className="list-disc pl-4">
+              {excluded.map((e) => (
+                <li key={e.id}>{e.reason}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
+
+      {changeable && mode === "detail" && (
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => setMode("reschedule")}>
+            Reprogramar
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="text-danger-text"
+            disabled={busy}
+            onClick={() => setMode("cancel")}
+          >
+            Cancelar cita
+          </Button>
+        </div>
+      )}
+
+      {changeable && mode === "reschedule" && (
+        <div className="mt-4 rounded-md border">
+          <Reschedule
+            bookingId={booking.id}
+            today={today}
+            busy={busy}
+            onCancel={() => {
+              setError(null);
+              setMode("detail");
+            }}
+            onPick={(startUtc) => void patch({ action: "reschedule", startUtc }, () => onMoved(startUtc))}
+          />
+        </div>
+      )}
+
+      {changeable && mode === "cancel" && (
+        <div className="mt-4 space-y-3 rounded-md border border-danger-soft bg-danger-tint p-3">
+          <p className="text-sm font-medium text-danger-text">¿Cancelar esta cita? Su horario queda libre.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => setMode("detail")}>
+              Volver
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void patch({ action: "cancel" }, onChanged)}
+            >
+              Sí, cancelar la cita
+            </Button>
+          </div>
+        </div>
+      )}
 
       <ModalFooter error={error}>
         <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>

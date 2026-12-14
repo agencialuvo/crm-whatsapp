@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { UserPlus, UserRound, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,13 +8,14 @@ import { SearchSelect, type SearchSelectOption } from "@/components/ui/search-se
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { Field, PhoneInput } from "@/components/negocio/fields";
 import { Modal, ModalFooter } from "@/components/negocio/modal";
+import { parseTimeInput } from "@/lib/salon/board-layout";
 import { durationLabel, formatPeruPhone, money, priceLabel } from "@/lib/salon/format";
 import { newBoardBookingSchema } from "@/lib/salon/schemas";
 import { staffForItem } from "@/lib/salon/staff-for-item";
 import { isPersonName, sanitizePersonName } from "@/lib/salon/staff-fields";
 import type { BoardDto, BoardSlot, ContactMatchDto, SaleOptionsDto } from "@/lib/salon/types";
-import { longDayLabel } from "@/lib/time/calendar";
-import { overlaps } from "@/lib/time/slots";
+import { hhmm, longDayLabel } from "@/lib/time/calendar";
+import { overlaps, timeInTz, zonedWallClockToUtc } from "@/lib/time/slots";
 
 const PHONE_DIGITS = 9;
 
@@ -62,6 +63,7 @@ export function NewBookingDialog({
   const [quickBusy, setQuickBusy] = useState(false);
 
   const [startUtc, setStartUtc] = useState(initialStartUtc ?? "");
+  const [timeText, setTimeText] = useState(initialStartUtc ? timeInTz(initialStartUtc, board.timezone) : "");
   const [itemValue, setItemValue] = useState("");
   const [staffId, setStaffId] = useState(initialStaffId ?? "");
   const [notes, setNotes] = useState("");
@@ -135,18 +137,55 @@ export function NewBookingDialog({
       .map((s) => ({ startUtc: s.startUtc, time: s.time, free: s.free }));
   }, [engine, engineKey, board.slots, spanOf, duration]);
 
-  // Si la hora elegida no tiene lugar, se pasa a la siguiente que cabe (y, si no hay, a la primera).
+  // Ya hay una hora puesta por quien agenda (o vino de la celda): no se vuelve a proponer otra.
+  const touched = useRef(!!initialStartUtc);
+  // Solo se sabe si una hora cabe cuando el motor ya contestó para este servicio.
+  const checked = !!engine && engine.key === engineKey;
+  const pickStart = useCallback(
+    (iso: string) => {
+      touched.current = true;
+      setStartUtc(iso);
+      setTimeText(timeInTz(iso, board.timezone));
+    },
+    [board.timezone]
+  );
+
+  // Sin hora (se abrió con «Agendar cita»), al elegir el servicio se propone la primera. Una ya puesta nunca se
+  // cambia sola.
   useEffect(() => {
-    if (bookable.some((s) => s.startUtc === startUtc)) return;
-    const next = bookable.find((s) => s.startUtc > startUtc) ?? bookable[0];
-    setStartUtc(next?.startUtc ?? "");
-  }, [bookable, startUtc]);
+    if (!touched.current && checked && bookable[0]) pickStart(bookable[0].startUtc);
+  }, [checked, bookable, pickStart]);
+
+  /** Lo que se escribe («1045») → un instante del día que se está viendo. */
+  function typeTime(text: string) {
+    touched.current = true;
+    setTimeText(text);
+    const options = parseTimeInput(text).map((minutes) =>
+      zonedWallClockToUtc(board.date, hhmm(minutes), board.timezone)
+    );
+    // Entre «a. m.» y «p. m.», la que cae en el horario del negocio.
+    const open = options.find(
+      (d) =>
+        d && board.slots.some((s) => !s.outside && Date.parse(s.startUtc) <= d.getTime() && d.getTime() < Date.parse(s.endUtc))
+    );
+    setStartUtc((open ?? options[0])?.toISOString() ?? "");
+  }
 
   const slot = bookable.find((s) => s.startUtc === startUtc) ?? null;
+  const noFit = checked && ((!!startUtc && !slot) || bookable.length === 0);
+  const suggestions = useMemo(() => {
+    if (!noFit) return [];
+    const target = Date.parse(startUtc);
+    return [...bookable]
+      .sort((a, b) => Math.abs(Date.parse(a.startUtc) - target) - Math.abs(Date.parse(b.startUtc) - target))
+      .slice(0, 4)
+      .sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc));
+  }, [noFit, bookable, startUtc]);
 
   // Los profesionales que sí pueden atender: dan el servicio, de turno todo el tramo y sin otra cita encima.
   const availableChairs = useMemo(() => {
-    if (!slot) return [];
+    // Sin servicio, o si a esa hora no consta quién puede, se muestran todos: el servidor valida al guardar.
+    if (!item || !slot) return board.chairs;
     // El motor ya dice quiénes pueden a esa hora (turno, citas, respiro y calendario).
     if (slot.staffIds) return board.chairs.filter((c) => slot.staffIds!.includes(c.id));
     const span = spanOf(slot, duration || 1) ?? [];
@@ -163,7 +202,7 @@ export function NewBookingDialog({
             overlaps(slot.startUtc, endIso, b.startUtc, b.endUtc)
         )
     );
-  }, [board.chairs, board.bookings, slot, spanOf, duration, itemValue, options]);
+  }, [board.chairs, board.bookings, item, slot, spanOf, duration, itemValue, options]);
 
   // Si cambiar la hora o el servicio deja sin cupo al profesional elegido, se suelta.
   useEffect(() => {
@@ -270,7 +309,7 @@ export function NewBookingDialog({
       await apiFetch("/api/negocio/agenda/citas", { method: "POST", json: parsed.data });
       const chair = board.chairs.find((c) => c.id === staffId);
       onSaved(
-        `Cita agendada: ${contact?.name ?? "cliente"} · ${item?.name ?? ""} · ${slot?.time ?? ""}${chair ? ` con ${chair.name}` : ""}.`
+        `Cita agendada: ${contact?.name ?? "cliente"} · ${item?.name ?? ""} · ${timeInTz(startUtc, board.timezone)}${chair ? ` con ${chair.name}` : ""}.`
       );
     } catch (err) {
       setFormError(describeError(err));
@@ -458,25 +497,39 @@ export function NewBookingDialog({
             )}
           </Field>
 
-          <Field label="Hora" required htmlFor="nb-time" error={errors.startUtc}>
-            {bookable.length === 0 ? (
-              <p className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-sm text-warning-text">
-                {item
-                  ? `No hay una hora este día donde quepan ${durationLabel(duration)} seguidos. Elige otro día o otro servicio.`
-                  : "No quedan horas libres este día. Elige otro día para agendar."}
-              </p>
-            ) : (
-              <SearchSelect
-                id="nb-time"
-                value={startUtc}
-                onChange={setStartUtc}
-                options={bookable.map((s) => ({
-                  value: s.startUtc,
-                  label: `${s.time} · ${s.free} ${s.free === 1 ? "cupo" : "cupos"}`,
-                }))}
-                searchPlaceholder="Buscar hora…"
-                disabled={busy}
-              />
+          <Field
+            label="Hora"
+            required
+            htmlFor="nb-time"
+            error={errors.startUtc}
+            hint={startUtc ? undefined : "Escríbela: 1045, 10:45 o 3 pm."}
+          >
+            <Input
+              id="nb-time"
+              value={timeText}
+              maxLength={12}
+              autoComplete="off"
+              placeholder="Ej. 1045"
+              onChange={(e) => typeTime(e.target.value)}
+              onBlur={() => startUtc && setTimeText(timeInTz(startUtc, board.timezone))}
+              disabled={busy}
+              aria-invalid={!!errors.startUtc}
+            />
+            {noFit && (
+              <div className="mt-2 space-y-1.5 rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-sm text-warning-text">
+                <p>
+                  {suggestions.length > 0
+                    ? `A las ${timeInTz(startUtc, board.timezone)} no consta un hueco de ${durationLabel(duration)}. Cercanas:`
+                    : `No hay una hora este día donde quepan ${durationLabel(duration)} seguidos.`}
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {suggestions.map((s) => (
+                    <Button key={s.startUtc} type="button" size="sm" variant="outline" onClick={() => pickStart(s.startUtc)}>
+                      {s.time}
+                    </Button>
+                  ))}
+                </div>
+              </div>
             )}
           </Field>
 
@@ -511,7 +564,7 @@ export function NewBookingDialog({
                 htmlFor="nb-staff"
                 error={errors.staffId}
                 hint={
-                  !availableChairs.some((c) => c.acceptsBookings)
+                  !!item && !!slot && !availableChairs.some((c) => c.acceptsBookings)
                     ? "Nadie que reciba citas está libre en ese tramo: elige otra hora o asigna a alguien a mano."
                     : staffId
                       ? undefined

@@ -39,7 +39,8 @@ export const GET = withAuth(async (session, req: Request) => {
     toISO: date,
     serviceId: serviceId ?? null,
     comboId: comboId ?? null,
-    settings,
+    // Agendar a mano se salta el aviso mínimo (es para el cliente); el respiro sigue.
+    settings: { ...settings, minNoticeHours: 0 },
     anyTime: true,
   });
   return Response.json({

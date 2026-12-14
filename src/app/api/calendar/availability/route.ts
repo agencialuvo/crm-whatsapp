@@ -37,8 +37,10 @@ export const GET = withAuth(async (session, req: Request) => {
   };
   // Con `bookingId`: las horas para mover ESA cita (su duración real y sin que ella misma ocupe).
   const bookingId = url.searchParams.get("bookingId");
+  // `anyTime=1` (con un solo día): cualquier hora cada 5 min en que quepa, no solo las que se ofrecen al cliente.
+  const anyTime = url.searchParams.get("anyTime") === "1" && !!range.fromISO && range.fromISO === range.toISO;
   const slots = bookingId
-    ? await computeRescheduleSlots(session.organizationId, bookingId, range)
+    ? await computeRescheduleSlots(session.organizationId, bookingId, { ...range, anyTime })
     : await computeAvailability(session.organizationId, range);
   if (!slots) return apiError(404, "not_found", "Cita no encontrada");
 
