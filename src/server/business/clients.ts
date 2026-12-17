@@ -573,6 +573,37 @@ export async function removeSalonClient(
     throw new SalonError("client_not_found", 404, "El cliente no existe");
 }
 
+/** El nombre con que se agenda a quien llega sin dar datos. */
+export const WALK_IN_NAME = "Cliente mostrador";
+
+/**
+ * «Cliente mostrador»: quien llega sin dar nombre ni celular. Se crea un contacto NUEVO por cita (sin teléfono,
+ * con una identidad propia `mostrador:<id>` que no choca con ningún número) para que cada uno se pueda renombrar
+ * o completar después sin afectar a los demás. Sin número, ninguna automatización ni WhatsApp le escribe.
+ * Con nombre se usa ese nombre; vacío, «Cliente mostrador».
+ */
+export async function createWalkInContact(
+  organizationId: string,
+  input: { name?: string | null },
+): Promise<{ id: string; name: string }> {
+  const name = input.name?.trim() || WALK_IN_NAME;
+  const id = newId("contact");
+  const [created] = await getDb()
+    .insert(schema.contact)
+    .values({
+      id,
+      organizationId,
+      name,
+      nameSource: "manual",
+      phone: null,
+      waIdentity: `mostrador:${id}`,
+      source: "conocido",
+    })
+    .returning({ id: schema.contact.id, name: schema.contact.name });
+  if (!created) throw new SalonError("contact_not_found", 409, "No se pudo registrar al cliente. Intenta de nuevo.");
+  return created;
+}
+
 /**
  * «Crear cliente rápido» desde Citas: un contacto con solo nombre y celular, para
  * poder agendarle sin salir de la agenda. Si el celular ya es un contacto, se

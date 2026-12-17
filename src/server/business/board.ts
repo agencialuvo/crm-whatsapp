@@ -52,7 +52,7 @@ const DAY_INDEX: Record<WeekdayKey, number> = {
 };
 
 /** Un bloqueo de hasta 600 min que empezó ayer sigue ocupando la madrugada de hoy. */
-const LOOKBACK_MS = 24 * 3_600_000;
+const LOOKBACK_MS = 26 * 3_600_000;
 
 const validDate = (d: string): boolean =>
   /^\d{4}-\d{2}-\d{2}$/.test(d) &&

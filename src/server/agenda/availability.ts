@@ -89,8 +89,11 @@ type AvailabilityOpts = SlotTarget & {
   candidates?: SlotUtc[];
 };
 
-/** Una cita de hasta 600 min que empezó el día anterior todavía ocupa el principio del rango. */
-const LOOKBACK_MS = 24 * 3_600_000;
+/**
+ * Un bloqueo (hasta 600 min, o un día completo: 1 500 min en un día de cambio de hora) que empezó antes todavía
+ * ocupa el principio del rango.
+ */
+const LOOKBACK_MS = 26 * 3_600_000;
 
 /** Lo que se lee de la base para calcular cupos. */
 export type AgendaSnapshot = {

@@ -60,7 +60,7 @@ export const RANGE_LIMIT = 3000;
  * hasta 600 minutos: uno que empezó a las 20:00 del día anterior al rango
  * sigue ocupando su madrugada y la rejilla lo tiene que pintar.
  */
-const LOOKBACK_MS = 24 * 3_600_000;
+const LOOKBACK_MS = 26 * 3_600_000;
 
 type Row = {
   booking: typeof schema.booking.$inferSelect;

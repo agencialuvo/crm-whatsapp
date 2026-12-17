@@ -1,9 +1,10 @@
-import { and, asc, eq, gte, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, lte, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
 import { parseMeetingLink } from "@/lib/meeting-link";
 import { dayIsoInTz, labelInTz } from "@/lib/time/slots";
+import { fullDayBlock } from "@/lib/time/calendar";
 import { CONNECTOR_META, type ConnectorId } from "@/lib/agenda-connectors";
 import {
   computeAvailability,
@@ -429,15 +430,59 @@ function bookingLink(startUtc: string | Date, timezone: string, bookingId: strin
   return `/citas?pestana=sillas&fecha=${day}&cita=${bookingId}`;
 }
 
+/**
+ * Cuántas citas vigentes caen dentro de un tramo: al bloquear un día completo no se cancela nada a escondidas, pero
+ * quien bloquea tiene que saber que esas citas siguen en pie.
+ */
+async function countActiveSessionsIn(organizationId: string, startMs: number, endMs: number): Promise<number> {
+  const rows = await getDb()
+    .select({ scheduledAt: schema.booking.scheduledAt, durationMinutes: schema.booking.durationMinutes })
+    .from(schema.booking)
+    .where(
+      scoped(
+        schema.booking.organizationId,
+        organizationId,
+        and(
+          eq(schema.booking.kind, "session"),
+          eq(schema.booking.status, "agendada"),
+          eq(schema.booking.isTest, false),
+          gte(schema.booking.scheduledAt, new Date(startMs - 24 * 3_600_000)),
+          lte(schema.booking.scheduledAt, new Date(endMs))
+        )
+      )
+    );
+  return rows.filter((r) => {
+    const s = r.scheduledAt.getTime();
+    return s < endMs && s + r.durationMinutes * 60_000 > startMs;
+  }).length;
+}
+
+/**
+ * Bloquea un tramo de la agenda. Con `day` (AAAA-MM-DD del negocio) bloquea el DÍA COMPLETO (de su medianoche a la
+ * siguiente): no se ofrece ni se acepta ninguna hora de ese día —ni agendando, ni moviendo una cita a él— hasta que
+ * se quite el bloqueo. Devuelve además cuántas citas vigentes ya había ese día (siguen agendadas).
+ */
 export async function createBlock(input: {
   organizationId: string;
-  startUtc: string;
-  durationMinutes: number;
+  startUtc?: string;
+  durationMinutes?: number;
+  /** Día completo del negocio; ignora `startUtc` y `durationMinutes`. */
+  day?: string;
   notes?: string | null;
-}): Promise<BookingRow> {
-  if (Number.isNaN(Date.parse(input.startUtc))) {
+}): Promise<BookingRow & { affectedSessions: number }> {
+  let startUtc = input.startUtc;
+  let durationMinutes = input.durationMinutes;
+  if (input.day) {
+    const { timezone } = await getSettings(input.organizationId);
+    const whole = fullDayBlock(input.day, timezone);
+    if (!whole) throw new BookingError("invalid", "Ese día no existe");
+    startUtc = whole.startUtc;
+    durationMinutes = whole.durationMinutes;
+  }
+  if (!startUtc || Number.isNaN(Date.parse(startUtc)) || !durationMinutes || durationMinutes < 1) {
     throw new BookingError("invalid", "Instante inválido");
   }
+  const startMs = Date.parse(startUtc);
   const db = getDb();
   try {
     const inserted = await db
@@ -447,8 +492,8 @@ export async function createBlock(input: {
         organizationId: input.organizationId,
         kind: "block",
         source: "manual",
-        scheduledAt: new Date(input.startUtc),
-        durationMinutes: input.durationMinutes,
+        scheduledAt: new Date(startMs),
+        durationMinutes,
         notes: input.notes ?? null,
       })
       .returning();
@@ -457,10 +502,16 @@ export async function createBlock(input: {
       type: "booking.updated",
       data: { bookingId: block.id },
     });
-    return block;
+    const affectedSessions = input.day
+      ? await countActiveSessionsIn(input.organizationId, startMs, startMs + durationMinutes * 60_000)
+      : 0;
+    return { ...block, affectedSessions };
   } catch (err) {
     if (isUniqueViolation(err)) {
-      throw new BookingError("slot_taken", "Ese horario ya está ocupado");
+      throw new BookingError(
+        "slot_taken",
+        input.day ? "Ese día ya está bloqueado o tiene algo a la medianoche." : "Ese horario ya está ocupado"
+      );
     }
     throw err;
   }

@@ -451,6 +451,19 @@ export function blockStartUtc(day: string, time: string, tz: string): string | n
   return instant ? instant.toISOString() : null;
 }
 
+/**
+ * Un día COMPLETO del negocio (de su medianoche a la siguiente) como bloqueo: el instante UTC de inicio y los
+ * minutos reales que dura ese día en la zona (1 440; 1 380 o 1 500 si ese día cambia la hora). `null` si el día no
+ * existe. Con el bloqueo puesto el motor no ofrece ni acepta ninguna hora de ese día.
+ */
+export function fullDayBlock(day: string, tz: string): { startUtc: string; durationMinutes: number } | null {
+  if (!isIsoDate(day)) return null;
+  const start = zonedWallClockToUtc(day, "00:00", tz);
+  const next = zonedWallClockToUtc(addDaysISO(day, 1), "00:00", tz);
+  if (!start || !next || next <= start) return null;
+  return { startUtc: start.toISOString(), durationMinutes: Math.round((next.getTime() - start.getTime()) / 60_000) };
+}
+
 export type DaySlot = { startUtc: string; dayIso: string; time: string };
 
 /**

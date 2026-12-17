@@ -61,6 +61,8 @@ export function NewBookingDialog({
   // «Crear cliente rápido»: nombre y celular.
   const [quick, setQuick] = useState<{ name: string; phone: string } | null>(null);
   const [quickBusy, setQuickBusy] = useState(false);
+  // «Cliente mostrador»: sin nombre ni celular obligatorios. El contacto se crea al agendar, no antes.
+  const [walkin, setWalkin] = useState<{ name: string } | null>(null);
 
   const [startUtc, setStartUtc] = useState(initialStartUtc ?? "");
   const [timeText, setTimeText] = useState(initialStartUtc ? timeInTz(initialStartUtc, board.timezone) : "");
@@ -212,7 +214,7 @@ export function NewBookingDialog({
   // Búsqueda de contactos mientras se escribe (si no hay uno elegido).
   useEffect(() => {
     const q = customerText.trim();
-    if (contact || quick || q.length < 2) {
+    if (contact || quick || walkin || q.length < 2) {
       setHits([]);
       setSearched(false);
       return;
@@ -238,7 +240,7 @@ export function NewBookingDialog({
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [customerText, contact, quick]);
+  }, [customerText, contact, quick, walkin]);
 
   function startQuick() {
     const q = customerText.trim();
@@ -287,7 +289,8 @@ export function NewBookingDialog({
     setFormError(null);
     const [kind, id] = itemValue.split(":");
     const parsed = newBoardBookingSchema.safeParse({
-      contactId: contact?.id ?? "",
+      // Con «Cliente mostrador» el contacto se crea justo después de validar lo demás (sin dejar fichas huérfanas).
+      contactId: contact?.id ?? (walkin ? "por-crear" : ""),
       serviceId: kind === "service" ? id : null,
       comboId: kind === "combo" ? id : null,
       startUtc,
@@ -306,10 +309,24 @@ export function NewBookingDialog({
     setErrors({});
     setBusy(true);
     try {
-      await apiFetch("/api/negocio/agenda/citas", { method: "POST", json: parsed.data });
+      let customer = contact;
+      if (!customer && walkin) {
+        const r = await apiFetch<{ contact: { id: string; name: string } }>("/api/negocio/contactos/mostrador", {
+          method: "POST",
+          json: { name: walkin.name.trim() || null },
+        });
+        customer = r.contact;
+        // Si la cita se rechaza, un segundo intento reutiliza este mismo cliente.
+        setContact(r.contact);
+        setWalkin(null);
+      }
+      await apiFetch("/api/negocio/agenda/citas", {
+        method: "POST",
+        json: { ...parsed.data, contactId: customer?.id ?? parsed.data.contactId },
+      });
       const chair = board.chairs.find((c) => c.id === staffId);
       onSaved(
-        `Cita agendada: ${contact?.name ?? "cliente"} · ${item?.name ?? ""} · ${timeInTz(startUtc, board.timezone)}${chair ? ` con ${chair.name}` : ""}.`
+        `Cita agendada: ${customer?.name ?? "cliente"} · ${item?.name ?? ""} · ${timeInTz(startUtc, board.timezone)}${chair ? ` con ${chair.name}` : ""}.`
       );
     } catch (err) {
       setFormError(describeError(err));
@@ -376,10 +393,10 @@ export function NewBookingDialog({
       ) : (
         <form onSubmit={submit} className="space-y-4" noValidate>
           <Field
-            label="Nombre del cliente" required
+            label="Nombre del cliente" required={!walkin}
             htmlFor="nb-customer"
             error={errors.contactId}
-            hint={contact || quick ? undefined : "Busca por nombre o celular."}
+            hint={contact || quick || walkin ? undefined : "Busca por nombre o celular."}
           >
             {contact ? (
               <div className="flex items-center justify-between gap-2 rounded-md border bg-subtle px-3 py-1.5">
@@ -445,6 +462,37 @@ export function NewBookingDialog({
                   </Button>
                 </div>
               </div>
+            ) : walkin ? (
+              <div className="space-y-2 rounded-md border border-brand-soft bg-brand-tint p-3">
+                <p className="flex items-center justify-between gap-2 text-xs font-semibold text-brand-text">
+                  <span className="flex items-center gap-1.5">
+                    <UserRound className="h-3.5 w-3.5" aria-hidden />
+                    Cliente mostrador
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setWalkin(null)}
+                    disabled={busy}
+                    className="rounded-sm px-1 font-medium underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    Volver a buscar
+                  </button>
+                </p>
+                <Input
+                  id="nb-customer"
+                  value={walkin.name}
+                  maxLength={80}
+                  autoComplete="off"
+                  placeholder="Cliente mostrador"
+                  aria-label="Nombre del cliente (opcional)"
+                  onChange={(e) => setWalkin({ name: sanitizePersonName(e.target.value) })}
+                  disabled={busy}
+                />
+                <p className="text-xs text-text-2">
+                  Sin celular ni datos. Si dejas el nombre vacío se guarda como «Cliente mostrador»; lo puedes
+                  completar después en Contactos.
+                </p>
+              </div>
             ) : (
               <div className="relative">
                 <Input
@@ -456,6 +504,18 @@ export function NewBookingDialog({
                   onChange={(e) => setCustomerText(e.target.value)}
                   disabled={busy}
                 />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWalkin({ name: isPersonName(customerText.trim()) ? sanitizePersonName(customerText.trim()) : "" });
+                    setCustomerText("");
+                    setErrors({});
+                  }}
+                  disabled={busy}
+                  className="mt-1.5 rounded-sm text-xs font-medium text-brand-text underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  Sin datos: cliente mostrador
+                </button>
                 {showDropdown && (
                   <ul
                     role="listbox"

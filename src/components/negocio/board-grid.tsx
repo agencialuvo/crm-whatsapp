@@ -14,7 +14,7 @@ import {
   type DragEndEvent,
   type DragMoveEvent,
 } from "@dnd-kit/core";
-import { BadgeCheck, Bot, CalendarX2 } from "lucide-react";
+import { BadgeCheck, Bot, CalendarX2, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { bookingMatches } from "@/components/negocio/citas-tabs";
 import { axisHeight, msAt, PX_PER_MIN, snapStart, yOf, type Row } from "@/lib/salon/board-layout";
@@ -51,6 +51,7 @@ export function BoardGrid({
   onOpen,
   onBook,
   onMove,
+  onCancel,
 }: {
   board: BoardDto;
   /** Las citas sin columna propia (sin profesional o con uno inactivo). */
@@ -60,6 +61,8 @@ export function BoardGrid({
   onBook: (startUtc: string, staffId?: string) => void;
   /** Se soltó una cita en otra hora o columna: falta confirmarlo. */
   onMove: (booking: BoardBooking, startUtc: string, staffId: string | undefined, staffName: string | null) => void;
+  /** Se tocó la papelera de una cita: falta confirmar la cancelación. */
+  onCancel: (booking: BoardBooking) => void;
 }) {
   const tz = board.timezone;
   const rows = useMemo<Row[]>(
@@ -169,6 +172,7 @@ export function BoardGrid({
                 previewMinutes={dragging?.durationMinutes ?? 0}
                 onOpen={onOpen}
                 onBook={onBook}
+                onCancel={onCancel}
               />
             ))}
 
@@ -224,6 +228,7 @@ function GridColumn({
   previewMinutes,
   onOpen,
   onBook,
+  onCancel,
 }: {
   column: Column;
   board: BoardDto;
@@ -233,6 +238,7 @@ function GridColumn({
   previewMinutes: number;
   onOpen: (id: string) => void;
   onBook: (startUtc: string, staffId?: string) => void;
+  onCancel: (booking: BoardBooking) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.id });
   const [hover, setHover] = useState<number | null>(null);
@@ -331,6 +337,7 @@ function GridColumn({
             booking={p.booking}
             timezone={board.timezone}
             onOpen={onOpen}
+            onCancel={onCancel}
             style={{
               top: top + 1,
               height: Math.max(18, yOf(rows, endOf(p.booking)) - top - 2),
@@ -370,11 +377,13 @@ function Chip({
   timezone,
   style,
   onOpen,
+  onCancel,
 }: {
   booking: BoardBooking;
   timezone: string;
   style: React.CSSProperties & { height: number };
   onOpen: (id: string) => void;
+  onCancel: (booking: BoardBooking) => void;
 }) {
   const name = booking.contact?.name ?? "Sin nombre";
   const endTime = timeInTz(booking.endUtc, timezone);
@@ -383,47 +392,76 @@ function Chip({
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: booking.id, disabled: !movable(booking) });
   const compact = style.height < 40;
 
+  // La papelera solo para lo que se puede cancelar: agendada y sin cobrar (el servidor lo vuelve a comprobar).
+  const cancellable = movable(booking);
+
+  // Un `<button>` no puede llevar otro dentro: la cita y su papelera son hermanas dentro de un contenedor.
   return (
-    <button
-      ref={setNodeRef}
-      type="button"
-      {...listeners}
-      onClick={(e) => {
-        e.stopPropagation();
-        onOpen(booking.id);
-      }}
-      aria-label={`${name}, ${booking.time} a ${endTime}, ${durationLabel(booking.durationMinutes)}${booking.itemName ? `, ${booking.itemName}` : ""}${booking.sold ? ", cobrada" : ""}${booking.googleConflict ? ", choca con tu Google Calendar" : ""}`}
-      className={cn(
-        "absolute z-10 flex items-start gap-1.5 overflow-hidden rounded-sm border px-2 text-left text-xs leading-tight transition-colors",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        compact ? "items-center py-0" : "py-1",
-        booking.sold || booking.status === "realizada"
-          ? "border-success-soft bg-success-tint text-success-text"
-          : "border-brand-soft bg-brand-tint text-brand-text hover:border-brand",
-        movable(booking) && "cursor-grab",
-        (dimmed || isDragging) && "opacity-30"
-      )}
+    <div
+      className={cn("group absolute z-10", (dimmed || isDragging) && "opacity-30")}
       style={style}
     >
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-semibold">
-          {name}
-          {compact && <span className="font-normal opacity-80"> · {booking.time}</span>}
-        </span>
-        {!compact && (
-          <>
-            {booking.itemName && <span className="block truncate text-[11px]">{booking.itemName}</span>}
-            <span className="block truncate text-[11px] opacity-80">
-              {booking.time}–{endTime} · {durationLabel(booking.durationMinutes)}
-            </span>
-          </>
+      <button
+        ref={setNodeRef}
+        type="button"
+        {...listeners}
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen(booking.id);
+        }}
+        aria-label={`${name}, ${booking.time} a ${endTime}, ${durationLabel(booking.durationMinutes)}${booking.itemName ? `, ${booking.itemName}` : ""}${booking.sold ? ", cobrada" : ""}${booking.googleConflict ? ", choca con tu Google Calendar" : ""}`}
+        className={cn(
+          "flex h-full w-full items-start gap-1.5 overflow-hidden rounded-sm border px-2 text-left text-xs leading-tight transition-colors",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          compact ? "items-center py-0" : "py-1",
+          cancellable && "pr-7",
+          booking.sold || booking.status === "realizada"
+            ? "border-success-soft bg-success-tint text-success-text"
+            : "border-brand-soft bg-brand-tint text-brand-text hover:border-brand",
+          movable(booking) && "cursor-grab"
         )}
-      </span>
-      {booking.source === "ai" && <Bot className="h-3.5 w-3.5 shrink-0" aria-label="Agendada por el agente" />}
-      {booking.sold && <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-label="Cobrada" />}
-      {booking.googleConflict && (
-        <CalendarX2 className="h-3.5 w-3.5 shrink-0 text-warning-text" aria-label="Choca con tu Google Calendar" />
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-semibold">
+            {name}
+            {compact && <span className="font-normal opacity-80"> · {booking.time}</span>}
+          </span>
+          {!compact && (
+            <>
+              {booking.itemName && <span className="block truncate text-[11px]">{booking.itemName}</span>}
+              <span className="block truncate text-[11px] opacity-80">
+                {booking.time}–{endTime} · {durationLabel(booking.durationMinutes)}
+              </span>
+            </>
+          )}
+        </span>
+        {booking.source === "ai" && <Bot className="h-3.5 w-3.5 shrink-0" aria-label="Agendada por el agente" />}
+        {booking.sold && <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-label="Cobrada" />}
+        {booking.googleConflict && (
+          <CalendarX2 className="h-3.5 w-3.5 shrink-0 text-warning-text" aria-label="Choca con tu Google Calendar" />
+        )}
+      </button>
+      {cancellable && (
+        <button
+          type="button"
+          // No arrastra ni abre el panel: solo pide confirmar la cancelación.
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onCancel(booking);
+          }}
+          aria-label={`Cancelar la cita de ${name}`}
+          title="Cancelar cita"
+          className={cn(
+            "absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-sm text-brand-text",
+            "opacity-70 transition-opacity hover:bg-danger-tint hover:text-danger-text hover:opacity-100",
+            "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            compact && "top-1/2 -translate-y-1/2"
+          )}
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden />
+        </button>
       )}
-    </button>
+    </div>
   );
 }

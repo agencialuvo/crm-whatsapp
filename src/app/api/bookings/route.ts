@@ -60,8 +60,14 @@ const postSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("block"),
-    startUtc: z.string().min(1),
-    durationMinutes: z.number().int().min(5).max(600),
+    /** Un tramo: `startUtc` + `durationMinutes`. */
+    startUtc: z.string().min(1).optional(),
+    durationMinutes: z.number().int().min(5).max(600).optional(),
+    /** O un día completo del negocio (p. ej. 25 de diciembre): sin hora ni duración. */
+    day: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Elige un día válido")
+      .optional(),
     notes: z.string().nullish(),
   }),
 ]);
@@ -85,13 +91,19 @@ export const POST = withAuth(async (session, req: Request) => {
 
   try {
     if (body.data.kind === "block") {
+      const { startUtc, durationMinutes, day } = body.data;
+      if (!day && (!startUtc || !durationMinutes)) {
+        return apiError(422, "invalid_block", "Indica el día completo, o la hora y la duración.");
+      }
       const block = await createBlock({
         organizationId: session.organizationId,
-        startUtc: body.data.startUtc,
-        durationMinutes: body.data.durationMinutes,
+        ...(day ? { day } : { startUtc, durationMinutes }),
         notes: body.data.notes ?? null,
       });
-      return Response.json({ booking: { id: block.id } }, { status: 201 });
+      return Response.json(
+        { booking: { id: block.id }, affectedSessions: block.affectedSessions },
+        { status: 201 }
+      );
     }
 
     const result = await createSessionBooking({

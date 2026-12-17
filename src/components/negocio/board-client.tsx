@@ -15,6 +15,7 @@ import { StatCard } from "@/components/results/stat-card";
 import { useEvents } from "@/components/use-events";
 import { Reschedule } from "@/components/bookings/booking-drawer";
 import { MoveConfirm, type MoveProposal } from "@/components/bookings/move-confirm";
+import { CancelConfirm, type CancelProposal } from "@/components/bookings/cancel-confirm";
 import { BoardGrid, BoardQueryContext } from "@/components/negocio/board-grid";
 import { durationLabel, money } from "@/lib/salon/format";
 import { loyaltyNotice } from "@/lib/loyalty";
@@ -76,6 +77,7 @@ export function BoardClient({
   const [notice, setNotice] = useState<string | null>(null);
   // Una cita soltada en otro sitio, a la espera de confirmación.
   const [move, setMove] = useState<MoveProposal | null>(null);
+  const [cancelling, setCancelling] = useState<CancelProposal | null>(null);
   const ctrlRef = useRef<AbortController | null>(null);
   const dateRef = useRef(date);
   dateRef.current = date;
@@ -325,6 +327,17 @@ export function BoardClient({
                 unassigned={unassigned}
                 showUnassigned={showUnassigned}
                 onOpen={setSelectedId}
+                onCancel={(booking) =>
+                  setCancelling({
+                    bookingId: booking.id,
+                    title: `Cancelar la cita de ${booking.contact?.name ?? "este cliente"}`,
+                    detail: `${booking.time}${booking.itemName ? ` · ${booking.itemName}` : ""}${
+                      booking.staffId
+                        ? ` · con ${board.chairs.find((c) => c.id === booking.staffId)?.name ?? "su profesional"}`
+                        : ""
+                    }`,
+                  })
+                }
                 onBook={(startUtc, staffId) => setNewBooking({ startUtc, staffId })}
                 onMove={(booking, startUtc, staffId, staffName) =>
                   setMove({
@@ -376,6 +389,19 @@ export function BoardClient({
             onSaved={(message) => {
               setNewBooking(null);
               setNotice(message);
+              refresh();
+            }}
+          />
+        )}
+
+        {cancelling && (
+          <CancelConfirm
+            cancel={cancelling}
+            onClose={() => setCancelling(null)}
+            onCancelled={() => {
+              setNotice("Cita cancelada: su horario quedó libre.");
+              setCancelling(null);
+              setSelectedId(null);
               refresh();
             }}
           />
