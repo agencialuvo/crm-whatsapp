@@ -96,8 +96,14 @@ export async function runBirthdayTrigger(
         const validUntil = birthdayValidUntilISO(target, config);
         // Si el flujo sirve para abrir un chat (solo plantillas aprobadas) se calcula una vez, y solo si hace falta.
         let readiness: ReturnType<typeof chatlessReadiness> | null = null;
+        // Un flujo que solo etiqueta no abre ningún chat: corre también para quien no tiene (ni número). Los del
+        // Laboratorio ya no vienen en `birthdayContacts`; la baja sigue como estaba.
+        const tagOnly = (await store.isTagOnlyFlow?.(organizationId, flow.id)) ?? false;
         for (const candidate of contacts) {
-          let decision: ReachDecision = decideBirthdayReach({ candidate, readiness: { ok: true } });
+          let decision: ReachDecision =
+            tagOnly && !candidate.hasChat && !candidate.optedOut
+              ? { action: "enqueue", openChat: false }
+              : decideBirthdayReach({ candidate, readiness: { ok: true } });
           if (decision.action === "enqueue" && decision.openChat) {
             readiness ??= store.sendPlan
               ? chatlessReadiness(await store.sendPlan(organizationId, flow.id))
@@ -175,6 +181,9 @@ type LeadEvent = { organizationId: string; leadId: string; contactId: string };
  * Un lead entró a una etapa: encola el primer paso de cada flujo `stage_changed` activo que reaccione
  * a ella. Una vez por lead y etapa (ir y volver no repite el mensaje). Nunca lanza: lo llama la
  * puerta del embudo y un fallo aquí no puede costar el movimiento del lead.
+ *
+ * Excepción: un flujo que SOLO etiqueta corre en CADA entrada, o al volver a una etapa las etiquetas quedarían
+ * desfasadas. No hay bucle posible: ni `set_stage` ni `add_tag` de un flujo emiten eventos.
  */
 export async function onLeadStageChanged(
   input: LeadEvent & { toStageId: string },
@@ -184,12 +193,21 @@ export async function onLeadStageChanged(
 ): Promise<number> {
   if (!enabled()) return 0;
   try {
+    const key = stageDedupeKey(input.leadId, input.toStageId);
+    const tagOnly = new Set<string>();
+    if (store.isTagOnlyFlow) {
+      for (const flow of await store.activeFlows(input.organizationId, "stage_changed")) {
+        if (await store.isTagOnlyFlow(input.organizationId, flow.id)) tagOnly.add(flow.id);
+      }
+    }
+    const entry = `${key}:${now().getTime()}`;
     return await emitAutomationEvent(
       {
         organizationId: input.organizationId,
         trigger: "stage_changed",
         contactId: input.contactId,
-        dedupeKey: stageDedupeKey(input.leadId, input.toStageId),
+        dedupeKey: key,
+        dedupeKeyFor: (f) => (tagOnly.has(f.id) ? entry : key),
         matches: (f) => stageFlowMatches(parseTriggerConfig(f.triggerConfig), input.toStageId),
       },
       store,

@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { manualDedupeKey, manualRunContext } from "@/lib/automation";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
+import { runsWithoutChat } from "@/server/automation/events";
 import { AutomationError } from "@/server/automation/http";
 import { dbTriggerStore, type TriggerStore } from "@/server/automation/trigger-store";
 
@@ -70,8 +71,11 @@ export async function triggerManualFlow(
     throw new AutomationError("contact_not_found", 404, "El contacto no existe");
   }
   // Sin chat real de WhatsApp no hay a dónde mandar (y un contacto del Laboratorio jamás recibe nada): se dice ahora
-  // en vez de dejar una ejecución que fallaría sola en la cola.
-  if (!(await deps.store.hasRealConversation(input.organizationId, input.contactId))) {
+  // en vez de dejar una ejecución que fallaría sola en la cola. Un flujo que solo etiqueta no necesita chat.
+  if (
+    !(await deps.store.hasRealConversation(input.organizationId, input.contactId)) &&
+    !(await runsWithoutChat(deps.store, input.organizationId, input.flowId, input.contactId))
+  ) {
     throw new AutomationError("no_conversation", 422, "Este contacto no tiene un chat de WhatsApp al que enviar");
   }
 

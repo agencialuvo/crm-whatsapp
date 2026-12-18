@@ -74,6 +74,13 @@ export type TriggerStore = {
   lastInboundAt?(organizationId: string, contactId: string): Promise<Date | null>;
   hasRealConversation(organizationId: string, contactId: string): Promise<boolean>;
   /**
+   * ¿El flujo solo etiqueta (sin envíos, esperas ni otras acciones)? Repetirlo es inocuo. Opcional: sin él, ningún
+   * flujo cuenta como tal.
+   */
+  isTagOnlyFlow?(organizationId: string, flowId: string): Promise<boolean>;
+  /** ¿Es un contacto del Laboratorio? Opcional: sin él nadie queda eximido de tener chat real. */
+  isLabContact?(organizationId: string, contactId: string): Promise<boolean>;
+  /**
    * Encola el primer paso del flujo. `true` si insertó; `false` si ya estaba encolado, el flujo no tiene pasos o ya
    * hay una ejecución de ese flujo y contacto con alguna de las `equivalentKeys`.
    */
@@ -225,6 +232,27 @@ export const dbTriggerStore: TriggerStore = {
       )
       .limit(1);
     return !!row;
+  },
+
+  async isLabContact(organizationId, contactId) {
+    const cv = schema.conversation;
+    const [row] = await getDb()
+      .select({ id: cv.id })
+      .from(cv)
+      .where(scoped(cv.organizationId, organizationId, eq(cv.contactId, contactId), eq(cv.isTest, true)))
+      .limit(1);
+    return !!row;
+  },
+
+  async isTagOnlyFlow(organizationId, flowId) {
+    const s = schema.automationStep;
+    const steps = await getDb()
+      .select({ stepType: s.stepType })
+      .from(s)
+      .where(scoped(s.organizationId, organizationId, eq(s.flowId, flowId)));
+    const tags = ["add_tag", "remove_tag"];
+    const harmless = [...tags, "condition", "switch", "end_flow"];
+    return steps.some((x) => tags.includes(x.stepType)) && steps.every((x) => harmless.includes(x.stepType));
   },
 
   /**

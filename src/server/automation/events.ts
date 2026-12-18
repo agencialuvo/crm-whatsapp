@@ -37,6 +37,15 @@ export type AutomationEvent = {
   gate?: (flow: FlowRef) => Promise<{ reason: SkipReason; detail?: Record<string, unknown> } | null>;
 };
 
+/**
+ * Para un contacto SIN chat real: ¿el flujo puede arrancar igual? Solo si no hace más que etiquetar y el contacto no es
+ * del Laboratorio. Ante la duda (el almacén no sabe responder), no.
+ */
+export async function runsWithoutChat(store: TriggerStore, organizationId: string, flowId: string, contactId: string): Promise<boolean> {
+  if (!store.isTagOnlyFlow || !store.isLabContact) return false;
+  return (await store.isTagOnlyFlow(organizationId, flowId)) && !(await store.isLabContact(organizationId, contactId));
+}
+
 /** Devuelve cuántas ejecuciones nuevas arrancó (0 si no había flujos, no aplicaba o ya estaban arrancadas). */
 export async function emitAutomationEvent(
   event: AutomationEvent,
@@ -50,14 +59,16 @@ export async function emitAutomationEvent(
     store.logSkip?.({ organizationId: event.organizationId, flowId: flow.id, contactId: event.contactId, skipKey: keyOf(flow), reason, ...(detail ? { detail } : {}) });
 
   // Sin chat de WhatsApp real no hay a dónde mandar (y un contacto del Laboratorio jamás recibe nada): no se llena la
-  // cola de ejecuciones que fallarían al instante, pero el cliente queda «omitido» con su motivo en cada flujo.
-  if (!(await store.hasRealConversation(event.organizationId, event.contactId))) {
-    for (const flow of flows) await skip(flow, "no_chat_event");
-    return 0;
-  }
+  // cola de ejecuciones que fallarían al instante, pero el cliente queda «omitido» con su motivo en cada flujo. La única
+  // excepción son los flujos que solo etiquetan (mostrador, alta manual).
+  const hasChat = await store.hasRealConversation(event.organizationId, event.contactId);
 
   let started = 0;
   for (const flow of flows) {
+    if (!hasChat && !(await runsWithoutChat(store, event.organizationId, flow.id, event.contactId))) {
+      await skip(flow, "no_chat_event");
+      continue;
+    }
     const blocked = event.gate ? await event.gate(flow) : null;
     if (blocked) {
       await skip(flow, blocked.reason, blocked.detail);
