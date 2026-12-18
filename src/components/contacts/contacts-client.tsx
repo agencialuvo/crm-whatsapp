@@ -33,6 +33,7 @@ import { NewContactDialog } from "./new-contact-dialog";
 import { StartConversation } from "./start-conversation";
 import { DialogCloseButton } from "@/components/ui/dialog-close";
 import { SearchSelect } from "@/components/ui/search-select";
+import { ContactTags } from "@/components/tags/contact-tags";
 import { HeaderTools } from "@/components/header-tools";
 import { PAGE_CONTAINER } from "@/lib/page-container";
 
@@ -399,6 +400,7 @@ function EditDialog({
               onChange={(e) => setNotes(e.target.value)}
             />
           </div>
+          <ContactTags contactId={contact.id} />
           {/* 027 */}
           <label className="flex items-start gap-2 text-sm">
             <input

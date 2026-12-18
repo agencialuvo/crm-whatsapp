@@ -26,6 +26,7 @@ import {
   SaleItemsField,
   useSaleCart,
 } from "@/components/negocio/sale-cart";
+import { ContactTags } from "@/components/tags/contact-tags";
 import { dayIsoInTz } from "@/lib/time/slots";
 import {
   birthdayLabel,
@@ -520,6 +521,8 @@ export function ClientDialog({
             </div>
           </dl>
 
+          {currentId && <ContactTags contactId={currentId} readOnly />}
+
           {currentId && <LoyaltyCardPanel contactId={currentId} className="mb-4" />}
 
           {historySection}
@@ -770,6 +773,8 @@ export function ClientDialog({
               />
             </Field>
             )}
+
+            {currentId && <ContactTags contactId={currentId} />}
 
             <ModalFooter error={formError}>
               {!creating && (

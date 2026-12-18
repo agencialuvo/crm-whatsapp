@@ -17,11 +17,14 @@ export function TagPicker({
   tags,
   onChange,
   disabled,
+  readOnly,
 }: {
   contactId: string;
   tags: TagDto[];
   onChange: (tags: TagDto[]) => void;
   disabled?: boolean;
+  /** Solo mostrar: sin ✕ ni «+ Etiqueta». */
+  readOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState<TagWithCount[] | null>(null);
@@ -103,9 +106,14 @@ export function TagPicker({
         {tags.map((t) => (
           <span
             key={t.id}
-            className={cn("inline-flex items-center gap-1 rounded-full border py-0.5 pl-2 pr-1 text-xs font-medium", tagColorClass(t.color))}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full border py-0.5 pl-2 text-xs font-medium",
+              readOnly ? "pr-2" : "pr-1",
+              tagColorClass(t.color)
+            )}
           >
             {t.name}
+            {!readOnly && (
             <button
               type="button"
               aria-label={`Quitar la etiqueta ${t.name}`}
@@ -115,8 +123,10 @@ export function TagPicker({
             >
               <X className="h-3 w-3" strokeWidth={2} />
             </button>
+            )}
           </span>
         ))}
+        {!readOnly && (
         <button
           type="button"
           disabled={disabled || busy}
@@ -126,6 +136,7 @@ export function TagPicker({
         >
           <Plus className="h-3 w-3" strokeWidth={2} /> Etiqueta
         </button>
+        )}
       </div>
       {tags.length === 0 && !open && <p className="mt-1.5 text-xs text-text-3">Sin etiquetas.</p>}
 
@@ -141,6 +152,12 @@ export function TagPicker({
             disabled={busy}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
+              // Dentro de una ventana, Escape cierra solo este selector, no la ventana entera.
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setOpen(false);
+                return;
+              }
               if (e.key !== "Enter") return;
               e.preventDefault();
               if (available[0]) void assign({ tagId: available[0].id });

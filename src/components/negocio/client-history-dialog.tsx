@@ -6,6 +6,7 @@ import { LoyaltyCardPanel } from "@/components/negocio/loyalty-card";
 import { Modal } from "@/components/negocio/modal";
 import { DataTablePagination, DataTableToolbar } from "@/components/ui/data-table-pagination";
 import { useDataTable } from "@/components/ui/use-data-table";
+import { ContactTags } from "@/components/tags/contact-tags";
 import { birthdayLabel, dateNumeric, formatPeruPhone, money } from "@/lib/salon/format";
 import { PAYMENT_LABELS } from "@/lib/salon/schemas";
 import type { SalonClientDetailDto } from "@/lib/salon/types";
@@ -90,6 +91,11 @@ export function ClientHistoryDialog({
             </div>
           )}
         </dl>
+      )}
+      {detail && (
+        <div className="mb-3">
+          <ContactTags contactId={clientId} readOnly />
+        </div>
       )}
       {detail && <LoyaltyCardPanel contactId={clientId} className="mb-3" />}
       {error ? null : !detail ? null : detail.history.length === 0 ? (
