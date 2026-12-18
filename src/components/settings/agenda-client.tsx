@@ -13,6 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { hhmmTo12h } from "@/lib/time/slots";
 import {
   CONNECTOR_META,
   CONNECTOR_ORDER,
@@ -226,6 +227,15 @@ export function AgendaClient() {
                       </button>
                     </div>
                   ))}
+                  {open && (
+                    // Los campos guardan 24 h y cada navegador los pinta a su manera: esto es lo que verá el cliente.
+                    <p className="text-xs text-text-3">
+                      {intervals
+                        .filter((iv) => iv.start && iv.end)
+                        .map((iv) => `${hhmmTo12h(iv.start)} – ${hhmmTo12h(iv.end)}`)
+                        .join(" y ")}
+                    </p>
+                  )}
                   {open && (
                     <button
                       type="button"

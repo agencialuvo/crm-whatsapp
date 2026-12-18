@@ -58,6 +58,7 @@ import { loadTemporalContext } from "@/server/ai/turn-context";
 import { appendAiNote } from "@/lib/agent/notes";
 import { textoParaModelo } from "@/lib/agent/history";
 import { partirParaCanal } from "@/lib/agent/split";
+import { a12Horas } from "@/lib/agent/hora-12";
 import { renderKbForPrompt } from "@/lib/kb-budget";
 import { revalidarTurno } from "@/server/ai/turn-guard";
 import { revalidarEntrega } from "@/server/ai/entrega-guard";
@@ -837,7 +838,8 @@ async function deliverReply(
   /** `pacer` = el ritmo del turno (pausa entre mensajes); sin él, sin pausa. */
   opts: { traspasarSiFalla?: boolean; pacer?: Pacer } = {}
 ): Promise<"entregado" | "fallido" | "cortado"> {
-  const partes = partirParaCanal(text, (t) => textFits(conversation.channel, t));
+  // Ninguna hora en 24 h llega al cliente, la haya escrito el sistema o el modelo.
+  const partes = partirParaCanal(a12Horas(text), (t) => textFits(conversation.channel, t));
   if (conversation.isTest) {
     for (const parte of partes) {
       if ((await opts.pacer?.()) === false) return "cortado";

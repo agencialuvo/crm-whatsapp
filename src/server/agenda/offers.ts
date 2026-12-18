@@ -202,7 +202,8 @@ export function sameInstant(a: string, b: string): boolean {
  */
 export const CABECERA_HUECOS =
   "Horarios vigentes de esta conversación. Para book_slot (o reschedule_booking, si es para mover una cita) " +
-  "usa el startUtc EXACTO de la columna derecha, copiado tal cual:";
+  "usa el startUtc EXACTO de la columna derecha, copiado tal cual. Esa columna está en UTC: al cliente dile " +
+  "SOLO la hora de la izquierda (local, en 12 h):";
 
 /**
  * Los huecos vigentes, en la forma en que el modelo puede usarlos.

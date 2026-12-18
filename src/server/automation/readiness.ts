@@ -61,7 +61,7 @@ export function sampleRender(triggerType: string, today: string): (raw: string) 
   const vars = {
     name: "Cliente",
     fecha: booking ? "mañana" : null,
-    hora: booking ? "10:00" : null,
+    hora: booking ? "10:00 a.m." : null,
     servicio: booking || triggerType === "ad_referral" || triggerType === "sale_completed" ? "Servicio" : null,
     loyalty:
       triggerType === "loyalty_reward_unlocked" || triggerType === "loyalty_stamp_earned" || triggerType === "loyalty_reward_expiring"
