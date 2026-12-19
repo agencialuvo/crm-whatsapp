@@ -61,7 +61,7 @@ export async function GET(req: Request) {
     }
   }
 
-  // Sin logo propio (o si el archivo se perdió): el icono de Agencia Luvo.
+  // Sin logo propio (o si el archivo se perdió): el icono de LIA.
   return new Response(null, {
     status: 307,
     headers: { location: DEFAULT_FAVICON_SRC, "cache-control": "private, max-age=60", vary: "cookie" },

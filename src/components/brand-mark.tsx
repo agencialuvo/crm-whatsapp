@@ -1,4 +1,4 @@
-import type { Branding } from "@/lib/branding";
+import { DEFAULT_BRANDING, type Branding } from "@/lib/branding";
 import {
   BRAND_CYAN,
   BRAND_CYAN_ON_TILE,
@@ -8,6 +8,7 @@ import {
   isVoceroName,
 } from "@/lib/brand";
 import { faviconHref, faviconInitial } from "@/lib/favicon";
+import { DEFAULT_FAVICON_SRC, DEFAULT_LOGO_SRC } from "@/lib/favicon-default";
 import { cn } from "@/lib/utils";
 
 /**
@@ -79,6 +80,9 @@ export function BrandTile({
           alt=""
           className="h-full w-full object-contain"
         />
+      ) : branding.name === DEFAULT_BRANDING.name ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={DEFAULT_FAVICON_SRC} alt="" className="h-full w-full object-contain" />
       ) : isVoceroName(branding.name) ? (
         <BrandMark className="h-[64%] w-[64%]" cyan={BRAND_CYAN_ON_TILE} />
       ) : (
@@ -103,6 +107,11 @@ const TILE_SIZE = {
   lg: "h-[44px] w-[44px] rounded-[13px] text-[22px]",
 } as const;
 
+const LOGO_SIZE = {
+  md: "h-[30px]",
+  lg: "h-[44px]",
+} as const;
+
 /**
  * La marca completa, como en la cabecera de la landing: trazo + wordmark
  * "vocero" en minúsculas y bien apretado. Una instancia rebautizada ve en su
@@ -118,6 +127,15 @@ export function BrandLogo({
   size?: keyof typeof WORDMARK_SIZE;
   className?: string;
 }) {
+  // Sin marca propia (ni nombre ni logo subido): el logo oficial de LIA.
+  if (branding.name === DEFAULT_BRANDING.name && !branding.favicon) {
+    return (
+      <span className={cn("flex items-center", className)}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={DEFAULT_LOGO_SRC} alt={branding.name} className={cn("w-auto", LOGO_SIZE[size])} />
+      </span>
+    );
+  }
   if (isVoceroName(branding.name) && !branding.favicon) {
     return (
       <span className={cn("flex items-center gap-2 text-foreground", className)}>

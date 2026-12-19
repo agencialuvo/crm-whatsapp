@@ -5,9 +5,9 @@
 /*
   Sistema de diseño de LIA: verde esmeralda (#10b981, hover #059669), carbón
   marino (#0f172a) como tinta, hielo suave (#f8fafc) como fondo claro y gris
-  pizarra para el texto secundario. Títulos en Plus Jakarta Sans, interfaz en
-  Inter, Instrument Serif itálica para los acentos editoriales e IBM Plex Mono
-  para etiquetas y horas.
+  pizarra para el texto secundario. Tipografía Archivo para la interfaz,
+  Instrument Serif itálica para los acentos editoriales e IBM Plex Mono para
+  etiquetas y horas.
   El esmeralda es claro: encima va tinta carbón (blanco no llega a AA) y como
   texto se usa su variante oscura (--accent-ink).
 
@@ -154,9 +154,13 @@
   h5,
   h6 {
     color: var(--heading);
-    font-family: var(--font-heading), var(--font-sans), system-ui, sans-serif;
-    /* Peso base de título; una clase `font-*` en el elemento gana. */
-    font-weight: 600;
+  }
+  /* Sin halo al enfocar: los campos ya marcan el foco con el borde. */
+  :focus,
+  :focus-visible,
+  :focus-within {
+    --tw-ring-shadow: 0 0 #0000 !important;
+    --tw-ring-offset-shadow: 0 0 #0000 !important;
   }
   ::selection {
     background: var(--accent);
@@ -179,6 +183,30 @@
   /* Mosaico de marca: fondo transparente (la inicial o el logo van en el acento). */
   .brand-tile {
     background: transparent;
+  }
+
+  /* Botón principal de las pantallas de entrada (login, recuperación): verde
+     propio con texto blanco; al pasar, se aclara y lo cruza un destello. */
+  .auth-screen button.bg-primary {
+    position: relative;
+    overflow: hidden;
+    background-color: #07897c;
+    color: #fff;
+  }
+  .auth-screen button.bg-primary:hover {
+    background-color: #0a9e8f;
+  }
+  .auth-screen button.bg-primary::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.35) 50%, transparent 70%);
+    transform: translateX(-100%);
+    pointer-events: none;
+  }
+  .auth-screen button.bg-primary:hover::after {
+    transform: translateX(100%);
+    transition: transform 0.7s ease;
   }
 
   /* Rejilla difuminada del hero de la landing (login) */

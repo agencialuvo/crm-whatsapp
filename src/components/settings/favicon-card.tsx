@@ -31,7 +31,7 @@ export function FaviconCard({ branding }: { branding: Branding }) {
   const [rev, setRev] = useState(0);
   const [actual, setActual] = useState(branding.favicon);
 
-  // Sin logo propio se ve el de Agencia Luvo, el mismo que lleva la pestaña.
+  // Sin logo propio se ve el de LIA, el mismo que lleva la pestaña.
   const src = actual
     ? `${faviconHref({ ...branding, favicon: actual })}&r=${rev}`
     : DEFAULT_FAVICON_SRC;
@@ -138,11 +138,11 @@ export function FaviconCard({ branding }: { branding: Branding }) {
           />
           <div className="min-w-0 flex-1">
             <p className="text-sm">
-              {actual ? "Logo propio" : "Icono de Agencia Luvo"}
+              {actual ? "Logo propio" : "Icono de LIA"}
             </p>
             <p className="mt-0.5 text-xs text-text-3">
               {actual
-                ? "Reemplaza al de Agencia Luvo en la pestaña y en la barra lateral. Puedes quitarlo para volver a él."
+                ? "Reemplaza al de LIA en la pestaña y en la barra lateral. Puedes quitarlo para volver a él."
                 : "Es el icono predeterminado de la pestaña. Sube tu logo para reemplazarlo."}
             </p>
           </div>

@@ -6,6 +6,8 @@ import { isValidTimeZone } from "@/lib/time/slots";
  * marca (nombre, zona horaria), así que se lee como «sin color propio».
  */
 const LEGACY_DEFAULT_ACCENT = "#0328ba";
+/** El nombre por defecto anterior; se guardaba igual, sin que nadie lo eligiera. */
+const LEGACY_DEFAULT_NAME = "AGENCIA LUVO";
 
 /**
  * White-label: nombre del CRM, acento y moneda por organización.
@@ -55,7 +57,7 @@ export type Branding = {
 };
 
 export const DEFAULT_BRANDING: Branding = {
-  name: "AGENCIA LUVO",
+  name: "LIA",
   // El esmeralda de LIA. Cada negocio lo cambia en Configuración → Marca.
   accent: "#10b981",
   currency: DEFAULT_CURRENCY,
@@ -223,7 +225,8 @@ export function accentCssVariables(accentHex: string): string {
 }
 
 export function normalizeBranding(input: Partial<Branding> | null): Branding {
-  const name = input?.name?.trim().slice(0, 30) || DEFAULT_BRANDING.name;
+  const savedName = input?.name?.trim().slice(0, 30);
+  const name = savedName && savedName !== LEGACY_DEFAULT_NAME ? savedName : DEFAULT_BRANDING.name;
   const saved = input?.accent && isValidHex(input.accent) ? input.accent.toLowerCase() : null;
   const accent = saved && saved !== LEGACY_DEFAULT_ACCENT ? saved : DEFAULT_BRANDING.accent;
   const currency = isCurrency(input?.currency)
