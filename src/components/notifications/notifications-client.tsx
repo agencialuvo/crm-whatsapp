@@ -145,8 +145,7 @@ export function NotificationsClient({ timezone }: { timezone: string }) {
           <Button
             variant="outline"
             size="sm"
-            role="switch"
-            aria-checked={sound}
+            aria-pressed={sound}
             onClick={() => {
               const next = !sound;
               setNotificationSoundEnabled(next);

@@ -25,7 +25,6 @@ export const subscriptionActionSchema = z.object({
   /** Todo cambio manual deja un motivo. */
   reason: z.string().trim().min(3, "Escribe el motivo (mínimo 3 letras)").max(300, "Máximo 300 caracteres"),
 });
-export type SubscriptionActionInput = z.infer<typeof subscriptionActionSchema>;
 
 export const organizationsQuerySchema = z.object({
   q: z.string().trim().max(120).optional(),
@@ -128,5 +127,3 @@ export type OrganizationDetailDto = {
   /** 046 — Cobros de la pasarela (solo metadatos). */
   payments: PaymentDto[];
 };
-
-export const AUDIT_ACTIONS = ["grant", "revoke", ...SUB_ACTIONS] as const;

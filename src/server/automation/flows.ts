@@ -23,7 +23,7 @@ import { codeJsEnabled } from "@/server/automation/flag";
 import { describeAdTrigger, nextCopyName } from "@/lib/automation-dto";
 import { resolveOption } from "@/server/automation/ad-options";
 import { AutomationError } from "@/server/automation/http";
-import { syncEdges } from "@/server/automation/graph";
+import { stepOrder, syncEdges } from "@/server/automation/graph";
 import { existingTagIds } from "@/server/tags/store";
 import { activeFlowLimitOf, canActivateFlow, flowLimitMessage } from "@/lib/plan-limits";
 import { getOrganizationContext } from "@/server/business/organization-context";
@@ -92,13 +92,6 @@ export async function loadFlow(organizationId: string, id: string): Promise<Flow
   if (!row) throw notFound();
   return row;
 }
-
-/** El orden de ejecución: el mismo criterio con que el worker y los disparadores eligen el paso. */
-const stepOrder = () => [
-  asc(schema.automationStep.positionY),
-  asc(schema.automationStep.positionX),
-  asc(schema.automationStep.id),
-];
 
 async function countStepsOfType(organizationId: string, flowId: string, stepType: string): Promise<number> {
   const s = schema.automationStep;

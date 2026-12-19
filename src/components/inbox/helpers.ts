@@ -83,7 +83,7 @@ const VARIABLE = /\{\{\s*(\d+)\s*\}\}/g;
  * complete, y `unresolvedVariables` impide enviarlo así.
  */
 export function fillQuickTemplate(body: string, firstName: string): string {
-  return body.replace(VARIABLE, (m, n: string) =>
+  return body.replace(VARIABLE, (_m, n: string) =>
     n === "1" && firstName ? firstName : `{{${n}}}`
   );
 }

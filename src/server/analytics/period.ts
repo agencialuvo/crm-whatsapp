@@ -9,6 +9,7 @@ import {
 import type { PeriodDto } from "@/lib/analytics";
 import { DEFAULT_TIMEZONE } from "@/server/agenda/settings";
 import { getBrandingTimezone } from "@/server/branding";
+import { daysBetween } from "@/lib/time/calendar";
 
 /**
  * 019 — El periodo consultado, resuelto en la zona del NEGOCIO.
@@ -66,12 +67,7 @@ export async function businessTimezone(organizationId: string): Promise<string> 
 }
 
 /** Días de diferencia entre dos fechas de calendario. */
-export function daysApart(fromISO: string, toISO: string): number {
-  return Math.round(
-    (Date.parse(`${toISO}T00:00:00Z`) - Date.parse(`${fromISO}T00:00:00Z`)) /
-      86_400_000
-  );
-}
+export const daysApart = daysBetween;
 
 function medianoche(isoDate: string, timezone: string): Date {
   const d = zonedWallClockToUtc(isoDate, "00:00", timezone);
@@ -112,11 +108,11 @@ export function resolvePeriod(input: {
   ) {
     throw new PeriodError(FORMATO);
   }
-  if (daysApart(from, to) < 0) {
+  if (daysBetween(from, to) < 0) {
     throw new PeriodError("La fecha inicial va antes que la final");
   }
 
-  const days = daysApart(from, to) + 1;
+  const days = daysBetween(from, to) + 1;
   if (days > MAX_DAYS) {
     throw new PeriodError(`El rango máximo es de ${MAX_DAYS} días`);
   }

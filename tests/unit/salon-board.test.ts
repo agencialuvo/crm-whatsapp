@@ -42,7 +42,7 @@ describe("buildBoardSlots", () => {
   it("sin citas: todas las sillas libres", () => {
     const [first] = build();
     expect(first).toMatchObject({ capacity: 3, booked: 0, free: 3, blocked: false, past: false });
-    expect(first!.time).toBe("09:00");
+    expect(first!.time).toBe("9:00 a.m.");
     expect(first!.workingStaffIds).toEqual(["stf_a", "stf_b", "stf_c"]);
   });
 

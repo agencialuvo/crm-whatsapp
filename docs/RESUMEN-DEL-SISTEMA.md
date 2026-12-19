@@ -298,7 +298,7 @@ Observaciones de la revisión del código, para planificar:
 
 - **El catálogo de servicios, precios y barberos todavía no llega al prompt del agente.** Existe `getBarbershopAiContext` (`src/server/ai/barbershop-context.ts`) que arma ese texto, pero ningún código lo invoca. Hoy el agente solo conoce lo que esté en la base de conocimiento y, con `SALON`, la oferta cuya palabra clave dispare el mensaje. Hasta conectarlo, los precios y horarios deben cargarse a mano en la base de conocimiento.
 - **Los clientes simulados del Laboratorio son de una ferretería** (taladros, martillos, pintura). Conviene reemplazarlos por escenarios de barbería para que el score sea representativo.
-- **El saludo automático de cumpleaños por WhatsApp no está operativo.** `src/server/business/marketing-automations.ts` es un esqueleto con el envío comentado y nadie lo invoca. Lo que sí funciona es el **descuento** de cumpleaños en Caja.
+- **El saludo de cumpleaños por WhatsApp sale por Automatizaciones** (disparador de cumpleaños, con el módulo `AUTOMATIONS` encendido); el **descuento** de cumpleaños se aplica en Caja.
 - **Estado de la agenda y SALON en producción:** se activan por variables de entorno en Render (`AGENDA`, `SALON`, `CHANNELS`, `ATRIBUCION`, `NEXT_PUBLIC_NAV_V2`). La última se lee al construir, por lo que requiere reconstruir sin caché.
 - **Pendientes del lado del negocio:** definir el monto mínimo de sello, configurar Ajustes → IA y WhatsApp en producción (con un token nuevo), cargar la base de conocimiento y rotar las credenciales de Meta que se compartieron por chat.
 

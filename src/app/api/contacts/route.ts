@@ -22,31 +22,34 @@ export const GET = withAuth(async (session, req: Request) => {
   // Etapa de cada contacto en una consulta aparte: una subconsulta
   // correlacionada aquí choca con el `id` de `lead` ("column reference id is
   // ambiguous"), y un join duplicaría contactos con más de un lead.
-  const leadStages = await db
-    .select({
-      contactId: schema.lead.contactId,
-      stageName: schema.pipelineStage.name,
-      priority: schema.lead.priority,
-    })
-    .from(schema.lead)
-    .innerJoin(
-      schema.pipelineStage,
-      eq(schema.pipelineStage.id, schema.lead.stageId)
-    )
-    .where(scoped(schema.lead.organizationId, session.organizationId));
-  const stageByContact = new Map(
-    leadStages.map((r) => [r.contactId, r.stageName])
-  );
-  const priorityByContact = new Map(
-    leadStages.map((r) => [r.contactId, r.priority])
-  );
+  const loadLeadStages = (contactIds?: string[]) =>
+    db
+      .select({
+        contactId: schema.lead.contactId,
+        stageName: schema.pipelineStage.name,
+        priority: schema.lead.priority,
+      })
+      .from(schema.lead)
+      .innerJoin(
+        schema.pipelineStage,
+        eq(schema.pipelineStage.id, schema.lead.stageId)
+      )
+      .where(
+        scoped(
+          schema.lead.organizationId,
+          session.organizationId,
+          contactIds ? inArray(schema.lead.contactId, contactIds) : undefined
+        )
+      );
+  // Con filtro de etapa hacen falta todas ANTES de buscar; sin él, solo las de las filas que se devuelven.
+  const allStages = stage ? await loadLeadStages() : null;
 
   const search = busquedaDeContacto(schema.contact.name, schema.contact.phone, q);
 
   // El filtro de etapa se aplica ANTES del límite: si no, un contacto de la
   // etapa buscada podría quedar fuera por el corte de 200.
-  const stageContactIds = stage
-    ? leadStages.filter((r) => r.stageName === stage).map((r) => r.contactId)
+  const stageContactIds = allStages
+    ? allStages.filter((r) => r.stageName === stage).map((r) => r.contactId)
     : null;
   if (stageContactIds?.length === 0) return Response.json({ contacts: [] });
 
@@ -64,8 +67,16 @@ export const GET = withAuth(async (session, req: Request) => {
     .orderBy(desc(schema.contact.updatedAt))
     .limit(200);
 
-  const contacts = rows
-    .filter((c) => includeArchived || !c.archivedAt)
+  const visible = rows.filter((c) => includeArchived || !c.archivedAt);
+  const leadStages =
+    allStages ?? (visible.length > 0 ? await loadLeadStages(visible.map((c) => c.id)) : []);
+  const stageByContact = new Map(
+    leadStages.map((r) => [r.contactId, r.stageName])
+  );
+  const priorityByContact = new Map(
+    leadStages.map((r) => [r.contactId, r.priority])
+  );
+  const contacts = visible
     .map((c) =>
       serializeContact(
         c,

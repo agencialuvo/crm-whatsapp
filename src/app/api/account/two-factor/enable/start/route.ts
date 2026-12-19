@@ -3,6 +3,7 @@ import { z } from "zod";
 import { apiError, parseBody, withAccountAuth } from "@/lib/api";
 import { getAuth } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { maskEmail } from "@/lib/utils";
 import { changeCodeAvailable, verifyCurrentPassword } from "@/server/auth/password-change";
 import { isTwoFactorEnabled, sendSetupCode } from "@/server/auth/two-factor";
 
@@ -12,11 +13,6 @@ const bodySchema = z.object({ currentPassword: z.string().min(1, "Escribe tu con
 
 const CODE_LIMIT = { windowMs: 10 * 60 * 1000, max: 3 };
 const GUESS_LIMIT = { windowMs: 10 * 60 * 1000, max: 8 };
-
-function maskEmail(email: string): string {
-  const [local = "", domain = ""] = email.split("@");
-  return `${local.slice(0, 2)}***@${domain}`;
-}
 
 /**
  * Activar el 2FA, paso 1. Con la contraseña actual correcta manda un código de PRUEBA

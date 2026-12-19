@@ -91,8 +91,3 @@ export async function resolveInstanceOrg(): Promise<string | null> {
   cachedOrgId = rows[0]?.id ?? null;
   return cachedOrgId;
 }
-
-/** Solo para tests. */
-export function resetInstanceOrgCache(): void {
-  cachedOrgId = null;
-}

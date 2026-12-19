@@ -2,6 +2,7 @@ import { z } from "zod";
 import { apiError, parseBody } from "@/lib/api";
 import { CAPTCHA_ACTIONS, CAPTCHA_REQUIRED_MESSAGE } from "@/lib/captcha";
 import { AUTH_RATE_LIMIT, checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { maskEmail } from "@/lib/utils";
 import { captchaEnabled, issueCaptchaProof, verifyCaptchaHeader, verifyCaptchaProof } from "@/server/auth/captcha";
 import { changeCodeAvailable, verifyCurrentPassword } from "@/server/auth/password-change";
 import { findPendingSignupWithPassword, sendSignupCode } from "@/server/auth/signup-verification";
@@ -16,11 +17,6 @@ const bodySchema = z.object({
 
 /** Pocos códigos por cuenta, para no usar el CRM como bomba de correo. */
 const CODE_LIMIT = { windowMs: 10 * 60 * 1000, max: 3 };
-
-function maskEmail(email: string): string {
-  const [local = "", domain = ""] = email.split("@");
-  return `${local.slice(0, 2)}***@${domain}`;
-}
 
 /**
  * Inicio de sesión con 2FA, paso 1. Con correo y contraseña CORRECTOS de una cuenta

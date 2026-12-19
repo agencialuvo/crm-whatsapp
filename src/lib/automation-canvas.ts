@@ -1,4 +1,4 @@
-import { CASE_HANDLE_PREFIX, EDGE_HANDLES, caseHandle, switchCaseIds, waitReplyConfigSchema, type EdgeHandle } from "@/lib/automation";
+import { CASE_HANDLE_PREFIX, caseHandle, switchCaseIds, waitReplyConfigSchema, type EdgeHandle } from "@/lib/automation";
 import {
   TRIGGER_NODE_TYPE,
   handleLabel,
@@ -485,7 +485,6 @@ export const isNewNodeId = (id: string): boolean => id.startsWith("new_");
 
 /** Todos los tipos de paso tienen forma en el lienzo (si se añade uno al motor, esto lo recuerda en las pruebas). */
 export const KNOWN_STEP_TYPES: readonly string[] = STEP_TYPES;
-export const KNOWN_HANDLES: readonly string[] = EDGE_HANDLES;
 
 /* ─── Comparar configuraciones ─── */
 

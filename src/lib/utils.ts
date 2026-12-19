@@ -47,3 +47,14 @@ export function formatPhone(phone: string | null | undefined): string {
   // 003: contactos BSUID pueden no tener teléfono.
   return phone ? `+${phone}` : "Sin teléfono";
 }
+
+/** Minúsculas y sin tildes: «jose» encuentra «José». */
+export function foldText(text: string): string {
+  return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+/** `maria@gmail.com` → `ma***@gmail.com`: se confirma a dónde llegó sin exponer el correo entero. */
+export function maskEmail(email: string): string {
+  const [local = "", domain = ""] = email.split("@");
+  return `${local.slice(0, 2)}***@${domain}`;
+}

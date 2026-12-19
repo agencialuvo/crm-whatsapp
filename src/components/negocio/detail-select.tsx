@@ -2,14 +2,9 @@
 
 import { useId, useMemo, useState } from "react";
 import { Search } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, foldText } from "@/lib/utils";
 
 export type DetailOption = { id: string; name: string; active: boolean };
-
-/** Minúsculas y sin tildes: «jose» encuentra «José». */
-function fold(text: string): string {
-  return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-}
 
 /**
  * Casilla «Detallar … (Opcional)» con una lista para marcar cuáles.
@@ -63,8 +58,8 @@ export function DetailSelect({
     [all, selected]
   );
   const visible = useMemo(() => {
-    const q = fold(query.trim());
-    return q ? options.filter((o) => fold(o.name).includes(q)) : options;
+    const q = foldText(query.trim());
+    return q ? options.filter((o) => foldText(o.name).includes(q)) : options;
   }, [options, query]);
 
   const nothingToPick = options.length === 0;

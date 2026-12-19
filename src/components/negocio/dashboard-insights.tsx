@@ -17,6 +17,7 @@ import {
   type RepurchaseSettings,
 } from "@/lib/salon/repurchase-reminder";
 import { cn } from "@/lib/utils";
+import { SearchSelect } from "@/components/ui/search-select";
 
 /**
  * Panel — métricas de negocio: cada cuántos días vuelve un cliente. Las cuentas son de `src/lib/salon/insights.ts`; aquí solo se pintan.
@@ -282,19 +283,14 @@ function SettingsModal({ onClose, onSaved }: { onClose: () => void; onSaved: () 
                 {REPURCHASE_VARIABLES.map((v) => v.key).join(", ")}. Ejemplo: «{REPURCHASE_EXAMPLE_MESSAGE}»
               </p>
             ) : (
-              <select
+              <SearchSelect
                 id="repurchase-flow"
-                className="h-9 w-full rounded-md border bg-background px-2 text-sm"
                 value={draft.flowId ?? ""}
-                onChange={(e) => set("flowId", e.target.value || null)}
-              >
-                <option value="">Sin flujo (abrir WhatsApp)</option>
-                {data.flows.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(value) => set("flowId", value || null)}
+                options={data.flows.map((f) => ({ value: f.id, label: f.name }))}
+                emptyLabel="Sin flujo (abrir WhatsApp)"
+                searchPlaceholder="Buscar flujo…"
+              />
             )}
           </div>
           <label className="block space-y-1">

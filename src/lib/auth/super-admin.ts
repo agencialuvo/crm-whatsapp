@@ -72,15 +72,6 @@ export async function isSuperAdminUser(): Promise<boolean> {
   }
 }
 
-/** Igual que `requireSuperAdmin` pero devuelve null en vez de lanzar. */
-export async function getSuperAdminOrNull(): Promise<SuperAdminContext | null> {
-  try {
-    return await requireSuperAdmin();
-  } catch {
-    return null;
-  }
-}
-
 /** Gate de las PÁGINAS del panel (server components). */
 export async function requireSuperAdminPage(): Promise<SuperAdminContext> {
   try {

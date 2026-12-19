@@ -38,20 +38,17 @@ export const tagCreateSchema = z.object({
   name: tagNameSchema,
   color: z.enum(TAG_COLORS).default("slate"),
 });
-export type TagCreateInput = z.infer<typeof tagCreateSchema>;
 
 export const tagPatchSchema = z
   .object({ name: tagNameSchema.optional(), color: z.enum(TAG_COLORS).optional() })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: "Envía al menos un campo para actualizar" });
-export type TagPatchInput = z.infer<typeof tagPatchSchema>;
 
 /** Asignar: una etiqueta existente (`tagId`) o una nueva «al vuelo» (`name` + `color`). */
 export const tagAssignSchema = z.union([
   z.object({ tagId: z.string().trim().min(1).max(64) }).strict(),
   tagCreateSchema.strict(),
 ]);
-export type TagAssignInput = z.infer<typeof tagAssignSchema>;
 
 export type TagDto = { id: string; name: string; color: string };
 /** En la lista de administración: cuántos contactos la tienen. */

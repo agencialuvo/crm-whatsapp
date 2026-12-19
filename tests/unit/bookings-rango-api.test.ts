@@ -152,7 +152,7 @@ describe("GET /api/bookings sin parámetros: la respuesta de siempre", () => {
 });
 
 describe("GET /api/bookings?from=&to=: el rango del calendario", () => {
-  it("corta a la medianoche del negocio (mirando 24 h atrás) y pasa por el tenant", async () => {
+  it("corta a la medianoche del negocio (mirando 26 h atrás) y pasa por el tenant", async () => {
     const { status, body } = await get("?from=2026-09-21&to=2026-09-27");
     expect(status).toBe(200);
     expect(body).toMatchObject({
@@ -167,8 +167,8 @@ describe("GET /api/bookings?from=&to=: el rango del calendario", () => {
       conditions: { op: string; value: Date }[];
     };
     expect(where.organizationId).toBe("org_a");
-    // 00:00 del lunes 21 en CDMX = 06:00Z; se mira desde 24 h antes.
-    expect(where.conditions[0]).toEqual({ op: "gte", value: new Date("2026-09-20T06:00:00.000Z") });
+    // 00:00 del lunes 21 en CDMX = 06:00Z; se mira desde 26 h antes (un bloqueo largo del día anterior sigue ocupando).
+    expect(where.conditions[0]).toEqual({ op: "gte", value: new Date("2026-09-20T04:00:00.000Z") });
     // Hasta la medianoche del lunes 28 en CDMX, exclusiva.
     expect(where.conditions[1]).toEqual({ op: "lt", value: new Date("2026-09-28T06:00:00.000Z") });
     expect(call("orderBy")?.args).toEqual(["asc"]);

@@ -18,7 +18,7 @@ export type Db = ReturnType<typeof getDb>;
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0] | Db;
 
 /** El orden de ejecución: el mismo criterio de siempre (arriba antes que abajo, izquierda antes que derecha). */
-const stepOrder = () => [
+export const stepOrder = () => [
   asc(schema.automationStep.positionY),
   asc(schema.automationStep.positionX),
   asc(schema.automationStep.id),

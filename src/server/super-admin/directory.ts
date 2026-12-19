@@ -1,6 +1,6 @@
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
-import { effectiveStatus, isTrialPlan, matchesStatusFilter, type EventFacts, type OrgFacts, type PlanFacts, type SubFacts } from "@/lib/saas";
+import { effectiveStatus, isTrialPlan, matchesStatusFilter, type EventFacts, type OrgFacts, type SubFacts } from "@/lib/saas";
 import type {
   AuditEntryDto,
   OrganizationDetailDto,
@@ -10,6 +10,7 @@ import type {
 } from "@/lib/super-admin";
 import { normalizeText } from "@/lib/search";
 import { listPayments } from "@/server/billing/queries";
+import { planFacts } from "@/server/saas/subscription";
 
 /**
  * 045 — Lecturas CROSS-TENANT del panel de Super Admin.
@@ -26,16 +27,6 @@ export type OrgRecord = OrgFacts & {
   ownerEmail: string | null;
   billing: { mpStatus: string | null; lastPaymentAt: Date | null; nextPaymentAt: Date | null; pendingPlanId: string | null };
 };
-
-const toPlan = (p: typeof schema.plan.$inferSelect): PlanFacts => ({
-  id: p.id,
-  name: p.name,
-  slug: p.slug,
-  priceMonthlyCents: p.priceMonthlyCents,
-  currency: p.currency,
-  trialDays: p.trialDays,
-  active: p.active,
-});
 
 /** Todas las organizaciones con su suscripción, su plan y su dueño (el primero con rol `owner`). */
 export async function loadOrganizations(): Promise<OrgRecord[]> {
@@ -80,7 +71,7 @@ export async function loadOrganizations(): Promise<OrgRecord[]> {
       orgId: r.orgId,
       name: r.name,
       createdAt: r.createdAt,
-      plan: r.plan ? toPlan(r.plan) : null,
+      plan: r.plan ? planFacts(r.plan) : null,
       sub,
       ownerName: r.ownerName,
       ownerEmail: r.ownerEmail,

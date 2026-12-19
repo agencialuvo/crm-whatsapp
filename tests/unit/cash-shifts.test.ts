@@ -101,7 +101,7 @@ describe("historial de turnos — consulta", () => {
 describe("historial de turnos — fecha con año", () => {
   it("se escribe en la zona del negocio", () => {
     // 2026-10-31 03:04 UTC = 30 oct 22:04 en Lima (UTC−5)
-    expect(dateTimeFullLabel("2026-10-31T03:04:00Z", "America/Lima")).toBe("30 oct 2026, 22:04");
+    expect(dateTimeFullLabel("2026-10-31T03:04:00Z", "America/Lima")).toBe("30 oct 2026, 10:04 p.m.");
   });
 
   it("una fecha inválida no rompe la tabla", () => {

@@ -108,15 +108,6 @@ export function programarTanda(cuando: Date): void {
   e.cita.unref?.();
 }
 
-export function detenerWorker(): void {
-  const e = estado();
-  if (e.timer) clearInterval(e.timer);
-  e.timer = null;
-  if (e.cita) clearTimeout(e.cita);
-  e.cita = null;
-  e.citaEn = null;
-}
-
 /** Una pasada. Devuelve cuántos despachos tomó. */
 export async function tanda(ahora: Date = new Date()): Promise<number> {
   const e = estado();

@@ -27,7 +27,7 @@ import {
 import { birthdayValidUntilISO } from "@/lib/automation-dates";
 import { OPEN_CHAT_KEY, chatlessReadiness, decideBirthdayReach, type ReachDecision } from "@/lib/automation-reach";
 import type { LoyaltyMilestone } from "@/lib/db/schema";
-import { todayInTz } from "@/lib/time/slots";
+import { addDaysISO, todayInTz } from "@/lib/time/slots";
 import { emitAutomationEvent } from "@/server/automation/events";
 import { automationsEnabled } from "@/server/automation/flag";
 import { dbTriggerStore, type TriggerStore } from "@/server/automation/trigger-store";
@@ -169,10 +169,6 @@ export async function runBirthdayTrigger(
     }
   }
   return run;
-}
-
-function addDaysISO(iso: string, days: number): string {
-  return new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 type LeadEvent = { organizationId: string; leadId: string; contactId: string };

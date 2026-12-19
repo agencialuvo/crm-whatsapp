@@ -35,7 +35,7 @@ import {
   collectFailureAlerts,
   type AlertReason,
 } from "@/lib/salon/birthday-rescue";
-import { todayInTz } from "@/lib/time/slots";
+import { addDaysISO, todayInTz } from "@/lib/time/slots";
 import { businessTimezone } from "@/server/analytics/period";
 import { dbTriggerStore } from "@/server/automation/trigger-store";
 import { gapsOf, loadFlowTemplateSteps, type FlowTemplateStep } from "@/server/automation/variable-check";
@@ -72,12 +72,8 @@ type Raw = {
 
 type Internal = { dto: MissedSendDto; raw: Raw; openChat: boolean };
 
-function addDays(iso: string, days: number): string {
-  return new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-}
-
 function birthdaySendDate(year: number, month: number, day: number, offset: number): string {
-  return addDays(`${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`, offset);
+  return addDaysISO(`${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`, offset);
 }
 
 async function collect(organizationId: string, today: string, timezone: string, now: Date, flowId?: string): Promise<Raw[]> {

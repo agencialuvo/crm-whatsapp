@@ -1,5 +1,4 @@
 /** Los porcentajes del sistema van de 0 a 100, enteros. */
-export const PERCENT_MIN = 0;
 export const PERCENT_MAX = 100;
 
 /**

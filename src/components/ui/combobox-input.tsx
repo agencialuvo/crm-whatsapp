@@ -4,18 +4,13 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import { Check, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { cn, foldText } from "@/lib/utils";
 
 export type ComboboxOption = {
   value: string;
   /** Texto secundario a la derecha (p. ej. un dato de apoyo). */
   hint?: string;
 };
-
-/** Minúsculas y sin tildes: «jose» encuentra «José». */
-function fold(text: string): string {
-  return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-}
 
 type Placement = { top?: number; bottom?: number; left: number; width: number };
 
@@ -72,10 +67,10 @@ export function ComboboxInput({
   const [place, setPlace] = useState<Placement | null>(null);
 
   const visible = useMemo(() => {
-    const q = fold(value.trim());
-    return typed && q ? options.filter((o) => fold(o.value).includes(q)) : options;
+    const q = foldText(value.trim());
+    return typed && q ? options.filter((o) => foldText(o.value).includes(q)) : options;
   }, [options, value, typed]);
-  const exact = options.some((o) => fold(o.value) === fold(value.trim()));
+  const exact = options.some((o) => foldText(o.value) === foldText(value.trim()));
   const showList = open && (visible.length > 0 || value.trim() !== "");
 
   useLayoutEffect(() => {
@@ -201,7 +196,7 @@ export function ComboboxInput({
                   key={o.value}
                   id={`${listId}-${i}`}
                   role="option"
-                  aria-selected={fold(o.value) === fold(value.trim())}
+                  aria-selected={foldText(o.value) === foldText(value.trim())}
                   onMouseEnter={() => setActive(i)}
                   // mousedown (no click): el campo no pierde el foco antes de elegir.
                   onMouseDown={(e) => {
@@ -217,7 +212,7 @@ export function ComboboxInput({
                     <Check
                       className={cn(
                         "h-3.5 w-3.5 shrink-0",
-                        fold(o.value) === fold(value.trim()) ? "opacity-100" : "opacity-0"
+                        foldText(o.value) === foldText(value.trim()) ? "opacity-100" : "opacity-0"
                       )}
                       aria-hidden
                     />

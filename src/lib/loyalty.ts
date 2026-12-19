@@ -61,7 +61,6 @@ export const loyaltyTransactionInputSchema = z
       });
     }
   });
-export type LoyaltyTransactionInput = z.infer<typeof loyaltyTransactionInputSchema>;
 
 export const REWARD_TYPES = ["service_free", "percentage_discount", "product_free"] as const;
 export type RewardType = (typeof REWARD_TYPES)[number];

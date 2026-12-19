@@ -7,12 +7,8 @@ import { MoneyInput } from "@/components/negocio/fields";
 import { Modal, ModalFooter } from "@/components/negocio/modal";
 import { parseMoneyToCents } from "@/lib/money";
 import type { CarryOverItemDto, CarryOverPreviewDto } from "@/lib/salon/expenses";
-import { centsToInput, MONTH_NAMES } from "@/lib/salon/format";
-
-/** «Octubre 2026» a partir de AAAA-MM. */
-function monthLabel(month: string): string {
-  return `${MONTH_NAMES[Number(month.slice(5, 7)) - 1] ?? month} ${month.slice(0, 4)}`;
-}
+import { monthLabel } from "@/components/negocio/repeat-fields";
+import { centsToInput } from "@/lib/salon/format";
 
 /** dd/mm/aaaa a partir de AAAA-MM-DD. */
 function dayLabel(day: string): string {

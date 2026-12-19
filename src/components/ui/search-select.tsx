@@ -3,7 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Search } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, foldText } from "@/lib/utils";
 
 export type SearchSelectOption = {
   value: string;
@@ -13,11 +13,6 @@ export type SearchSelectOption = {
   /** Texto secundario a la derecha (p. ej. un precio). */
   hint?: string;
 };
-
-/** Minúsculas y sin tildes: «jose» encuentra «José». */
-function fold(text: string): string {
-  return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-}
 
 type Placement = { top?: number; bottom?: number; left: number; width: number };
 
@@ -81,8 +76,8 @@ export function SearchSelect({
     [options, emptyLabel]
   );
   const visible = useMemo(() => {
-    const q = fold(query.trim());
-    return q ? all.filter((o) => fold(o.label).includes(q)) : all;
+    const q = foldText(query.trim());
+    return q ? all.filter((o) => foldText(o.label).includes(q)) : all;
   }, [all, query]);
   const selected = all.find((o) => o.value === value);
 

@@ -199,11 +199,6 @@ export async function sendZernioMessage(input: {
   return { platformMessageId: String(id) };
 }
 
-/** Comprueba que la llave sirve (se usa antes de guardar una conexión). */
-export async function verifyZernioToken(token: string): Promise<void> {
-  await zernioFetch("/inbox/conversations?limit=1", { token });
-}
-
 /**
  * Traduce los fallos de Zernio al MetaApiError que el resto del CRM ya sabe
  * interpretar — incluido `isAuthError`, que distingue una llave muerta de un

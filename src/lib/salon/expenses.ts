@@ -150,7 +150,6 @@ export const expenseItemInputSchema = z
     };
   });
 export type ExpenseItemInput = z.input<typeof expenseItemInputSchema>;
-export type ExpenseItemParsed = z.output<typeof expenseItemInputSchema>;
 
 /** Total de unidades de la compra (paquetes × unidades por paquete); null si no hay detalle. */
 export function expenseTotalUnits(e: {

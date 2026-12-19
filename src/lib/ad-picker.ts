@@ -103,13 +103,6 @@ export function nodeMatchesConfig(node: Pick<PickerNode, "level" | "id">, cfg: A
   return level !== "any" && level === node.level && id === node.id;
 }
 
-export const LEVEL_LABEL: Record<AdScopeLevel, string> = {
-  any: "Cualquier anuncio",
-  ad: "Anuncio",
-  adset: "Conjunto",
-  campaign: "Campaña",
-};
-
 export const hasChildren = (n: PickerNode): boolean => n.level !== "ad";
 
 /** «Campaña › Conjunto» del nodo (lo que ya sabe de su ruta). */
@@ -120,9 +113,6 @@ export function pathLabel(n: PickerNode): string {
 }
 
 export const nodeTitle = (n: PickerNode): string => n.name?.trim() || `ID ${n.id}`;
-
-/** Cuántos anuncios cubre elegir este nodo (1 para un anuncio). */
-export const coverage = (n: PickerNode): number => (n.level === "ad" ? 1 : n.adCount);
 
 export function coverageLabel(n: PickerNode): string {
   if (n.level === "ad") return "";

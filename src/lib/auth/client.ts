@@ -7,4 +7,4 @@ export const authClient = createAuthClient({
   plugins: [organizationClient(), emailOTPClient()],
 });
 
-export const { signIn, signOut, useSession } = authClient;
+export const { signIn, signOut } = authClient;

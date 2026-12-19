@@ -1349,23 +1349,19 @@ export function StepDialog({
                           </p>
                         </Field>
                         <Field label="Intención" htmlFor={`step-btn-preset-${i}`} error={showId}>
-                          <select
+                          <SearchSelect
                             id={`step-btn-preset-${i}`}
-                            className="h-10 w-full rounded-md border bg-surface px-2 text-sm"
                             value={preset}
-                            onChange={(e) => {
-                              const value = e.target.value;
+                            onChange={(value) => {
                               clear(`button.${i}.id`, `button.${i}.label`, "buttons");
                               setButtons((prev) => prev.map((x, j) => (j === i ? applyPreset(x, value) : x)));
                             }}
-                          >
-                            {BUTTON_PRESETS.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name}
-                              </option>
-                            ))}
-                            <option value={CUSTOM_PRESET}>Identificador propio…</option>
-                          </select>
+                            options={[
+                              ...BUTTON_PRESETS.map((p) => ({ value: p.id, label: p.name })),
+                              { value: CUSTOM_PRESET, label: "Identificador propio…" },
+                            ]}
+                            searchPlaceholder="Buscar intención…"
+                          />
                           {preset === CUSTOM_PRESET && (
                             <Input
                               aria-label={`Identificador del botón ${i + 1}`}

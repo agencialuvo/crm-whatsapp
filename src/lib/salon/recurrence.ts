@@ -55,10 +55,6 @@ export type RecurrenceRule = { startMonth: string; endMonth: string | null };
 
 /* ------------------------------ meses ------------------------------ */
 
-export function isMonth(v: string): boolean {
-  return MONTH.test(v);
-}
-
 /** Posición absoluta de un mes (para comparar y restar). */
 function monthIndex(month: string): number {
   return Number(month.slice(0, 4)) * 12 + (Number(month.slice(5, 7)) - 1);

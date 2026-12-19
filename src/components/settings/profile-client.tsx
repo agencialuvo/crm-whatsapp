@@ -13,7 +13,7 @@ import { apiFetch, describeError } from "@/components/negocio/api";
 import { Modal, ModalFooter } from "@/components/negocio/modal";
 import { authClient } from "@/lib/auth/client";
 import { scrollToSettingsAnchor } from "@/lib/settings-scroll";
-import { cn } from "@/lib/utils";
+import { cn, maskEmail } from "@/lib/utils";
 
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 128;
@@ -44,12 +44,6 @@ function NoticeBox({ notice }: { notice: Notice }) {
       {notice.text}
     </p>
   );
-}
-
-/** `maria@gmail.com` → `ma***@gmail.com`: se confirma a dónde llegó sin exponer el correo entero. */
-function maskEmail(email: string): string {
-  const [local = "", domain = ""] = email.split("@");
-  return `${local.slice(0, 2)}***@${domain}`;
 }
 
 /**
