@@ -3,8 +3,8 @@ import animate from "tailwindcss-animate";
 
 /**
  * Los nombres semánticos existentes (background, primary, muted…) se remapean
- * a los tokens del sistema de diseño de Vocero (la marca de vocerocrm.com) para
- * que toda la app comparta el tema activo (claro u oscuro, ver globals.css);
+ * a los tokens del sistema de diseño de LIA para que toda la app comparta el
+ * mismo tema (ver globals.css);
  * la escala `brand-*` expone el acento white-label y las escalas de estado
  * exponen la tríada tint/soft/text.
  *
@@ -120,10 +120,17 @@ const config: Config = {
         md: "var(--shadow-md)",
         pop: "var(--shadow-pop)",
       },
-      // Las tres voces de la marca (ver src/app/layout.tsx, donde next/font
+      // El esmeralda es demasiado claro para escribir con él: `text-brand` y
+      // `text-primary` usan la tinta legible del acento; los rellenos, el acento.
+      textColor: {
+        brand: { DEFAULT: "var(--accent-ink)" },
+        primary: { DEFAULT: "var(--accent-ink)" },
+      },
+      // Las voces de la marca (ver src/app/layout.tsx, donde next/font
       // las descarga en build y las sirve self-hosted, sin CDN en runtime).
       fontFamily: {
-        sans: ["var(--font-sans)", "Archivo", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
+        sans: ["var(--font-sans)", "Inter", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
+        heading: ["var(--font-heading)", "Plus Jakarta Sans", "var(--font-sans)", "system-ui", "sans-serif"],
         serif: ["var(--font-serif)", "Instrument Serif", "Georgia", "serif"],
         mono: ["var(--font-mono)", "IBM Plex Mono", "ui-monospace", "Cascadia Code", "monospace"],
       },

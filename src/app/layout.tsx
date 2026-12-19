@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Archivo, IBM_Plex_Mono, Instrument_Serif } from "next/font/google";
+import { IBM_Plex_Mono, Instrument_Serif, Inter, Plus_Jakarta_Sans } from "next/font/google";
 import { DEFAULT_BRANDING } from "@/lib/branding";
 import { DEFAULT_FAVICON_SRC, tabIconHref } from "@/lib/favicon-default";
 import { getSessionOrNull } from "@/lib/auth/session";
@@ -8,11 +8,17 @@ import { enabledChannels } from "@/server/channels/enabled";
 import { productName } from "@/lib/channels";
 import "./globals.css";
 
-// Las tres voces de la marca, las mismas de vocerocrm.com. next/font las
-// descarga en BUILD y las sirve self-hosted (sin CDN en runtime: soberanía).
-const archivo = Archivo({
+// Las voces de la marca. next/font las descarga en BUILD y las sirve
+// self-hosted (sin CDN en runtime: soberanía). Inter es la interfaz; Plus
+// Jakarta Sans, los títulos. Ambas son variables: traen todos los pesos.
+const inter = Inter({
   subsets: ["latin"],
   variable: "--font-sans",
+  display: "swap",
+});
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  variable: "--font-heading",
   display: "swap",
 });
 const instrumentSerif = Instrument_Serif({
@@ -60,7 +66,7 @@ export default async function RootLayout({
   return (
     <html
       lang="es"
-      className={`${archivo.variable} ${instrumentSerif.variable} ${plexMono.variable}`}
+      className={`${inter.variable} ${jakarta.variable} ${instrumentSerif.variable} ${plexMono.variable}`}
     >
       {/* El acento personalizado NO se inyecta aquí: inicio de sesión y
           recuperación llevan siempre los colores de la agencia (los de

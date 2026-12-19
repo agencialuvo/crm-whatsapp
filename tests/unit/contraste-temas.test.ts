@@ -100,15 +100,15 @@ describe("tema claro: texto", () => {
     expect(claro["--bg-raised"]).toBe(claro["--bg"]);
     expect(claro["--chip-bg"]).toBe(claro["--bg"]);
     expect(claro["--row-hover"]).toBe(claro["--bg-subtle"]);
-    expect(claro["--accent-ink"]).toBe("var(--accent)");
-    expect(claro["--ring"]).toBe("var(--accent)");
+    expect(claro["--accent-ink"]).toBe("var(--accent-text)");
+    expect(claro["--ring"]).toBe("var(--accent-hover)");
   });
 });
 
 describe("tinta de texto y de títulos", () => {
-  it("el texto es #202020 y los títulos #0a0f2c", () => {
-    expect(hex(claro, "--text")).toBe("#202020");
-    expect(hex(claro, "--heading")).toBe("#0a0f2c");
+  it("texto y títulos en carbón marino #0f172a", () => {
+    expect(hex(claro, "--text")).toBe("#0f172a");
+    expect(hex(claro, "--heading")).toBe("#0f172a");
   });
 
   it("ambas se leen sobre toda superficie clara (≥ 7:1)", () => {
@@ -118,8 +118,8 @@ describe("tinta de texto y de títulos", () => {
     }
   });
 
-  it("los títulos de la barra también son #0a0f2c sobre blanco", () => {
-    expect(hex(nav, "--heading")).toBe("#0a0f2c");
+  it("los títulos de la barra también son #0f172a sobre blanco", () => {
+    expect(hex(nav, "--heading")).toBe("#0f172a");
     piso(nav, "--heading", "--bg-subtle", 7);
   });
 
@@ -129,8 +129,9 @@ describe("tinta de texto y de títulos", () => {
 });
 
 describe("acento de la página", () => {
-  it("rellena (≥ 3:1) y su tinta se lee (≥ 4.5:1)", () => {
-    piso(claro, "--accent", "--bg", 3);
+  it("su tinta se lee (≥ 4.5:1), también con el hover", () => {
+    piso(claro, "--accent-fg", "--accent-hover", 4.5);
+    piso(claro, "--accent-ink", "--bg", 4.5);
     piso(claro, "--accent-fg", "--accent", 4.5);
     for (const s of ["--bg", "--bg-raised", "--accent-tint", "--bg-subtle"]) {
       piso(claro, "--accent-text", s, 4.5);
@@ -149,10 +150,10 @@ describe("barra lateral clara", () => {
     expect(nav).toMatchObject({
       "--bg": "#ffffff",
       "--bg-subtle": "#ffffff",
-      "--text": "#0a0f2c",
-      "--text-2": "#0a0f2c",
-      "--border": "#e4e7f0",
-      "--border-strong": "#e4e7f0",
+      "--text": "#0f172a",
+      "--text-2": "#0f172a",
+      "--border": "#e2e8f0",
+      "--border-strong": "#e2e8f0",
     });
     expect(css).not.toContain(".nav-dark");
   });
@@ -163,7 +164,7 @@ describe("barra lateral clara", () => {
     piso(nav, "--text-3", "--bg-subtle", 4.5);
   });
 
-  it("el ítem activo (texto blanco sobre el acento) se lee", () => {
+  it("el ítem activo (tinta sobre el acento) se lee", () => {
     piso(claro, "--accent-fg", "--accent", 4.5);
   });
 });
@@ -196,8 +197,8 @@ describe("tinta sobre el acento: blanca solo si pasa AA (≥ 4.5:1)", () => {
     expect(verde.fg).not.toBe("#ffffff");
   });
 
-  it("el acento por defecto es el azul Vocero #0328ba", () => {
-    expect(DEFAULT_BRANDING.accent).toBe("#0328ba");
-    expect(hex(claro, "--accent")).toBe("#0328ba");
+  it("el acento por defecto es el esmeralda LIA #10b981", () => {
+    expect(DEFAULT_BRANDING.accent).toBe("#10b981");
+    expect(hex(claro, "--accent")).toBe("#10b981");
   });
 });

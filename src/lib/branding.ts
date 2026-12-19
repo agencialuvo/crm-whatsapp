@@ -2,6 +2,12 @@ import { DEFAULT_CURRENCY, isCurrency, type Currency } from "@/lib/money";
 import { isValidTimeZone } from "@/lib/time/slots";
 
 /**
+ * El acento por defecto anterior. Se guardaba solo con cualquier cambio de la
+ * marca (nombre, zona horaria), así que se lee como «sin color propio».
+ */
+const LEGACY_DEFAULT_ACCENT = "#0328ba";
+
+/**
  * White-label: nombre del CRM, acento y moneda por organización.
  * Presets sobrios del sistema Atlas; para un color personalizado se derivan
  * hover/soft/tint/text y la tinta encima (blanca o casi negra) pasa AA.
@@ -50,22 +56,20 @@ export type Branding = {
 
 export const DEFAULT_BRANDING: Branding = {
   name: "AGENCIA LUVO",
-  // El azul eléctrico de vocerocrm.com: la instancia recién instalada se ve
-  // igual que la landing. Una agencia lo cambia en Configuración → Marca.
-  accent: "#0328ba",
+  // El esmeralda de LIA. Cada negocio lo cambia en Configuración → Marca.
+  accent: "#10b981",
   currency: DEFAULT_CURRENCY,
   favicon: null,
 };
 
 /**
- * Presets. El primero es la marca Vocero (valores exactos de la landing); los
- * demás son los tonos sobrios del handoff Atlas, que siguen disponibles para
- * quien quiera un CRM más discreto.
+ * Presets. El primero es la identidad de LIA; los demás siguen disponibles para
+ * quien quiera otro color.
  */
 export const ACCENT_PRESETS: Record<string, { label: string; set: AccentSet }> = {
-  "#0328ba": {
-    label: "Azul Vocero",
-    set: { accent: "#0328ba", hover: "#02229b", soft: "#cfd7f6", tint: "#eef1fc", text: "#02239c", fg: "#ffffff" },
+  "#10b981": {
+    label: "Esmeralda LIA",
+    set: { accent: "#10b981", hover: "#059669", soft: "#a7f3d0", tint: "#ecfdf5", text: "#047857", fg: "#0f172a" },
   },
   "#0d5bff": {
     label: "Azul eléctrico",
@@ -140,7 +144,7 @@ function contrast(a: Rgb, b: Rgb): number {
 }
 
 /** Tinta ENCIMA del acento: blanco solo si pasa AA (4.5:1), si no, casi negro. */
-const INK_ON_LIGHT = "#0f1419";
+const INK_ON_LIGHT = "#0f172a";
 const INK: Rgb = hexToRgb(INK_ON_LIGHT);
 function inkOn(base: Rgb): string {
   return contrast(base, WHITE) >= 4.5 ? "#ffffff" : INK_ON_LIGHT;
@@ -187,8 +191,23 @@ export function resolveAccentSet(accentHex: string): AccentSet {
   };
 }
 
-function accentBlock(selector: string, s: AccentSet): string {
-  return `${selector}{--accent:${s.accent};--accent-hover:${s.hover};--accent-soft:${s.soft};--accent-tint:${s.tint};--accent-text:${s.text};--accent-fg:${s.fg};}`;
+/** Las variables CSS de un acento (las usa también la vista previa de Marca). */
+export function accentVariables(s: AccentSet): Record<string, string> {
+  // El acento como texto y como anillo de foco: el mismo color si contrasta lo
+  // suficiente con el blanco; si no, su variante oscura.
+  const onWhite = contrast(hexToRgb(s.accent), WHITE);
+  const ink = onWhite >= 4.5 ? s.accent : s.text;
+  const ring = onWhite >= 3 ? s.accent : s.hover;
+  return {
+    "--accent": s.accent,
+    "--accent-hover": s.hover,
+    "--accent-soft": s.soft,
+    "--accent-tint": s.tint,
+    "--accent-text": s.text,
+    "--accent-fg": s.fg,
+    "--accent-ink": ink,
+    "--ring": ring,
+  };
 }
 
 /**
@@ -199,15 +218,14 @@ function accentBlock(selector: string, s: AccentSet): string {
  * La barra lateral (`.nav-panel`) usa este mismo acento: es clara, como la página.
  */
 export function accentCssVariables(accentHex: string): string {
-  return accentBlock(":root:root", resolveAccentSet(accentHex));
+  const vars = accentVariables(resolveAccentSet(accentHex));
+  return `:root:root{${Object.entries(vars).map(([k, v]) => `${k}:${v};`).join("")}}`;
 }
 
 export function normalizeBranding(input: Partial<Branding> | null): Branding {
   const name = input?.name?.trim().slice(0, 30) || DEFAULT_BRANDING.name;
-  const accent =
-    input?.accent && isValidHex(input.accent)
-      ? input.accent.toLowerCase()
-      : DEFAULT_BRANDING.accent;
+  const saved = input?.accent && isValidHex(input.accent) ? input.accent.toLowerCase() : null;
+  const accent = saved && saved !== LEGACY_DEFAULT_ACCENT ? saved : DEFAULT_BRANDING.accent;
   const currency = isCurrency(input?.currency)
     ? input.currency
     : DEFAULT_BRANDING.currency;

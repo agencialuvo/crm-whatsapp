@@ -312,7 +312,7 @@ function Controles({
             onClick={() => onChange(goToLevel(view, n.value))}
             className={cn(
               "px-3 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              view.group === n.value ? "bg-brand text-white" : "bg-card text-text-2 hover:bg-subtle"
+              view.group === n.value ? "bg-brand text-brand-fg" : "bg-card text-text-2 hover:bg-subtle"
             )}
           >
             {n.label}

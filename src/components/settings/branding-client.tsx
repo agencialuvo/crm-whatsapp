@@ -5,10 +5,10 @@ import { useRouter } from "next/navigation";
 import { Inbox } from "lucide-react";
 import {
   ACCENT_PRESETS,
+  accentVariables,
   DEFAULT_BRANDING,
   isValidHex,
   resolveAccentSet,
-  type AccentSet,
   type Branding,
 } from "@/lib/branding";
 import {
@@ -26,18 +26,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchSelect } from "@/components/ui/search-select";
-
-/** Los tokens del acento, para sobreescribirlos SOLO dentro de una caja. */
-function accentVars(s: AccentSet): React.CSSProperties {
-  return {
-    "--accent": s.accent,
-    "--accent-hover": s.hover,
-    "--accent-soft": s.soft,
-    "--accent-tint": s.tint,
-    "--accent-text": s.text,
-    "--accent-fg": s.fg,
-  } as React.CSSProperties;
-}
 
 export function BrandingClient({
   favicon = null,
@@ -227,7 +215,7 @@ export function BrandingClient({
           >
             <div
               className="nav-panel shrink-0 bg-subtle p-3 text-foreground sm:w-60"
-              style={accentVars(previewSet)}
+              style={accentVariables(previewSet) as React.CSSProperties}
             >
               <div className="px-2 pt-0.5">
                 <BrandLogo
@@ -241,7 +229,7 @@ export function BrandingClient({
             </div>
             <div
               className="flex flex-1 items-center justify-center border-t border-border-strong bg-background p-4 sm:border-l sm:border-t-0"
-              style={accentVars(previewSet)}
+              style={accentVariables(previewSet) as React.CSSProperties}
             >
               <span className="rounded-full bg-brand px-3.5 py-1.5 text-xs font-semibold text-brand-fg shadow-sm">
                 Botón de ejemplo

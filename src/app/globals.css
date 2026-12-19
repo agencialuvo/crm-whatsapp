@@ -3,14 +3,17 @@
 @tailwind utilities;
 
 /*
-  Sistema de diseño de Vocero: la misma marca que vocerocrm.com dentro del CRM.
-  Papel frío (#f6f8fc), tinta azul marino, acento azul eléctrico con remate
-  cian, tipografía Archivo para la interfaz, Instrument Serif itálica para los
-  acentos editoriales e IBM Plex Mono para etiquetas y horas.
+  Sistema de diseño de LIA: verde esmeralda (#10b981, hover #059669), carbón
+  marino (#0f172a) como tinta, hielo suave (#f8fafc) como fondo claro y gris
+  pizarra para el texto secundario. Títulos en Plus Jakarta Sans, interfaz en
+  Inter, Instrument Serif itálica para los acentos editoriales e IBM Plex Mono
+  para etiquetas y horas.
+  El esmeralda es claro: encima va tinta carbón (blanco no llega a AA) y como
+  texto se usa su variante oscura (--accent-ink).
 
   Solo hay tema claro: no existe versión oscura de la página. La barra lateral
-  también es clara: fondo blanco, texto #0a0f2c, ítem activo en el azul de marca
-  y bordes #e4e7f0 (ver `.nav-panel`).
+  también es clara: fondo blanco, texto #0f172a, ítem activo en el acento
+  y bordes #e2e8f0 (ver `.nav-panel`).
   Los tokens de acento (--accent*) se sobreescriben en runtime por el
   white-label de la organización (Configuración → Marca).
 */
@@ -18,59 +21,59 @@
   :root {
     color-scheme: light;
 
-    /* Neutros: papel frío de la landing */
+    /* Neutros: hielo suave y escala pizarra */
     --bg: #ffffff;
-    --bg-subtle: #f6f8fc;
-    --bg-panel: #eef2f9;
-    --bg-hover: #e9eef8;
+    --bg-subtle: #f8fafc;
+    --bg-panel: #f1f5f9;
+    --bg-hover: #e9eef5;
     /* Lo que flota sobre la página: diálogos, cajones, menús. En claro es el
        mismo blanco de siempre; en oscuro se aclara para despegarse. */
     --bg-raised: #ffffff;
     /* Texto de lectura y títulos: dos tintas distintas a propósito. */
-    --text: #202020;
-    --heading: #0a0f2c;
-    --text-2: #42506b;
-    --text-3: #8391aa;
-    --text-4: #aab4c8;
-    --border: #e8edf6;
-    --border-strong: #dde5f1;
+    --text: #0f172a;
+    --heading: #0f172a;
+    --text-2: #475569;
+    --text-3: #64748b;
+    --text-4: #94a3b8;
+    --border: #e8edf3;
+    --border-strong: #e2e8f0;
     /* Chips dentro de una fila y la fila bajo el cursor. En claro coinciden
        con --bg y --bg-subtle; en oscuro NO: ahí --bg-subtle es más oscuro que
        --bg y un chip con fondo --bg desaparece dentro de la fila. */
     --chip-bg: #ffffff;
-    --row-hover: #f6f8fc;
+    --row-hover: #f8fafc;
     /* 215 — Lo no hábil del calendario de Citas (ver .cal-off). */
-    --cal-off: #f6f8fc;
+    --cal-off: #f8fafc;
 
     /* Chat: el cliente entra en verde WhatsApp, el CRM contesta en el acento */
-    --chat-bg: #f6f8fc;
-    --bubble-in: #eaf7ef;
-    --bubble-in-border: #d7eede;
+    --chat-bg: #f8fafc;
+    --bubble-in: #ffffff;
+    --bubble-in-border: #e2e8f0;
     --bubble-out: var(--accent-tint);
     --bubble-out-border: var(--accent-soft);
     --bubble-out-text: var(--text);
 
-    /* Acento (default: azul Vocero; el white-label lo sobreescribe) */
-    --accent: #0328ba;
-    --accent-hover: #02229b;
-    --accent-soft: #cfd7f6;
-    --accent-tint: #eef1fc;
-    --accent-text: #02239c;
-    --accent-fg: #ffffff;
+    /* Acento (default: esmeralda LIA; el white-label lo sobreescribe) */
+    --accent: #10b981;
+    --accent-hover: #059669;
+    --accent-soft: #a7f3d0;
+    --accent-tint: #ecfdf5;
+    --accent-text: #047857;
+    --accent-fg: #0f172a;
     /* El acento como TINTA (una hora, un enlace) y como anillo de foco. En
        claro son el acento mismo; en oscuro, sus variantes aclaradas: el
        acento sólido es para rellenos y ahí no alcanza AA como texto. */
-    --accent-ink: var(--accent);
-    --ring: var(--accent);
+    --accent-ink: var(--accent-text);
+    --ring: var(--accent-hover);
     /* Velo translúcido ENCIMA del acento (contadores dentro de un chip). */
     --accent-veil: rgba(255, 255, 255, 0.22);
     --bg-active: var(--accent-tint);
 
     /* Estado: color puro + tríada (tint = fondo, soft = borde, text = tinta) */
-    --success: #1fb35b;
-    --success-tint: #e9f7ee;
-    --success-soft: #c9ebd6;
-    --success-text: #157a41;
+    --success: #059669;
+    --success-tint: #ecfdf5;
+    --success-soft: #a7f3d0;
+    --success-text: #047857;
 
     --warning: #f2a71b;
     --warning-tint: #fef6e6;
@@ -83,23 +86,23 @@
     --danger-text: #b73535;
     --danger-fg: #ffffff;
 
-    --info: #0328ba;
-    --info-tint: #eef1fc;
-    --info-soft: #cfd7f6;
-    --info-text: #02239c;
+    --info: #059669;
+    --info-tint: #ecfdf5;
+    --info-soft: #a7f3d0;
+    --info-text: #047857;
 
     /* Superficies auxiliares */
-    --overlay: rgba(4, 16, 46, 0.55);
+    --overlay: rgba(15, 23, 42, 0.55);
     --knob: #ffffff;
 
     /* Radios y sombras (las de la landing, con tinte azul marino) */
     --radius-sm: 9px;
     --radius: 12px;
     --radius-lg: 16px;
-    --shadow-sm: 0 1px 2px rgba(8, 27, 82, 0.06);
-    --shadow-md: 0 14px 40px -16px rgba(8, 27, 82, 0.16);
-    --shadow-pop: 0 30px 80px -20px rgba(8, 27, 82, 0.22),
-      0 8px 24px -12px rgba(8, 27, 82, 0.12);
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --shadow-md: 0 14px 40px -16px rgba(15, 23, 42, 0.16);
+    --shadow-pop: 0 30px 80px -20px rgba(15, 23, 42, 0.22),
+      0 8px 24px -12px rgba(15, 23, 42, 0.12);
 
     /* Densidad de filas de conversación */
     --row-py: 11px;
@@ -111,26 +114,26 @@
     ya usan (bg-subtle, border, text-2, text-3, hover:bg-accent…) hereden estos
     valores en vez de los de `:root`.
 
-    Fondo blanco, texto #0a0f2c, bordes y separadores #e4e7f0. El ítem activo
-    va en el acento (ver `navItemClass`): fondo del acento, texto blanco. El
+    Fondo blanco, texto #0f172a, bordes y separadores #e2e8f0. El ítem activo
+    va en el acento (ver `navItemClass`): fondo del acento, texto --accent-fg. El
     acento es el mismo de la página, así que no se recalcula.
   */
   .nav-panel {
     color-scheme: light;
     --bg: #ffffff;
     --bg-subtle: #ffffff;
-    --bg-panel: #f1f3fa;
+    --bg-panel: #f1f5f9;
     --bg-raised: #ffffff;
-    --bg-hover: #f1f3fa;
-    --text: #0a0f2c;
-    --heading: #0a0f2c;
-    --text-2: #0a0f2c;
-    --text-3: #6b7594;
-    --text-4: #a6aec6;
-    --border: #e4e7f0;
-    --border-strong: #e4e7f0;
+    --bg-hover: #f1f5f9;
+    --text: #0f172a;
+    --heading: #0f172a;
+    --text-2: #0f172a;
+    --text-3: #64748b;
+    --text-4: #94a3b8;
+    --border: #e2e8f0;
+    --border-strong: #e2e8f0;
     --chip-bg: #ffffff;
-    --row-hover: #f1f3fa;
+    --row-hover: #f1f5f9;
   }
 }
 
@@ -151,6 +154,9 @@
   h5,
   h6 {
     color: var(--heading);
+    font-family: var(--font-heading), var(--font-sans), system-ui, sans-serif;
+    /* Peso base de título; una clase `font-*` en el elemento gana. */
+    font-weight: 600;
   }
   ::selection {
     background: var(--accent);
@@ -178,8 +184,8 @@
   /* Rejilla difuminada del hero de la landing (login) */
   .brand-grid {
     background-image:
-      linear-gradient(to right, #cfd7f600 1px, transparent 1px),
-      linear-gradient(to bottom, #cfd7f69e 1px, #00000000 1px);
+      linear-gradient(to right, #a7f3d000 1px, transparent 1px),
+      linear-gradient(to bottom, #a7f3d09e 1px, #00000000 1px);
     background-size: 52px 52px;
     opacity: 0.3;
     -webkit-mask-image: radial-gradient(
@@ -214,7 +220,7 @@
     height: 460px;
     left: -140px;
     bottom: -180px;
-    background: radial-gradient(circle, rgba(0, 198, 245, 0.14), transparent 65%);
+    background: radial-gradient(circle, rgba(16, 185, 129, 0.14), transparent 65%);
     animation: brand-drift 18s ease-in-out infinite alternate-reverse;
   }
   @keyframes brand-drift {

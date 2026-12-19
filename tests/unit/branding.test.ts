@@ -47,19 +47,19 @@ describe("white-label: acento", () => {
     expect(lum).toBeLessThan(0xd0);
   });
 
-  it("hex inválido cae al default (el azul Vocero)", () => {
-    expect(resolveAccentSet("rojo")).toEqual(ACCENT_PRESETS["#0328ba"]!.set);
+  it("hex inválido cae al default (el esmeralda LIA)", () => {
+    expect(resolveAccentSet("rojo")).toEqual(ACCENT_PRESETS["#10b981"]!.set);
   });
 
-  it("el azul Vocero es el default y trae sus valores exactos", () => {
-    expect(DEFAULT_BRANDING.accent).toBe("#0328ba");
+  it("el esmeralda LIA es el default y trae sus valores exactos", () => {
+    expect(DEFAULT_BRANDING.accent).toBe("#10b981");
     expect(resolveAccentSet(DEFAULT_BRANDING.accent)).toEqual({
-      accent: "#0328ba",
-      hover: "#02229b",
-      soft: "#cfd7f6",
-      tint: "#eef1fc",
-      text: "#02239c",
-      fg: "#ffffff",
+      accent: "#10b981",
+      hover: "#059669",
+      soft: "#a7f3d0",
+      tint: "#ecfdf5",
+      text: "#047857",
+      fg: "#0f172a",
     });
   });
 });
@@ -74,7 +74,7 @@ describe("white-label: CSS inyectado (solo tema claro)", () => {
     expect(css).not.toContain("data-theme");
   });
 
-  it("el respaldo de globals.css es el set del azul Vocero", () => {
+  it("el respaldo de globals.css es el set del esmeralda LIA", () => {
     // Si alguien retoca la receta y no el respaldo (o al revés), el primer
     // pintado sin white-label sale de otro color que el resto.
     const raiz = variables(readFileSync("src/app/globals.css", "utf8"), ":root {");
@@ -96,12 +96,12 @@ describe("barra lateral clara (.nav-panel)", () => {
   const css = readFileSync("src/app/globals.css", "utf8");
   const nav = variables(css, ".nav-panel {");
 
-  it("fondo blanco, texto #0a0f2c, bordes y separadores #e4e7f0", () => {
+  it("fondo blanco, texto #0f172a, bordes y separadores #e2e8f0", () => {
     expect(nav["--bg-subtle"]?.toLowerCase()).toBe("#ffffff");
-    expect(nav["--text"]?.toLowerCase()).toBe("#0a0f2c");
-    expect(nav["--text-2"]?.toLowerCase()).toBe("#0a0f2c");
-    expect(nav["--border"]?.toLowerCase()).toBe("#e4e7f0");
-    expect(nav["--border-strong"]?.toLowerCase()).toBe("#e4e7f0");
+    expect(nav["--text"]?.toLowerCase()).toBe("#0f172a");
+    expect(nav["--text-2"]?.toLowerCase()).toBe("#0f172a");
+    expect(nav["--border"]?.toLowerCase()).toBe("#e2e8f0");
+    expect(nav["--border-strong"]?.toLowerCase()).toBe("#e2e8f0");
   });
 
   it("no hay rastro de la barra azul marino", () => {
@@ -109,7 +109,7 @@ describe("barra lateral clara (.nav-panel)", () => {
     expect(css).not.toMatch(/color-scheme:\s*dark/);
   });
 
-  it("el ítem activo es acento sólido con texto blanco (ver navItemClass)", () => {
+  it("el ítem activo es acento sólido con su tinta (ver navItemClass)", () => {
     const nav = readFileSync("src/components/app-nav.tsx", "utf8");
     expect(nav).toContain('"bg-brand text-brand-fg"');
   });
@@ -122,8 +122,9 @@ describe("white-label: normalización", () => {
     expect(normalizeBranding({ name: "x".repeat(50) }).name).toHaveLength(30);
   });
 
-  it("acento inválido → default", () => {
-    expect(normalizeBranding({ accent: "azul" }).accent).toBe("#0328ba");
+  it("acento inválido o el azul por defecto anterior → default", () => {
+    expect(normalizeBranding({ accent: "azul" }).accent).toBe("#10b981");
+    expect(normalizeBranding({ accent: "#0328BA" }).accent).toBe("#10b981");
     expect(normalizeBranding({ accent: "#3F6B66" }).accent).toBe("#3f6b66");
   });
 });

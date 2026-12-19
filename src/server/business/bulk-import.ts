@@ -123,7 +123,7 @@ export async function buildTemplate(module: BulkModule): Promise<Buffer> {
   header.font = { bold: true, color: { argb: "FFFFFFFF" } };
   header.eachCell((cell, col) => {
     const required = columns[col - 1]?.required;
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: required ? "FF0328BA" : "FF64748B" } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: required ? "FF047857" : "FF64748B" } };
   });
   const exampleCount = columns[0]?.examples.length ?? 0;
   for (let i = 0; i < exampleCount; i++) {
