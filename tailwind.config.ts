@@ -120,8 +120,8 @@ const config: Config = {
         md: "var(--shadow-md)",
         pop: "var(--shadow-pop)",
       },
-      // El esmeralda es demasiado claro para escribir con él: `text-brand` y
-      // `text-primary` usan la tinta legible del acento; los rellenos, el acento.
+      // `text-brand` y `text-primary` usan la tinta legible del acento (un color de
+      // cuenta muy claro se escribe en su variante oscura); los rellenos, el acento.
       textColor: {
         brand: { DEFAULT: "var(--accent-ink)" },
         primary: { DEFAULT: "var(--accent-ink)" },

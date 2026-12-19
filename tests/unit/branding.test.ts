@@ -47,19 +47,19 @@ describe("white-label: acento", () => {
     expect(lum).toBeLessThan(0xd0);
   });
 
-  it("hex inválido cae al default (el esmeralda LIA)", () => {
-    expect(resolveAccentSet("rojo")).toEqual(ACCENT_PRESETS["#10b981"]!.set);
+  it("hex inválido cae al default (el verde LIA)", () => {
+    expect(resolveAccentSet("rojo")).toEqual(ACCENT_PRESETS["#088a7c"]!.set);
   });
 
-  it("el esmeralda LIA es el default y trae sus valores exactos", () => {
-    expect(DEFAULT_BRANDING.accent).toBe("#10b981");
+  it("el verde LIA es el default y trae sus valores exactos", () => {
+    expect(DEFAULT_BRANDING.accent).toBe("#088a7c");
     expect(resolveAccentSet(DEFAULT_BRANDING.accent)).toEqual({
-      accent: "#10b981",
-      hover: "#059669",
-      soft: "#a7f3d0",
-      tint: "#ecfdf5",
-      text: "#047857",
-      fg: "#0f172a",
+      accent: "#088a7c",
+      hover: "#07776b",
+      soft: "#d3eae7",
+      tint: "#f0f8f7",
+      text: "#066359",
+      fg: "#ffffff",
     });
   });
 });
@@ -74,7 +74,7 @@ describe("white-label: CSS inyectado (solo tema claro)", () => {
     expect(css).not.toContain("data-theme");
   });
 
-  it("el respaldo de globals.css es el set del esmeralda LIA", () => {
+  it("el respaldo de globals.css es el set del verde LIA", () => {
     // Si alguien retoca la receta y no el respaldo (o al revés), el primer
     // pintado sin white-label sale de otro color que el resto.
     const raiz = variables(readFileSync("src/app/globals.css", "utf8"), ":root {");
@@ -123,8 +123,9 @@ describe("white-label: normalización", () => {
   });
 
   it("acento inválido o el azul por defecto anterior → default", () => {
-    expect(normalizeBranding({ accent: "azul" }).accent).toBe("#10b981");
-    expect(normalizeBranding({ accent: "#0328BA" }).accent).toBe("#10b981");
+    expect(normalizeBranding({ accent: "azul" }).accent).toBe("#088a7c");
+    expect(normalizeBranding({ accent: "#0328BA" }).accent).toBe("#088a7c");
+    expect(normalizeBranding({ accent: "#10b981" }).accent).toBe("#088a7c");
     expect(normalizeBranding({ accent: "#3F6B66" }).accent).toBe("#3f6b66");
   });
 });

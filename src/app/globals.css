@@ -3,13 +3,12 @@
 @tailwind utilities;
 
 /*
-  Sistema de diseño de LIA: verde esmeralda (#10b981, hover #059669), carbón
+  Sistema de diseño de LIA: verde de marca (#088a7c, hover #07776b), carbón
   marino (#0f172a) como tinta, hielo suave (#f8fafc) como fondo claro y gris
   pizarra para el texto secundario. Tipografía Archivo para la interfaz,
   Instrument Serif itálica para los acentos editoriales e IBM Plex Mono para
   etiquetas y horas.
-  El esmeralda es claro: encima va tinta carbón (blanco no llega a AA) y como
-  texto se usa su variante oscura (--accent-ink).
+  Sobre un fondo del color principal, letras e iconos van SIEMPRE en blanco.
 
   Solo hay tema claro: no existe versión oscura de la página. La barra lateral
   también es clara: fondo blanco, texto #0f172a, ítem activo en el acento
@@ -53,27 +52,27 @@
     --bubble-out-border: var(--accent-soft);
     --bubble-out-text: var(--text);
 
-    /* Acento (default: esmeralda LIA; el white-label lo sobreescribe) */
-    --accent: #10b981;
-    --accent-hover: #059669;
-    --accent-soft: #a7f3d0;
-    --accent-tint: #ecfdf5;
-    --accent-text: #047857;
-    --accent-fg: #0f172a;
+    /* Acento (default: verde LIA; el white-label lo sobreescribe) */
+    --accent: #088a7c;
+    --accent-hover: #07776b;
+    --accent-soft: #d3eae7;
+    --accent-tint: #f0f8f7;
+    --accent-text: #066359;
+    --accent-fg: #ffffff;
     /* El acento como TINTA (una hora, un enlace) y como anillo de foco. En
        claro son el acento mismo; en oscuro, sus variantes aclaradas: el
        acento sólido es para rellenos y ahí no alcanza AA como texto. */
-    --accent-ink: var(--accent-text);
-    --ring: var(--accent-hover);
+    --accent-ink: var(--accent);
+    --ring: var(--accent);
     /* Velo translúcido ENCIMA del acento (contadores dentro de un chip). */
     --accent-veil: rgba(255, 255, 255, 0.22);
     --bg-active: var(--accent-tint);
 
     /* Estado: color puro + tríada (tint = fondo, soft = borde, text = tinta) */
-    --success: #059669;
-    --success-tint: #ecfdf5;
-    --success-soft: #a7f3d0;
-    --success-text: #047857;
+    --success: #088a7c;
+    --success-tint: #f0f8f7;
+    --success-soft: #d3eae7;
+    --success-text: #066359;
 
     --warning: #f2a71b;
     --warning-tint: #fef6e6;
@@ -86,10 +85,10 @@
     --danger-text: #b73535;
     --danger-fg: #ffffff;
 
-    --info: #059669;
-    --info-tint: #ecfdf5;
-    --info-soft: #a7f3d0;
-    --info-text: #047857;
+    --info: #088a7c;
+    --info-tint: #f0f8f7;
+    --info-soft: #d3eae7;
+    --info-text: #066359;
 
     /* Superficies auxiliares */
     --overlay: rgba(15, 23, 42, 0.55);
@@ -185,13 +184,11 @@
     background: transparent;
   }
 
-  /* Botón principal de las pantallas de entrada (login, recuperación): verde
-     propio con texto blanco; al pasar, se aclara y lo cruza un destello. */
+  /* Botón principal de las pantallas de entrada (login, recuperación): al
+     pasar, se aclara y lo cruza un destello. */
   .auth-screen button.bg-primary {
     position: relative;
     overflow: hidden;
-    background-color: #07897c;
-    color: #fff;
   }
   .auth-screen button.bg-primary:hover {
     background-color: #0a9e8f;
@@ -212,8 +209,8 @@
   /* Rejilla difuminada del hero de la landing (login) */
   .brand-grid {
     background-image:
-      linear-gradient(to right, #a7f3d000 1px, transparent 1px),
-      linear-gradient(to bottom, #a7f3d09e 1px, #00000000 1px);
+      linear-gradient(to right, #d3eae700 1px, transparent 1px),
+      linear-gradient(to bottom, #d3eae79e 1px, #00000000 1px);
     background-size: 52px 52px;
     opacity: 0.3;
     -webkit-mask-image: radial-gradient(
@@ -248,7 +245,7 @@
     height: 460px;
     left: -140px;
     bottom: -180px;
-    background: radial-gradient(circle, rgba(16, 185, 129, 0.14), transparent 65%);
+    background: radial-gradient(circle, rgba(8, 138, 124, 0.14), transparent 65%);
     animation: brand-drift 18s ease-in-out infinite alternate-reverse;
   }
   @keyframes brand-drift {

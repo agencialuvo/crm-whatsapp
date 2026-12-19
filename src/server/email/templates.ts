@@ -44,7 +44,7 @@ export function resetCodeEmail(input: {
         Recibimos una solicitud para restablecer la contraseña de <strong>${escapeHtml(nombre)}</strong>.
       </p>
       <p style="margin:0 0 6px;font-size:13px;color:#42506b">Tu código es</p>
-      <p style="margin:0 0 16px;font-size:32px;font-weight:700;letter-spacing:8px;color:#047857">${escapeHtml(code)}</p>
+      <p style="margin:0 0 16px;font-size:32px;font-weight:700;letter-spacing:8px;color:#066359">${escapeHtml(code)}</p>
       <p style="margin:0 0 8px;font-size:13px;line-height:1.5;color:#42506b">
         Vale ${minutes} minutos y solo se puede usar una vez.
       </p>
@@ -69,7 +69,7 @@ function accountMail(input: {
     .map((p) => `<p style="margin:0 0 12px;font-size:14px;line-height:1.5">${p}</p>`)
     .join("\n      ");
   const highlight = input.highlight
-    ? `<p style="margin:0 0 16px;font-size:32px;font-weight:700;letter-spacing:8px;color:#047857">${escapeHtml(input.highlight)}</p>`
+    ? `<p style="margin:0 0 16px;font-size:32px;font-weight:700;letter-spacing:8px;color:#066359">${escapeHtml(input.highlight)}</p>`
     : "";
   return `<!doctype html>
 <html lang="es">

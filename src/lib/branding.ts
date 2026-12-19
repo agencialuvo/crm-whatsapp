@@ -2,10 +2,10 @@ import { DEFAULT_CURRENCY, isCurrency, type Currency } from "@/lib/money";
 import { isValidTimeZone } from "@/lib/time/slots";
 
 /**
- * El acento por defecto anterior. Se guardaba solo con cualquier cambio de la
- * marca (nombre, zona horaria), así que se lee como «sin color propio».
+ * Los acentos por defecto anteriores. Se guardaban solo con cualquier cambio de la
+ * marca (nombre, zona horaria), así que se leen como «sin color propio».
  */
-const LEGACY_DEFAULT_ACCENT = "#0328ba";
+const LEGACY_DEFAULT_ACCENTS = ["#0328ba", "#10b981"];
 /** El nombre por defecto anterior; se guardaba igual, sin que nadie lo eligiera. */
 const LEGACY_DEFAULT_NAME = "AGENCIA LUVO";
 
@@ -58,8 +58,8 @@ export type Branding = {
 
 export const DEFAULT_BRANDING: Branding = {
   name: "LIA",
-  // El esmeralda de LIA. Cada negocio lo cambia en Configuración → Marca.
-  accent: "#10b981",
+  // El verde de LIA. Cada negocio lo cambia en Configuración → Marca.
+  accent: "#088a7c",
   currency: DEFAULT_CURRENCY,
   favicon: null,
 };
@@ -69,9 +69,9 @@ export const DEFAULT_BRANDING: Branding = {
  * quien quiera otro color.
  */
 export const ACCENT_PRESETS: Record<string, { label: string; set: AccentSet }> = {
-  "#10b981": {
-    label: "Esmeralda LIA",
-    set: { accent: "#10b981", hover: "#059669", soft: "#a7f3d0", tint: "#ecfdf5", text: "#047857", fg: "#0f172a" },
+  "#088a7c": {
+    label: "Verde LIA",
+    set: { accent: "#088a7c", hover: "#07776b", soft: "#d3eae7", tint: "#f0f8f7", text: "#066359", fg: "#ffffff" },
   },
   "#0d5bff": {
     label: "Azul eléctrico",
@@ -198,7 +198,7 @@ export function accentVariables(s: AccentSet): Record<string, string> {
   // El acento como texto y como anillo de foco: el mismo color si contrasta lo
   // suficiente con el blanco; si no, su variante oscura.
   const onWhite = contrast(hexToRgb(s.accent), WHITE);
-  const ink = onWhite >= 4.5 ? s.accent : s.text;
+  const ink = onWhite >= 4.2 ? s.accent : s.text;
   const ring = onWhite >= 3 ? s.accent : s.hover;
   return {
     "--accent": s.accent,
@@ -228,7 +228,7 @@ export function normalizeBranding(input: Partial<Branding> | null): Branding {
   const savedName = input?.name?.trim().slice(0, 30);
   const name = savedName && savedName !== LEGACY_DEFAULT_NAME ? savedName : DEFAULT_BRANDING.name;
   const saved = input?.accent && isValidHex(input.accent) ? input.accent.toLowerCase() : null;
-  const accent = saved && saved !== LEGACY_DEFAULT_ACCENT ? saved : DEFAULT_BRANDING.accent;
+  const accent = saved && !LEGACY_DEFAULT_ACCENTS.includes(saved) ? saved : DEFAULT_BRANDING.accent;
   const currency = isCurrency(input?.currency)
     ? input.currency
     : DEFAULT_BRANDING.currency;

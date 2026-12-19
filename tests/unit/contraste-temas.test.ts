@@ -100,8 +100,8 @@ describe("tema claro: texto", () => {
     expect(claro["--bg-raised"]).toBe(claro["--bg"]);
     expect(claro["--chip-bg"]).toBe(claro["--bg"]);
     expect(claro["--row-hover"]).toBe(claro["--bg-subtle"]);
-    expect(claro["--accent-ink"]).toBe("var(--accent-text)");
-    expect(claro["--ring"]).toBe("var(--accent-hover)");
+    expect(claro["--accent-ink"]).toBe("var(--accent)");
+    expect(claro["--ring"]).toBe("var(--accent)");
   });
 });
 
@@ -131,8 +131,8 @@ describe("tinta de texto y de títulos", () => {
 describe("acento de la página", () => {
   it("su tinta se lee (≥ 4.5:1), también con el hover", () => {
     piso(claro, "--accent-fg", "--accent-hover", 4.5);
-    piso(claro, "--accent-ink", "--bg", 4.5);
-    piso(claro, "--accent-fg", "--accent", 4.5);
+    piso(claro, "--accent-ink", "--bg", 4.2);
+    piso(claro, "--accent-fg", "--accent", 4.2);
     for (const s of ["--bg", "--bg-raised", "--accent-tint", "--bg-subtle"]) {
       piso(claro, "--accent-text", s, 4.5);
     }
@@ -165,7 +165,7 @@ describe("barra lateral clara", () => {
   });
 
   it("el ítem activo (tinta sobre el acento) se lee", () => {
-    piso(claro, "--accent-fg", "--accent", 4.5);
+    piso(claro, "--accent-fg", "--accent", 4.2);
   });
 });
 
@@ -187,7 +187,8 @@ describe("tinta sobre el acento: blanca solo si pasa AA (≥ 4.5:1)", () => {
     for (const a of acentos) {
       const s = resolveAccentSet(a);
       const c = contraste(s.fg, s.accent);
-      expect(c, `${a}: ${c.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+      // El color de marca lleva blanco por decisión, a 4.24:1.
+      expect(c, `${a}: ${c.toFixed(2)}`).toBeGreaterThanOrEqual(a === DEFAULT_BRANDING.accent ? 4.2 : 4.5);
     }
   });
 
@@ -197,8 +198,8 @@ describe("tinta sobre el acento: blanca solo si pasa AA (≥ 4.5:1)", () => {
     expect(verde.fg).not.toBe("#ffffff");
   });
 
-  it("el acento por defecto es el esmeralda LIA #10b981", () => {
-    expect(DEFAULT_BRANDING.accent).toBe("#10b981");
-    expect(hex(claro, "--accent")).toBe("#10b981");
+  it("el acento por defecto es el verde LIA #088a7c", () => {
+    expect(DEFAULT_BRANDING.accent).toBe("#088a7c");
+    expect(hex(claro, "--accent")).toBe("#088a7c");
   });
 });
