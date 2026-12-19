@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 /**
  * Recordatorios del Ciclo de recompra contra PostgreSQL REAL (`pnpm test:db`) y con el motor de verdad: el flujo manual
  * se encola, la cola se procesa y el mensaje sale con las variables del ciclo. Comprueba el registro, el freno por
- * ausencia, la baja, el respaldo con enlace registrado y el aislamiento por organización. Crea sus organizaciones y las borra.
+ * ausencia, la baja, el respaldo con enlace registrado y el aislamiento por organización. También lo que solo se ve contra
+ * la base: abrir el chat de quien no lo tiene, re-reclamar tras un envío fallido y traer el resultado del motor al registro.
+ * Crea sus organizaciones y las borra.
  */
 const live = process.env.RUN_DB_TESTS === "1";
 
@@ -38,20 +40,21 @@ describe.skipIf(!live)("recordatorios de recompra (Postgres real, motor real)", 
   let seq = 0;
   let flowId = "";
   const USER = `usr_rr${uid}`;
+  const TEMPLATE = `tpl_rr${uid}`;
   const ids: Record<string, string> = {};
 
   const dayOf = (agoDays: number) => new Date(NOW.getTime() - agoDays * DAY).toISOString().slice(0, 10);
   const lastVisitOf = (agoDays: number) => dayOf(agoDays);
 
   /** Un cliente con 6 visitas cada 10 días; la última hace `lastAgo` días. */
-  async function mkClient(org: string, name: string, lastAgo: number, o: { chat?: boolean; optedOut?: boolean; phone?: string | null; inbound?: Date } = {}) {
+  async function mkClient(org: string, name: string, lastAgo: number, o: { chat?: boolean; optedOut?: boolean; phone?: string | null; identity?: string; inbound?: Date } = {}) {
     const n = seq++;
     const id = `ct_rr${uid}${n}`;
     await db.insert(schema.contact).values({
       id,
       organizationId: org,
       name,
-      waIdentity: `rr-${uid}${n}`,
+      waIdentity: o.identity ?? `rr-${uid}${n}`,
       phone: o.phone === undefined ? null : o.phone,
       ...(o.optedOut ? { optedOutAt: new Date(NOW.getTime() - DAY), optOutSource: "manual" as never } : {}),
     } as never);
@@ -84,11 +87,23 @@ describe.skipIf(!live)("recordatorios de recompra (Postgres real, motor real)", 
     rem.launchRepurchaseReminders({ organizationId: ORG, flowId, triggeredBy: null, now: NOW, ...extra } as never);
 
   const sent: string[] = [];
+  /** Los mensajes que «salieron», con su fila real en `message`, para poder cambiarles el estado. */
+  const messageIds: string[] = [];
   const deps = () =>
     ({
       ...worker.defaultDeps(),
-      sendText: vi.fn(async (i: { text: string }) => (sent.push(i.text), { messageId: "msg_fake" })),
-      sendTemplate: vi.fn(async () => ({ messageId: "msg_fake" })),
+      // Nada llega a Meta: la plantilla se guarda como mensaje y se arma el texto con sus variables.
+      sendTemplate: vi.fn(async (i: { organizationId: string; conversationId: string; variables?: string[] }) => {
+        const [nombre, dias, ciclo, ultima] = i.variables ?? [];
+        sent.push(`Hola ${nombre}, hace ${dias} días que no te vemos (sueles volver cada ${ciclo}). Tu última visita: ${ultima}.`);
+        const id = `msg_rr${uid}${messageIds.length}`;
+        await db.insert(schema.message).values({ id, organizationId: i.organizationId, conversationId: i.conversationId, direction: "out", type: "template", status: "sent" } as never);
+        messageIds.push(id);
+        return { messageId: id };
+      }),
+      sendText: vi.fn(async () => {
+        throw new Error("el recordatorio no debe salir como texto libre");
+      }),
       waMessageIdOf: async () => null,
     }) as import("@/server/automation/engine").Deps;
   async function drain() {
@@ -124,13 +139,22 @@ describe.skipIf(!live)("recordatorios de recompra (Postgres real, motor real)", 
       await db.insert(schema.service).values({ id: org === ORG ? SERVICE : `${SERVICE}b`, organizationId: org, name: "Servicio", priceCents: 10_000 });
     }
     // OJO: el servicio de la segunda organización es otro (la FK es por organización).
+    await db.insert(schema.template).values({
+      id: TEMPLATE,
+      organizationId: ORG,
+      name: `recompra_${uid}`,
+      language: "es",
+      category: "MARKETING",
+      body: "Hola {{1}}, hace {{2}} días que no te vemos (sueles volver cada {{3}}). Tu última visita: {{4}}.",
+      status: "approved",
+    });
     const flow = await flows.createFlow(ORG, schemas.flowCreateSchema.parse({ name: `Recordatorio ${uid}`, triggerType: "manual" }));
     await flows.createStep(
       ORG,
       flow.id,
       schemas.stepCreateSchema.parse({
         stepType: "send_whatsapp",
-        config: { content: "Hola {{nombre}}, hace {{dias_sin_venir}} días que no te vemos (sueles volver cada {{ciclo}}). Tu última visita: {{ultima_visita}}." },
+        config: { templateId: TEMPLATE, variables: ["{{nombre}}", "{{dias_sin_venir}}", "{{ciclo}}", "{{ultima_visita}}"] },
         positionY: 0,
       })
     );
@@ -141,7 +165,7 @@ describe.skipIf(!live)("recordatorios de recompra (Postgres real, motor real)", 
     ids.beto = await mkClient(ORG, "Beto", 9); // por vencer
     ids.carla = await mkClient(ORG, "Carla", 30); // perdida
     ids.dana = await mkClient(ORG, "Dana", 12, { optedOut: true }); // baja
-    ids.elsa = await mkClient(ORG, "Elsa", 12, { chat: false }); // sin chat
+    ids.elsa = await mkClient(ORG, "Elsa", 12, { chat: false, identity: `bsuid:${uid}` }); // sin chat y sin número
     ids.fabio = await mkClient(ORG, "Fabio", 13);
     ids.gina = await mkClient(ORG, "Gina", 12);
     // Gina ya recibió un recordatorio de OTRA ausencia hace 3 días: dentro del enfriamiento.
@@ -219,12 +243,12 @@ describe.skipIf(!live)("recordatorios de recompra (Postgres real, motor real)", 
     expect(await db.select().from(schema.automationRun).where(eq(schema.automationRun.contactId, ids.ana!))).toHaveLength(1);
   });
 
-  it("baja, sin chat, enfriamiento y perdidos: no se envía y no queda registro", async () => {
+  it("baja, sin número, enfriamiento y perdidos: no se envía y no queda registro", async () => {
     const r = await launch({ contactIds: [ids.dana, ids.elsa, ids.gina, ids.carla], source: "manual", triggeredBy: USER });
     expect(r.enqueued).toBe(0);
     expect(Object.fromEntries(r.skipped.map((s) => [s.contactId, s.reason]))).toEqual({
       [ids.dana!]: "opted_out",
-      [ids.elsa!]: "no_chat",
+      [ids.elsa!]: "no_phone",
       [ids.gina!]: "cooldown",
       [ids.carla!]: "not_listed", // perdida: no está en la lista de recordatorios
     });
@@ -302,8 +326,8 @@ describe.skipIf(!live)("recordatorios de recompra (Postgres real, motor real)", 
     expect(await remindersOf(ORG2, ids.ana)).toHaveLength(0);
   });
 
-  it("el motor frena lo ya encolado: una baja posterior y una ventana de 24 h cerrada no envían", async () => {
-    // Hilda le toca y tiene chat, pero su último mensaje fue hace 3 días: fuera de la ventana de 24 h un texto no puede salir.
+  it("el motor frena lo ya encolado (una baja posterior) y fuera de las 24 h la plantilla sí sale", async () => {
+    // Hilda le toca y tiene chat, pero su último mensaje fue hace 3 días: fuera de la ventana solo sale una plantilla.
     ids.hilda = await mkClient(ORG, "Hilda", 12, { inbound: new Date(Date.now() - 3 * DAY) });
     expect((await launch({ contactIds: [ids.hilda], source: "manual", triggeredBy: USER })).enqueued).toBe(1);
     // Beto ya estaba en cola y pide la baja ANTES de que el motor procese su tarea.
@@ -311,11 +335,98 @@ describe.skipIf(!live)("recordatorios de recompra (Postgres real, motor real)", 
     sent.length = 0;
     await drain();
     expect(sent.some((t) => t.includes("Hola Fabio"))).toBe(true);
-    expect(sent.some((t) => t.includes("Hola Beto") || t.includes("Hola Hilda"))).toBe(false);
+    expect(sent.some((t) => t.includes("Hola Hilda"))).toBe(true);
+    expect(sent.some((t) => t.includes("Hola Beto"))).toBe(false);
     const l = schema.automationExecutionLog;
     const logs = await db.select({ contactId: l.contactId, status: l.status }).from(l).where(eq(l.flowId, flowId));
     expect(logs.find((x) => x.contactId === ids.beto)?.status).toBe("skipped_opt_out");
-    expect(logs.find((x) => x.contactId === ids.hilda)?.status).toBe("failed");
+  });
+
+  const later = () => new Date(Date.now() + 5 * 60_000); // pasado el margen del encolado
+  const reconcile = async (org = ORG) => (await import("@/server/business/repurchase-reconcile")).reconcileRepurchaseReminders(org, later());
+  const conversationsOf = (contactId: string) =>
+    db.select().from(schema.conversation).where(eq(schema.conversation.contactId, contactId));
+
+  it("a quien no tiene chat se le abre con su número (agente apagado) y le llega la plantilla", async () => {
+    ids.ivan = await mkClient(ORG, "Ivan", 12, { chat: false });
+    expect((await launch({ contactIds: [ids.ivan], source: "manual", triggeredBy: USER })).enqueued).toBe(1);
+    const [run] = await db.select().from(schema.automationRun).where(eq(schema.automationRun.contactId, ids.ivan!));
+    expect(run!.context).toMatchObject({ source: "repurchase", openChat: true });
+    sent.length = 0;
+    await drain();
+    expect(sent.filter((t) => t.includes("Hola Ivan"))).toHaveLength(1);
+    const chats = await conversationsOf(ids.ivan!);
+    expect(chats).toHaveLength(1);
+    expect(chats[0]).toMatchObject({ channel: "whatsapp", aiEnabled: false, isTest: false });
+  });
+
+  it("si el flujo envía texto libre más adelante, no abre chat y «Recordar» ofrece WhatsApp", async () => {
+    ids.juan = await mkClient(ORG, "Juan", 12, { chat: false, phone: "51999000333" });
+    const step = await flows.createStep(ORG, flowId, schemas.stepCreateSchema.parse({ stepType: "send_whatsapp", config: { content: "¿Te anotamos?" }, positionY: 200 }));
+    try {
+      const r = await launch({ contactIds: [ids.juan], source: "manual", triggeredBy: USER });
+      expect(r.skipped).toEqual([{ contactId: ids.juan, reason: "no_chat" }]);
+      expect(await remindersOf(ORG, ids.juan)).toHaveLength(0);
+      const one = await rem.remindContact({ organizationId: ORG, contactId: ids.juan!, userId: USER, now: NOW });
+      expect(one).toMatchObject({ channel: "wa_link", note: expect.any(String) });
+      expect((await remindersOf(ORG, ids.juan))[0]).toMatchObject({ channel: "wa_link", outcome: "opened", flowId: null });
+      expect(await conversationsOf(ids.juan!)).toHaveLength(0);
+    } finally {
+      await flows.deleteStep(ORG, flowId, step.id);
+    }
+  });
+
+  it("un envío que no salió queda `failed`, se vuelve a reclamar con otra llave y no se duplica", async () => {
+    ids.kira = await mkClient(ORG, "Kira", 12);
+    expect((await launch({ contactIds: [ids.kira], source: "manual", triggeredBy: USER })).enqueued).toBe(1);
+    // Meta retira la aprobación antes de que el motor procese la tarea, con el chat fuera de la ventana: no sale.
+    await db.update(schema.template).set({ status: "rejected" }).where(eq(schema.template.id, TEMPLATE));
+    await db.update(schema.conversation).set({ lastInboundAt: new Date(Date.now() - 3 * DAY) }).where(eq(schema.conversation.contactId, ids.kira!));
+    sent.length = 0;
+    await drain();
+    await db.update(schema.template).set({ status: "approved" }).where(eq(schema.template.id, TEMPLATE));
+    expect(sent.some((t) => t.includes("Hola Kira"))).toBe(false);
+
+    await reconcile();
+    expect((await remindersOf(ORG, ids.kira))[0]!.outcome).toBe("failed");
+
+    // Dos reclamos a la vez sobre el mismo fallido: solo uno gana. Sobre uno que no está fallido, ninguno.
+    const [row] = await remindersOf(ORG, ids.kira);
+    const { id: _id, createdAt: _createdAt, ...fields } = row!;
+    const claim = () => rem.dbReminderDeps.claim({ ...fields, outcome: "queued" } as never);
+    expect((await Promise.all([claim(), claim()])).sort()).toEqual([false, true]);
+    expect(await claim()).toBe(false);
+    await db.update(schema.repurchaseReminder).set({ outcome: "failed" }).where(eq(schema.repurchaseReminder.id, row!.id));
+
+    expect((await launch({ contactIds: [ids.kira], source: "manual", triggeredBy: USER })).enqueued).toBe(1);
+    const runs = await db.select().from(schema.automationRun).where(eq(schema.automationRun.contactId, ids.kira!));
+    expect(runs.map((r) => r.dedupeKey).sort()).toEqual([`repurchase:${lastVisitOf(12)}`, `repurchase:${lastVisitOf(12)}:2`]);
+    expect(await remindersOf(ORG, ids.kira)).toHaveLength(1);
+    await drain();
+    expect(sent.filter((t) => t.includes("Hola Kira"))).toHaveLength(1);
+    await reconcile();
+    expect((await remindersOf(ORG, ids.kira))[0]!.outcome).toBe("sent");
+    expect((await launch({ contactIds: [ids.kira], source: "manual", triggeredBy: USER })).skipped).toEqual([{ contactId: ids.kira, reason: "same_episode" }]);
+  });
+
+  it("si WhatsApp rechaza la entrega, el registro pasa a `failed` y avisa una vez; otra organización no lo toca", async () => {
+    const kiraRow = async () => (await remindersOf(ORG, ids.kira))[0]!;
+    await db.update(schema.message).set({ status: "failed" }).where(eq(schema.message.id, messageIds.at(-1)!));
+    await reconcile(ORG2);
+    expect((await kiraRow()).outcome).toBe("sent");
+
+    const notices = () => db.select().from(schema.notifications).where(eq(schema.notifications.organizationId, ORG));
+    const before = (await notices()).length;
+    await reconcile();
+    expect((await kiraRow()).outcome).toBe("failed");
+    await reconcile();
+    expect((await notices()).length).toBe(before + 1);
+  });
+
+  it("los ajustes rechazan un flujo que no abre con una plantilla aprobada", async () => {
+    const f = await flows.createFlow(ORG, schemas.flowCreateSchema.parse({ name: `Texto ${uid}`, triggerType: "manual" }));
+    await flows.createStep(ORG, f.id, schemas.stepCreateSchema.parse({ stepType: "send_whatsapp", config: { content: "Hola" }, positionY: 0 }));
+    await expect(rem.saveRepurchaseSettings(ORG, { autoEnabled: false, flowId: f.id, cooldownDays: 14, includeSoon: false, sendHour: 10 })).rejects.toMatchObject({ code: "template_required", status: 422 });
   });
 
   it("el barrido automático respeta «apagado», la hora y una pasada por día", async () => {

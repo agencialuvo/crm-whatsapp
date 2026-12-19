@@ -1235,7 +1235,7 @@ export const repurchaseReminder = pgTable(
     /** `engine` = por un flujo del motor (respeta baja, tope y ventana de 24 h) · `wa_link` = respaldo: se abrió WhatsApp con el mensaje. */
     channel: text("channel", { enum: ["engine", "wa_link"] }).notNull(),
     origin: text("origin", { enum: ["manual", "auto"] }).notNull(),
-    outcome: text("outcome", { enum: ["queued", "opened"] }).notNull(),
+    outcome: text("outcome", { enum: ["queued", "sent", "failed", "opened"] }).notNull(),
     flowId: text("flow_id").references(() => automationFlow.id, { onDelete: "set null" }),
     /** Quién lo pidió (`null` = el automático). */
     userId: text("user_id").references(() => user.id, { onDelete: "set null" }),

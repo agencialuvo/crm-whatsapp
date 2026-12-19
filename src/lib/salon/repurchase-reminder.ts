@@ -23,8 +23,16 @@ export const REMINDER_MAX_PER_LAUNCH = 100;
 
 export type ReminderChannel = "engine" | "wa_link";
 export type ReminderOrigin = "manual" | "auto";
-/** `queued` = encolado en el motor (el envío real queda en su historial) · `opened` = se abrió WhatsApp con el mensaje. */
-export type ReminderOutcome = "queued" | "opened";
+/**
+ * `queued` = encolado en el motor, aún sin resultado · `sent` = salió · `failed` = no salió (no bloquea: se puede
+ * reintentar) · `opened` = se abrió WhatsApp con el mensaje.
+ */
+export type ReminderOutcome = "queued" | "sent" | "failed" | "opened";
+
+/** Intentos fallidos por ausencia tras los cuales el automático deja de insistir (el botón manual sigue pudiendo). */
+export const REMINDER_AUTO_MAX_ATTEMPTS = 3;
+/** Cuánto se espera antes de dar por no salido un registro sin resultado (el encolado puede estar en curso). */
+export const REMINDER_SETTLE_GRACE_MS = 2 * 60_000;
 
 /* ------------------------------ ajustes ------------------------------ */
 
@@ -69,14 +77,22 @@ export type ReminderSkip =
   | "cooldown"
   /** Ya se le recordó por esta misma ausencia (misma última visita): vuelve a ser elegible solo si viene y se vuelve a ausentar. */
   | "same_episode"
-  /** Sin chat real de WhatsApp: el motor solo escribe a chats reales. */
-  | "no_chat";
+  /** Sin chat de WhatsApp y el flujo no puede abrirlo (envía algo que no es una plantilla aprobada). */
+  | "no_chat"
+  /** Sin chat y sin un número al que abrírselo. */
+  | "no_phone"
+  /** Solo el automático: el envío ya falló hoy o falló varias veces por esta ausencia. */
+  | "send_failed";
 
 export type PreviousReminder = {
   /** Día (AAAA-MM-DD, zona del negocio) en que se registró. */
   day: string;
   /** La última visita del cliente cuando se le recordó: identifica el «episodio» de ausencia. */
   lastVisit: string;
+  /** El envío no salió: no cuenta como recordado. */
+  failed?: boolean;
+  /** Ejecuciones que ya se intentaron para esa ausencia (solo en los fallidos). */
+  attempts?: number;
 };
 
 export type ReminderDecision = { send: true } | { send: false; reason: ReminderSkip };
@@ -86,6 +102,8 @@ export type ReminderDecision = { send: true } | { send: false; reason: ReminderS
  * (baja) antes que lo que se puede reintentar (enfriamiento).
  *  - `mode: "auto"` solo a «Ya les toca» (o también «Por vencer» con `includeSoon`); el manual, a cualquiera de los dos.
  *  - `viaEngine: false` (respaldo con enlace de WhatsApp) no exige chat: abre WhatsApp con su número.
+ *  - por el motor, quien no tiene chat entra si tiene número y el flujo solo envía plantillas aprobadas (se le abre el
+ *    chat, como en el saludo de cumpleaños).
  */
 export function decideReminder(input: {
   status: "soon" | "due" | "lost" | null;
@@ -94,6 +112,10 @@ export function decideReminder(input: {
   optedOut: boolean;
   reachable: boolean;
   viaEngine: boolean;
+  /** Sin chat: ¿tiene un número al que abrírselo? */
+  canOpenChat?: boolean;
+  /** ¿El flujo puede abrir un chat? (todo lo que envía son plantillas aprobadas) */
+  flowOpensChat?: boolean;
   lastVisit: string;
   today: string;
   cooldownDays: number;
@@ -103,9 +125,17 @@ export function decideReminder(input: {
   if (input.status === null) return { send: false, reason: "not_due" };
   if (input.mode === "auto" && input.status === "soon" && !input.includeSoon) return { send: false, reason: "not_due" };
   if (input.optedOut) return { send: false, reason: "opted_out" };
-  if (input.previous.some((p) => p.lastVisit === input.lastVisit)) return { send: false, reason: "same_episode" };
-  if (input.previous.some((p) => daysBetween(p.day, input.today) < input.cooldownDays)) return { send: false, reason: "cooldown" };
-  if (input.viaEngine && !input.reachable) return { send: false, reason: "no_chat" };
+  const reminded = input.previous.filter((p) => !p.failed);
+  if (reminded.some((p) => p.lastVisit === input.lastVisit)) return { send: false, reason: "same_episode" };
+  if (reminded.some((p) => daysBetween(p.day, input.today) < input.cooldownDays)) return { send: false, reason: "cooldown" };
+  // Un envío fallido no bloquea; solo se frena la insistencia sin nadie mirando.
+  const failedHere = (p: PreviousReminder) =>
+    p.failed === true && p.lastVisit === input.lastVisit && (p.day === input.today || (p.attempts ?? 1) >= REMINDER_AUTO_MAX_ATTEMPTS);
+  if (input.mode === "auto" && input.previous.some(failedHere)) return { send: false, reason: "send_failed" };
+  if (input.viaEngine && !input.reachable) {
+    if (input.canOpenChat === false) return { send: false, reason: "no_phone" };
+    if (!input.flowOpensChat) return { send: false, reason: "no_chat" };
+  }
   return { send: true };
 }
 
@@ -115,13 +145,38 @@ export const REMINDER_SKIP_TEXT: Record<ReminderSkip, string> = {
   opted_out: "Pidió no recibir mensajes",
   cooldown: "Ya se le recordó hace poco",
   same_episode: "Ya se le recordó por esta ausencia",
-  no_chat: "No tiene un chat de WhatsApp para escribirle desde el flujo",
+  no_chat: "No tiene chat de WhatsApp y el flujo no puede abrirlo: todos sus mensajes deben ser plantillas aprobadas",
+  no_phone: "No tiene un número de WhatsApp al que escribirle",
+  send_failed: "El envío falló; puedes reintentarlo a mano",
 };
 
 /* ------------------------------ ejecución del motor ------------------------------ */
 
-/** Llave de la ejecución en el motor: una por ausencia (la última visita la identifica), separada de otros flujos. */
-export const repurchaseDedupeKey = (lastVisit: string) => `repurchase:${lastVisit}`;
+/**
+ * Llave de la ejecución en el motor: una por ausencia (la última visita la identifica), separada de otros flujos. Un
+ * reintento tras un envío fallido lleva su número, para que la ejecución anterior no le impida encolarse.
+ */
+export const repurchaseDedupeKey = (lastVisit: string, attempt = 1) =>
+  attempt > 1 ? `repurchase:${lastVisit}:${attempt}` : `repurchase:${lastVisit}`;
+
+/** Lo que se sabe de la ejecución de un recordatorio: su estado y el de los mensajes que llegó a mandar. */
+export type ReminderRunEvidence = {
+  status: "running" | "waiting" | "completed" | "failed" | "cancelled";
+  /** Un elemento por paso de envío exitoso: el estado del mensaje (`null` si no se conoce). */
+  sends: (string | null)[];
+};
+
+/**
+ * El resultado real de un recordatorio por el motor. Salió si algún mensaje no quedó `failed`. Si no salió ninguno y
+ * la ejecución ya terminó (falló, se canceló por tope, baja o monedas, o no envió nada), es `failed`.
+ */
+export function decideReminderOutcome(input: { run: ReminderRunEvidence | null; ageMs: number }): "queued" | "sent" | "failed" {
+  const { run } = input;
+  if (run && run.sends.length > 0) return run.sends.some((s) => s !== "failed") ? "sent" : "failed";
+  if (input.ageMs < REMINDER_SETTLE_GRACE_MS) return "queued";
+  if (!run) return "failed";
+  return run.status === "running" || run.status === "waiting" ? "queued" : "failed";
+}
 
 /** Lo que el recordatorio deja en `automation_run.context.repurchase` (lo lee el motor para las variables del mensaje). */
 export type RepurchaseRunContext = {
@@ -188,6 +243,8 @@ export function autoNotFiredCopy(code: string): { title: string; message: string
       return { title, message: "El flujo elegido está apagado. Enciéndelo y el recordatorio saldrá en la siguiente pasada de hoy." };
     case "not_found":
       return { title, message: "El flujo elegido ya no existe. Elige otro en Panel → Ciclo de recompra → Ajustes." };
+    case "template_required":
+      return { title, message: "El primer mensaje del flujo elegido debe ser una plantilla aprobada por WhatsApp. Corrígelo y saldrá en la siguiente pasada." };
     case "not_manual_flow":
       return { title, message: "El flujo elegido ya no es de disparador «Manual». Elige otro en Panel → Ciclo de recompra → Ajustes." };
     default:

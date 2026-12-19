@@ -142,6 +142,7 @@ const cand = (id: string, over: Partial<ReminderCandidate> = {}): ReminderCandid
   lastVisit: "2026-06-08",
   optedOut: false,
   reachable: true,
+  canOpenChat: true,
   previous: [],
   ...over,
 });

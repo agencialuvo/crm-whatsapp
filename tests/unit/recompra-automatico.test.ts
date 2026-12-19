@@ -17,7 +17,7 @@ const lanzado = (over: Partial<ReminderLaunchResult> = {}): ReminderLaunchResult
   ...over,
 });
 
-function armar(over: { settings?: Record<string, unknown>; launch?: AutoDeps["launch"]; claim?: boolean } = {}) {
+function armar(over: { settings?: Record<string, unknown>; launch?: AutoDeps["launch"]; claim?: boolean; plan?: boolean } = {}) {
   const claimDay = vi.fn(async () => over.claim ?? true);
   const releaseDay = vi.fn(async () => undefined);
   const alert = vi.fn(async () => true);
@@ -29,6 +29,7 @@ function armar(over: { settings?: Record<string, unknown>; launch?: AutoDeps["la
     releaseDay: releaseDay as unknown as AutoDeps["releaseDay"],
     launch: launch as unknown as AutoDeps["launch"],
     alert: alert as unknown as AutoDeps["alert"],
+    planAllows: async () => over.plan ?? true,
   };
   return { auto, claimDay, releaseDay, alert, launch };
 }
@@ -53,6 +54,16 @@ describe("runAutoRepurchase — frenos previos", () => {
     expect((await correr(a)).status).toBe("already_ran");
     expect(a.launch).not.toHaveBeenCalled();
     expect(a.releaseDay).not.toHaveBeenCalled();
+  });
+});
+
+describe("runAutoRepurchase — plan del negocio", () => {
+  it("un plan sin «finances» no envía, ni consume el día, ni avisa", async () => {
+    const a = armar({ plan: false });
+    expect(await correr(a)).toEqual({ status: "no_plan" });
+    expect(a.claimDay).not.toHaveBeenCalled();
+    expect(a.launch).not.toHaveBeenCalled();
+    expect(a.alert).not.toHaveBeenCalled();
   });
 });
 

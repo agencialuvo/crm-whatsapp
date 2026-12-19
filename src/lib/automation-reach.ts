@@ -52,6 +52,8 @@ export type SendPlan = {
    * puede saber (una espera anclada a una cita o a la respuesta, o una espera con ventana horaria).
    */
   first: { stepId: string; kind: SendKind; delayMs: number | null } | null;
+  /** El primer envío de CADA rama: lo que abre la conversación. */
+  openers?: SendPlan["sends"];
 };
 
 function sendKindOf(step: PlanStep): { kind: SendKind; templateId: string | null } | null {
@@ -88,6 +90,21 @@ export function analyzeSendPlan(
     for (const e of out.get(id) ?? []) stack.push(e.targetStepId);
   }
 
+  // El primer envío de cada rama: se deja de bajar al llegar a un envío.
+  const openers: SendPlan["sends"] = [];
+  const bySend = new Map(plan.sends.map((s) => [s.stepId, s]));
+  const visited = new Set<string>();
+  const pending = [entryId];
+  while (pending.length > 0) {
+    const id = pending.pop()!;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    const send = bySend.get(id);
+    if (send) openers.push(send);
+    else for (const e of out.get(id) ?? []) pending.push(e.targetStepId);
+  }
+  plan.openers = openers;
+
   // El primer envío por el camino por defecto.
   let delay: number | null = 0;
   let cur: string | undefined = entryId;
@@ -112,6 +129,14 @@ export function analyzeSendPlan(
     cur = (next.find((e) => e.sourceHandle === "default") ?? next[0])?.targetStepId;
   }
   return plan;
+}
+
+/** Por qué este flujo no puede escribirle a quien está fuera de la ventana de 24 h, o `null` si sí puede. */
+export function openingSendProblem(plan: SendPlan): string | null {
+  const openers = plan.openers ?? [];
+  if (openers.length === 0) return "El flujo no envía ningún mensaje: agrega como primer mensaje una plantilla aprobada por WhatsApp.";
+  if (openers.every((s) => s.kind === "template" && s.templateApproved)) return null;
+  return "El primer mensaje del flujo debe ser una plantilla aprobada por WhatsApp: a quien lleva tiempo sin escribirte no le llega texto libre ni un adjunto.";
 }
 
 /** ¿Se puede abrir el chat con este flujo? Solo si envía algo y TODO lo que envía son plantillas aprobadas. */

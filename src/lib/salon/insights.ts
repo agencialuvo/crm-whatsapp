@@ -70,6 +70,8 @@ export type ReminderMarkDto = {
   channel: "engine" | "wa_link";
   /** `true` mientras sigue frenado: misma ausencia o dentro del enfriamiento. */
   holding: boolean;
+  /** En qué quedó: en cola, enviado, no salió o WhatsApp abierto. */
+  state?: "queued" | "sent" | "failed" | "opened";
 };
 
 /** Cómo salen los recordatorios en este negocio (lo agrega el servidor). */

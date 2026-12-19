@@ -7,7 +7,7 @@ import type { Target } from "@/server/automation/engine";
 
 /**
  * Abre el chat de WhatsApp de un cliente que nunca escribió, para que una automatización le mande una PLANTILLA aprobada
- * (el motor solo llega aquí con plantilla aprobada, en una ejecución de cumpleaños que lo permite).
+ * (el motor solo llega aquí con plantilla aprobada, en una ejecución que lo permite: cumpleaños, envíos pendientes o recompra).
  *
  * Es solo crear la conversación — la misma puerta que «Iniciar conversación» de Contactos — con estas garantías:
  * - NO crea un lead ni lo mueve de etapa (el lead nace cuando el cliente escribe; lo que envía un flujo es `automatico` y

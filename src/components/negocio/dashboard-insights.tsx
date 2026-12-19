@@ -45,7 +45,7 @@ function Counter({ label, value, tone }: { label: string; value: number; tone?: 
 
 type RemindResponse =
   | { channel: "engine"; queued: true; flowId: string }
-  | { channel: "wa_link"; url: string }
+  | { channel: "wa_link"; url: string; note?: string }
   | { channel: "none"; reason: string; message: string };
 
 export function RepurchaseCard({
@@ -63,16 +63,26 @@ export function RepurchaseCard({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** El enlace de WhatsApp del último «Recordar»: queda a la vista por si el navegador bloqueó la ventana. */
+  const [waLink, setWaLink] = useState<string | null>(null);
 
   async function send(c: ReminderClientDto) {
     setBusyId(c.id);
     setNotice(null);
+    setWaLink(null);
     try {
       const r = await apiFetch<RemindResponse>("/api/negocio/recompra/recordar", { method: "POST", json: { contactId: c.id } });
       if (r.channel === "engine") setNotice(`Recordatorio de ${c.name} en cola: sale por tu flujo (respeta bajas, topes y la ventana de 24 h).`);
       else if (r.channel === "wa_link") {
-        window.open(r.url, "_blank", "noopener,noreferrer");
-        setNotice(`Se abrió WhatsApp para ${c.name} y quedó registrado. No hay confirmación de entrega.`);
+        // Tras esperar al servidor, el navegador puede bloquear la ventana. Con `noopener` no habría cómo saberlo, así
+        // que se abre sin él y se corta `opener` aquí.
+        const opened = window.open(r.url, "_blank");
+        if (opened) opened.opener = null;
+        setWaLink(r.url);
+        const what = opened
+          ? `Se abrió WhatsApp para ${c.name} y quedó registrado.`
+          : `Quedó registrado para ${c.name}, pero el navegador bloqueó la ventana: ábrela con «Abrir WhatsApp».`;
+        setNotice(`${r.note ? `${r.note} ` : ""}${what} No hay confirmación de entrega.`);
       } else setNotice(`${c.name}: ${r.message}`);
       onChanged?.();
     } catch (err) {
@@ -152,6 +162,14 @@ export function RepurchaseCard({
               {notice && (
                 <p className="rounded-md border bg-subtle px-3 py-2 text-xs text-text-2" role="status" data-testid="repurchase-notice">
                   {notice}
+                  {waLink && (
+                    <>
+                      {" "}
+                      <a href={waLink} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline">
+                        Abrir WhatsApp
+                      </a>
+                    </>
+                  )}
                 </p>
               )}
 
@@ -169,8 +187,7 @@ export function RepurchaseCard({
                           </p>
                           {c.reminder && (
                             <p className="text-xs leading-snug text-text-3" data-testid="repurchase-reminded">
-                              Recordado el {shortDay(c.reminder.day)} {c.reminder.channel === "engine" ? "por tu flujo" : "por WhatsApp (enlace)"}
-                              {held ? "" : " · puede recordarse de nuevo"}
+                              {reminderLine(c.reminder)}
                             </p>
                           )}
                         </div>
@@ -207,6 +224,15 @@ export function RepurchaseCard({
   );
 }
 
+/** El último recordatorio en palabras, según en qué quedó. */
+function reminderLine(r: NonNullable<ReminderClientDto["reminder"]>): string {
+  const day = shortDay(r.day);
+  if (r.state === "failed") return `No salió el envío del ${day} · puedes reintentar`;
+  const again = r.holding ? "" : " · puede recordarse de nuevo";
+  if (r.state === "queued") return `En cola desde el ${day} por tu flujo${again}`;
+  return `Recordado el ${day} ${r.channel === "engine" ? "por tu flujo" : "por WhatsApp (enlace)"}${again}`;
+}
+
 /** De dónde salió el ciclo de un cliente, en palabras (neutro de rubro: «servicio» sirve para un corte, un plan o una consulta). */
 function cycleSourceLabel(c: ReminderClientDto): string {
   if (c.cycleSource === "own") return "ciclo propio";
@@ -219,7 +245,7 @@ function ModeNote({ remind }: { remind: RemindConfigDto }) {
   return (
     <p className="text-[11px] text-text-3" data-testid="repurchase-mode">
       {remind.flowName
-        ? `«Recordar» envía con tu flujo «${remind.flowName}»: respeta bajas, topes de mensajes y la ventana de 24 h.`
+        ? `«Recordar» envía con tu flujo «${remind.flowName}»: respeta bajas, topes de mensajes y la ventana de 24 h. A quien no tiene chat se le abre solo si todo el flujo son plantillas aprobadas.`
         : "Sin flujo elegido, «Recordar» abre WhatsApp con un mensaje y lo deja registrado (no confirma la entrega)."}{" "}
       A cada cliente se le recuerda una vez por ausencia y no antes de {plural(remind.cooldownDays, "día", "días")}.
       {remind.autoEnabled ? " El envío automático está encendido." : ""}
@@ -279,7 +305,7 @@ function SettingsModal({ onClose, onSaved }: { onClose: () => void; onSaved: () 
               <p className="text-xs text-text-3">El módulo de Automatizaciones no está disponible: «Recordar» abre WhatsApp y lo registra.</p>
             ) : data.flows.length === 0 ? (
               <p className="text-xs text-text-3">
-                Crea y enciende un flujo con disparador «Manual» y tu mensaje. Variables:{" "}
+                Crea y enciende un flujo con disparador «Manual» cuyo primer mensaje sea una plantilla aprobada (si todos son plantillas, también llega a quien no tiene chat). Variables:{" "}
                 {REPURCHASE_VARIABLES.map((v) => v.key).join(", ")}. Ejemplo: «{REPURCHASE_EXAMPLE_MESSAGE}»
               </p>
             ) : (
