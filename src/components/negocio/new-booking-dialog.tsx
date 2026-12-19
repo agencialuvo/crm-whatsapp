@@ -42,6 +42,7 @@ export function NewBookingDialog({
   initialStaffId,
   onClose,
   onSaved,
+  onBlockInstead,
 }: {
   board: BoardDto;
   currency: string;
@@ -50,6 +51,8 @@ export function NewBookingDialog({
   initialStaffId?: string;
   onClose: () => void;
   onSaved: (message: string) => void;
+  /** Desde el Calendario general: en vez de agendar, bloquear la hora elegida. */
+  onBlockInstead?: (startUtc: string) => void;
 }) {
   const [options, setOptions] = useState<SaleOptionsDto | null>(null);
   const [optionsError, setOptionsError] = useState<string | null>(null);
@@ -658,6 +661,11 @@ export function NewBookingDialog({
           </Field>
 
           <ModalFooter error={formError}>
+            {onBlockInstead && (
+              <Button type="button" variant="ghost" className="mr-auto" onClick={() => onBlockInstead(startUtc)} disabled={busy}>
+                Bloquear este horario
+              </Button>
+            )}
             <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
               Cancelar
             </Button>

@@ -11,6 +11,7 @@ import { DAY_NAMES, commissionOverridesSchema, scheduleInputSchema } from "@/lib
 import type { ServiceDto, StaffDto } from "@/lib/salon/types";
 import { cn } from "@/lib/utils";
 import { SearchSelect } from "@/components/ui/search-select";
+import { TimeInput } from "@/components/ui/time-input";
 
 type Mode = "negocio" | "libre" | "custom";
 type DayRow = { dayOfWeek: number; mode: Mode; start: string; end: string };
@@ -218,22 +219,20 @@ export function StaffScheduleDialog({
               />
               {r.mode === "custom" && (
                 <div className="flex items-center gap-1.5">
-                  <Input
-                    type="time"
+                  <TimeInput
                     aria-label={`${dayShort(r.dayOfWeek)}: entrada`}
                     value={r.start}
-                    onChange={(e) => patchRow(r.dayOfWeek, { start: e.target.value })}
+                    onChange={(v) => patchRow(r.dayOfWeek, { start: v })}
                     disabled={busy}
                     className="w-28"
                   />
                   <span aria-hidden className="text-text-3">
                     a
                   </span>
-                  <Input
-                    type="time"
+                  <TimeInput
                     aria-label={`${dayShort(r.dayOfWeek)}: salida`}
                     value={r.end}
-                    onChange={(e) => patchRow(r.dayOfWeek, { end: e.target.value })}
+                    onChange={(v) => patchRow(r.dayOfWeek, { end: v })}
                     disabled={busy}
                     className="w-28"
                   />

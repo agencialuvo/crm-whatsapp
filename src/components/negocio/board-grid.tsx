@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -29,6 +29,9 @@ import { cn } from "@/lib/utils";
  * (ocultarlas haría ver su hueco como un cupo libre). `null` = sin búsqueda.
  */
 export const BoardQueryContext = createContext<string | null>(null);
+
+/** Cuánto de lo ya pasado queda a la vista al abrir hoy: media hora de contexto. */
+const PAST_PEEK_PX = 30 * PX_PER_MIN;
 
 /** La columna de las citas sin profesional. */
 const NONE = "__none";
@@ -82,6 +85,21 @@ export function BoardGrid({
     return showUnassigned ? [...chairs, { id: NONE, name: "Sin asignar", bookings: unassigned }] : chairs;
   }, [board.chairs, board.bookings, unassigned, showUnassigned]);
 
+  // Lo ya transcurrido, en píxeles del eje: 0 en un día futuro y todo el alto en uno pasado. La agenda se vuelve a
+  // pedir cada minuto, así que el borde avanza solo.
+  const pastPx = yOf(rows, Date.now());
+
+  // Al abrir un día, la grilla se coloca en la hora actual (hoy) o al principio (otro día). Una sola vez por día:
+  // el refresco de cada minuto no debe mover lo que alguien está mirando.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const scrolledDay = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || scrolledDay.current === board.date) return;
+    scrolledDay.current = board.date;
+    el.scrollTop = board.nowTime === null ? 0 : Math.max(0, yOf(rows, Date.now()) - PAST_PEEK_PX);
+  }, [board.date, board.nowTime, rows]);
+
   const [dragging, setDragging] = useState<BoardBooking | null>(null);
   const [preview, setPreview] = useState<Target | null>(null);
   const sensors = useSensors(
@@ -130,10 +148,15 @@ export function BoardGrid({
       }}
       onDragEnd={drop}
     >
-      <div className="overflow-x-auto rounded-lg border border-border-strong bg-card shadow-sm">
-        <div className="min-w-[640px] text-sm">
+      {/* Se desplaza dentro de su propia caja (en los dos ejes): así la cabecera y la columna de horas quedan fijas. */}
+      <div
+        ref={scrollRef}
+        className="max-h-[max(22rem,calc(100dvh-12rem))] overflow-auto rounded-lg border border-border-strong bg-card shadow-sm"
+      >
+        {/* El ancho mínimo real de las columnas: con muchos profesionales, la cabecera y «Hora» no se cortan. */}
+        <div className="text-sm" style={{ minWidth: `max(640px, calc(${columns.length} * 9rem + 9.5rem))` }}>
           <div
-            className="grid border-b bg-subtle text-xs font-semibold text-text-2"
+            className="sticky top-0 z-40 grid border-b bg-subtle text-xs font-semibold text-text-2"
             style={{ gridTemplateColumns: template }}
           >
             <span className="sticky left-0 z-30 bg-subtle px-3 py-2.5">Hora</span>
@@ -168,6 +191,7 @@ export function BoardGrid({
                 board={board}
                 rows={rows}
                 height={height}
+                pastPx={pastPx}
                 preview={preview?.column === column.id ? preview.startMs : null}
                 previewMinutes={dragging?.durationMinutes ?? 0}
                 onOpen={onOpen}
@@ -224,6 +248,7 @@ function GridColumn({
   board,
   rows,
   height,
+  pastPx,
   preview,
   previewMinutes,
   onOpen,
@@ -234,6 +259,8 @@ function GridColumn({
   board: BoardDto;
   rows: Row[];
   height: number;
+  /** Hasta dónde llega lo ya transcurrido de este día. */
+  pastPx: number;
   preview: number | null;
   previewMinutes: number;
   onOpen: (id: string) => void;
@@ -304,7 +331,8 @@ function GridColumn({
             className={cn(
               "pointer-events-none absolute inset-x-0 px-2 pt-0.5 text-xs text-text-3",
               i > 0 && "border-t",
-              label && "booking-hatch",
+              // Lo ya pasado se raya una sola vez (`booking-past`): dos tramas encima se ven sucias.
+              label && !s.past && "booking-hatch",
               s.past && "opacity-50"
             )}
             style={{ top: yOf(rows, rows[i]!.startMs), height: ((rows[i]!.endMs - rows[i]!.startMs) / 60_000) * PX_PER_MIN }}
@@ -313,6 +341,10 @@ function GridColumn({
           </div>
         );
       })}
+
+      {pastPx > 0 && (
+        <div aria-hidden className="booking-past pointer-events-none absolute inset-x-0 top-0" style={{ height: pastPx }} />
+      )}
 
       {blocks.map((b) => {
         const top = yOf(rows, startOf(b));

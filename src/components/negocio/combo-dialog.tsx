@@ -168,7 +168,7 @@ export function ComboDialog({
             label="Duración (opcional)"
             htmlFor="cmb-duration"
             error={errors.durationMinutes}
-            hint="Horas y minutos: 00:30 es media hora."
+            className="sm:col-span-2"
           >
             <DurationInput
               id="cmb-duration"

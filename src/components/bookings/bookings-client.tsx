@@ -26,7 +26,10 @@ import {
   type DateRange,
   longDayLabel,
 } from "@/lib/time/calendar";
-import { addDaysISO, dayIsoInTz } from "@/lib/time/slots";
+import { AGENDA_STEP_MS, addDaysISO, dayIsoInTz, hhmmTo12h, zonedWallClockToUtc } from "@/lib/time/slots";
+import type { BoardDto } from "@/lib/salon/types";
+import { apiFetch, describeError } from "@/components/negocio/api";
+import { NewBookingDialog } from "@/components/negocio/new-booking-dialog";
 import type { WeeklyHours } from "@/server/agenda/settings";
 import { cn } from "@/lib/utils";
 import { AgendaList } from "./agenda-list";
@@ -84,6 +87,7 @@ export function BookingsClient({
   timezone: initialTimezone,
   weeklyHours: initialWeeklyHours,
   embedded = false,
+  currency,
 }: {
   initialView: CalendarView | null;
   initialDate: string;
@@ -96,6 +100,8 @@ export function BookingsClient({
    * elige el profesional.
    */
   embedded?: boolean;
+  /** La moneda de los precios al agendar desde un hueco (solo con `embedded`). */
+  currency?: string;
 }) {
   const router = useRouter();
   // La vista se resuelve al montar (URL › última usada › tamaño de pantalla):
@@ -113,6 +119,9 @@ export function BookingsClient({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<Booking | null>(null);
   const [blockDraft, setBlockDraft] = useState<{ day: string; time: string } | null>(null);
+  // «Agendar cita» abierto desde un hueco: el tablero de ese día y la hora tocada.
+  const [bookDraft, setBookDraft] = useState<{ board: BoardDto; startUtc: string } | null>(null);
+  const bookSeq = useRef(0);
   // Una cita soltada en otra hora, a la espera de confirmación.
   const [move, setMove] = useState<MoveProposal | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -305,6 +314,40 @@ export function BookingsClient({
     setBlockDraft({ day: base, time: hhmm(start) });
   }
 
+  /**
+   * Tocar un hueco agenda una cita ahí. Sin el módulo SALON no hay formulario de citas en esta pantalla, así que
+   * el hueco sigue proponiendo bloquear.
+   */
+  async function openSlot(day: string, time: string) {
+    if (!embedded || !currency) return openBlock(day, time);
+    const id = ++bookSeq.current;
+    setSelectedId(null);
+    setNotice(null);
+    let start = zonedWallClockToUtc(day, time, timezone)?.getTime();
+    const nowMs = Date.now();
+    // En la media hora en curso se propone el siguiente múltiplo de 5 min.
+    if (start !== undefined && start < nowMs && nowMs < start + 30 * 60_000) {
+      start = Math.ceil(nowMs / AGENDA_STEP_MS) * AGENDA_STEP_MS;
+    }
+    if (start === undefined || start < nowMs) {
+      setNotice(start === undefined ? "Esa hora no existe en la zona del negocio." : "Ese horario ya pasó: elige uno posterior.");
+      return;
+    }
+    const startUtc = new Date(start).toISOString();
+    try {
+      const board = await apiFetch<BoardDto>(`/api/negocio/agenda?date=${day}`);
+      // Se tocó otro hueco mientras llegaba: manda el último.
+      if (id !== bookSeq.current) return;
+      if (!board.open) {
+        setNotice("El negocio no atiende ese día: no se pueden agendar citas.");
+        return;
+      }
+      setBookDraft({ board, startUtc });
+    } catch (err) {
+      if (id === bookSeq.current) setNotice(describeError(err));
+    }
+  }
+
   async function act(b: Booking, body: Record<string, unknown>): Promise<ActResult> {
     const res = await fetch(`/api/bookings/${b.id}`, {
       method: "PATCH",
@@ -415,13 +458,13 @@ export function BookingsClient({
                 selectedId={selectedId}
                 ready={ready}
                 onSelect={select}
-                onEmptySlot={(day, time) => openBlock(day, time)}
+                onEmptySlot={(day, time) => void openSlot(day, time)}
                 onOpenDay={openDay}
                 onMove={(b, startUtc, day, time) =>
                   setMove({
                     bookingId: b.id,
                     startUtc,
-                    title: `Mover a las ${time}`,
+                    title: `Mover a las ${hhmmTo12h(time)}`,
                     detail: `${bookingTitle(b)} · ${longDayLabel(day)}`,
                   })
                 }
@@ -469,6 +512,26 @@ export function BookingsClient({
           onClose={() => setMove(null)}
           onMoved={() => {
             setMove(null);
+            void reload();
+          }}
+        />
+      )}
+
+      {bookDraft && currency && (
+        <NewBookingDialog
+          board={bookDraft.board}
+          currency={currency}
+          initialStartUtc={bookDraft.startUtc}
+          onClose={() => setBookDraft(null)}
+          onBlockInstead={(startUtc) => {
+            setBookDraft(null);
+            // La hora que quedó en el formulario, que puede no ser ya la tocada.
+            const at = new Date(startUtc || bookDraft.startUtc);
+            openBlock(dayIsoInTz(at, timezone), hhmm(wallClock(at, timezone).minutes));
+          }}
+          onSaved={(message) => {
+            setBookDraft(null);
+            setNotice(message);
             void reload();
           }}
         />
@@ -563,6 +626,7 @@ function Legend() {
     { label: "No asistió", dot: "rounded-full bg-warning" },
     // El rayado no se lee en un punto de 10 px: un cuadrito con borde sí.
     { label: "Bloqueo", dot: "booking-hatch rounded-[3px] border border-text-3" },
+    { label: "Ya pasó", dot: "booking-past rounded-[3px] border" },
   ];
   return (
     <span className="hidden items-center gap-3 lg:flex">

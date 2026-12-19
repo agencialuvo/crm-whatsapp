@@ -13,7 +13,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import { hhmmTo12h } from "@/lib/time/slots";
 import {
   CONNECTOR_META,
   CONNECTOR_ORDER,
@@ -21,6 +20,7 @@ import {
 } from "@/lib/agenda-connectors";
 import { ConnectorCredentials } from "@/components/settings/connector-credentials";
 import { GoogleCalendarCard } from "@/components/settings/google-calendar-card";
+import { TimeInput } from "@/components/ui/time-input";
 
 /**
  * 015 — Ajustes → Agenda: cuándo atiende el negocio y cómo se entrega la
@@ -200,21 +200,17 @@ export function AgendaClient() {
                   {!open && <span className="text-sm text-text-3">Cerrado</span>}
                   {intervals.map((iv, i) => (
                     <div key={i} className="flex items-center gap-2">
-                      <Input
-                        type="time"
+                      <TimeInput
+                        aria-label={`${day.label}: desde`}
                         value={iv.start}
-                        onChange={(e) =>
-                          setIntervalAt(day.key, i, { start: e.target.value })
-                        }
+                        onChange={(v) => setIntervalAt(day.key, i, { start: v })}
                         className="min-w-0 flex-1 sm:w-36 sm:flex-none"
                       />
                       <span className="text-text-3">a</span>
-                      <Input
-                        type="time"
+                      <TimeInput
+                        aria-label={`${day.label}: hasta`}
                         value={iv.end}
-                        onChange={(e) =>
-                          setIntervalAt(day.key, i, { end: e.target.value })
-                        }
+                        onChange={(v) => setIntervalAt(day.key, i, { end: v })}
                         className="min-w-0 flex-1 sm:w-36 sm:flex-none"
                       />
                       <button
@@ -227,15 +223,6 @@ export function AgendaClient() {
                       </button>
                     </div>
                   ))}
-                  {open && (
-                    // Los campos guardan 24 h y cada navegador los pinta a su manera: esto es lo que verá el cliente.
-                    <p className="text-xs text-text-3">
-                      {intervals
-                        .filter((iv) => iv.start && iv.end)
-                        .map((iv) => `${hhmmTo12h(iv.start)} – ${hhmmTo12h(iv.end)}`)
-                        .join(" y ")}
-                    </p>
-                  )}
                   {open && (
                     <button
                       type="button"

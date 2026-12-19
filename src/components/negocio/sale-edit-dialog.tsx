@@ -21,6 +21,7 @@ import { centsToInput, formatPeruPhone, wallClockInTz } from "@/lib/salon/format
 import { saleEditSchema } from "@/lib/salon/schemas";
 import { staffForItems } from "@/lib/salon/staff-for-item";
 import type { ContactMatchDto, SaleOptionsDto, SaleRowDto } from "@/lib/salon/types";
+import { TimeInput } from "@/components/ui/time-input";
 
 /**
  * Módulo SALON — «Editar venta» (solo dueño/administrador): corrige los ítems
@@ -228,11 +229,10 @@ export function SaleEditDialog({
               />
             </Field>
             <Field label="Hora" required htmlFor="sale-edit-sold-time" error={errors.soldTime}>
-              <Input
+              <TimeInput
                 id="sale-edit-sold-time"
-                type="time"
                 value={soldTime}
-                onChange={(e) => setSoldTime(e.target.value)}
+                onChange={setSoldTime}
                 disabled={busy}
                 aria-invalid={!!errors.soldTime}
               />

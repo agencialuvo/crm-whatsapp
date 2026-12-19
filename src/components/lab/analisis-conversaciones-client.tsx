@@ -105,7 +105,7 @@ async function leerError(res: Response): Promise<string> {
   return MSG_API[j?.error?.code ?? ""] ?? j?.error?.message ?? "No se pudo completar la acción";
 }
 
-const fmtFecha = (iso: string) => new Date(iso).toLocaleString("es", { dateStyle: "medium", timeStyle: "short" });
+const fmtFecha = (iso: string) => new Date(iso).toLocaleString("es", { dateStyle: "medium", timeStyle: "short", hourCycle: "h12" });
 
 export function AnalisisConversacionesClient() {
   const [cargando, setCargando] = useState(true);

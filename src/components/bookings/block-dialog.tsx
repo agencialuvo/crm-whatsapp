@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { DialogCloseButton } from "@/components/ui/dialog-close";
 import { SearchSelect } from "@/components/ui/search-select";
 import { Switch } from "@/components/ui/switch";
+import { TimeInput } from "@/components/ui/time-input";
 
 /**
  * 215 — Bloquear un horario: para compromisos que viven fuera del CRM. Ese
@@ -149,13 +150,11 @@ export function BlockDialog({
           {!allDay && (
             <div className="space-y-1.5">
               <Label htmlFor="bloqueo-hora" required>Hora</Label>
-              <Input
+              <TimeInput
                 id="bloqueo-hora"
-                type="time"
                 required
-                step={300}
                 value={time}
-                onChange={(e) => setTime(e.target.value)}
+                onChange={setTime}
               />
             </div>
           )}

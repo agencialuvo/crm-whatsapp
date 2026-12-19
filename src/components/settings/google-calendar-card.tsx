@@ -53,7 +53,7 @@ type BusyState = {
 
 function when(iso: string | null): string {
   if (!iso) return "";
-  return new Date(iso).toLocaleString("es", { dateStyle: "short", timeStyle: "short" });
+  return new Date(iso).toLocaleString("es", { dateStyle: "short", timeStyle: "short", hourCycle: "h12" });
 }
 
 export function GoogleCalendarCard({

@@ -27,6 +27,7 @@ import {
   statusLabel,
   type Booking,
 } from "./booking-look";
+import { hhmmTo12h } from "@/lib/time/slots";
 
 /**
  * 215 — La cita, abierta, sin salir del calendario. Tiene TODO lo que tenía la
@@ -141,7 +142,7 @@ export function BookingDrawer({
                 </p>
                 {first && last && (
                   <p className="mt-0.5 text-sm text-text-2 first-letter:uppercase">
-                    {longDayLabel(first.day)} · {hhmm(first.startMin)} – {hhmm(last.endMin)}
+                    {longDayLabel(first.day)} · {hhmmTo12h(hhmm(first.startMin))} – {hhmmTo12h(hhmm(last.endMin))}
                     {last.day !== first.day && " del día siguiente"}
                   </p>
                 )}

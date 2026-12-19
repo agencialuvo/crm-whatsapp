@@ -453,6 +453,10 @@ function Legend() {
         <span aria-hidden className="booking-hatch h-3 w-5 rounded-sm border" />
         Fuera de turno o bloqueado
       </li>
+      <li className="flex items-center gap-1.5">
+        <span aria-hidden className="booking-past h-3 w-5 rounded-sm border" />
+        Hora que ya pasó
+      </li>
       <li>Haz clic en un hueco para agendar; arrastra una cita para moverla.</li>
     </ul>
   );

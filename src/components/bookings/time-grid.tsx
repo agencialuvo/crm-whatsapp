@@ -24,7 +24,7 @@ import {
   workingBands,
   type DaySegment,
 } from "@/lib/time/calendar";
-import { AGENDA_STEP_MS, zonedWallClockToUtc } from "@/lib/time/slots";
+import { AGENDA_STEP_MS, hhmmTo12h, zonedWallClockToUtc } from "@/lib/time/slots";
 import type { WeeklyHours } from "@/server/agenda/settings";
 import { cn } from "@/lib/utils";
 import { bookingTitle, bookingTone, googleConflictOf, hasDeliveryIssue, type Booking } from "./booking-look";
@@ -204,7 +204,8 @@ export function TimeGrid({
               className="absolute right-1.5 -translate-y-1/2 font-mono text-[10.5px] text-text-3"
               style={{ top: h * HOUR_PX }}
             >
-              {hhmm(h * 60)}
+              {/* Sin «:00», para que quepa en la columna. */}
+              {hhmmTo12h(hhmm(h * 60)).replace(":00", "")}
             </span>
           ))}
         </div>
@@ -216,6 +217,7 @@ export function TimeGrid({
             placed={byDay.get(day) ?? []}
             weeklyHours={weeklyHours}
             nowMinutes={day === today ? nowMinutes : null}
+            pastMinutes={day < today ? 24 * 60 : day === today ? nowMinutes : 0}
             narrow={multi}
             selectedId={selectedId}
             onSelect={onSelect}
@@ -228,7 +230,7 @@ export function TimeGrid({
         {dragging && (
           <div className="rounded-[6px] border border-brand bg-brand-tint px-2 py-1 text-[11.5px] text-brand-text shadow-pop">
             <span className="block truncate font-semibold">{bookingTitle(dragging.booking)}</span>
-            {dragging.time && <span className="block font-mono">{dragging.time}</span>}
+            {dragging.time && <span className="block font-mono">{hhmmTo12h(dragging.time)}</span>}
           </div>
         )}
       </DragOverlay>
@@ -241,6 +243,7 @@ function DayColumn({
   placed,
   weeklyHours,
   nowMinutes,
+  pastMinutes,
   narrow,
   selectedId,
   onSelect,
@@ -250,6 +253,8 @@ function DayColumn({
   placed: Placed[];
   weeklyHours: WeeklyHours;
   nowMinutes: number | null;
+  /** Cuánto de este día ya transcurrió: todo, hasta ahora o nada. */
+  pastMinutes: number;
   /** Columna de semana: en el celular mide ~90 px. */
   narrow: boolean;
   selectedId: string | null;
@@ -263,8 +268,8 @@ function DayColumn({
       data-day={day}
       className="cal-hours relative isolate cursor-pointer border-l"
       style={{ height: DAY_PX }}
-      // Tocar un hueco vacío propone bloquearlo a esa media hora, como el
-      // "crear evento" de Google. Las citas detienen el clic.
+      // Tocar un hueco vacío propone agendar a esa media hora, como el "crear
+      // evento" de Google. Las citas detienen el clic.
       onClick={(e) => {
         const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
         const minutes = Math.min(1410, Math.max(0, Math.floor((y / HOUR_PX) * 2) * 30));
@@ -279,6 +284,14 @@ function DayColumn({
           style={{ top: (b.startMin / 60) * HOUR_PX + 1, height: ((b.endMin - b.startMin) / 60) * HOUR_PX - 1 }}
         />
       ))}
+
+      {pastMinutes > 0 && (
+        <div
+          aria-hidden
+          className="booking-past pointer-events-none absolute inset-x-0 top-0"
+          style={{ height: (pastMinutes / 60) * HOUR_PX }}
+        />
+      )}
 
       {placed.map((p) => (
         <EventBlock
@@ -318,8 +331,8 @@ function EventBlock({
   const top = (startMin / 60) * HOUR_PX;
   const height = Math.max(MIN_EVENT_PX, ((endMin - startMin) / 60) * HOUR_PX - 2);
   const title = bookingTitle(b);
-  const start = hhmm(startMin);
-  const end = hhmm(endMin);
+  const start = hhmmTo12h(hhmm(startMin));
+  const end = hhmmTo12h(hhmm(endMin));
   const range = `${placed.continuesBefore ? "…" : start} – ${placed.continuesAfter ? "…" : end}`;
   // Una cita corta cabe en una línea: "Nombre, 10:00", como en Google. Si
   // además comparte el ancho, el nombre manda y la hora queda en el panel.

@@ -1,9 +1,10 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { ZodIssue } from "zod";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { currencySymbol } from "@/lib/salon/format";
+import { currencySymbol, durationLabel } from "@/lib/salon/format";
 import { cn } from "@/lib/utils";
 
 /** Etiqueta + control + pista o error, con el espaciado de los demás formularios. */
@@ -100,25 +101,32 @@ export function PhoneInput({
   );
 }
 
-/** Minutos → "HH:MM" para un `<input type="time">`; vacío si no es un número. */
-export function minutesToTime(minutes: string): string {
+const splitDuration = (minutes: string) => {
   const n = Number(minutes);
-  if (!minutes.trim() || !Number.isFinite(n) || n < 0 || n >= 24 * 60) return "";
-  const h = Math.floor(n / 60);
-  const m = Math.round(n % 60);
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-}
+  if (!minutes.trim() || !Number.isFinite(n)) return { h: "", m: "" };
+  // Sin ceros de relleno: 45 min es «45» en minutos y las horas vacías.
+  return { h: String(Math.floor(n / 60) || ""), m: String(n % 60 || "") };
+};
 
-/** "HH:MM" → minutos como texto; vacío si el campo está incompleto. */
-export function timeToMinutes(time: string): string {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(time);
-  if (!match) return "";
-  return String(Number(match[1]) * 60 + Number(match[2]));
-}
+const DURATION_PRESETS = [15, 30, 45, 60, 90] as const;
+const isPreset = (minutes: string) => DURATION_PRESETS.some((p) => String(p) === minutes);
+
+const chipClass = (selected: boolean) =>
+  cn(
+    "rounded-md border px-3 py-1.5 text-sm font-medium transition-colors",
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+    selected ? "border-brand bg-brand-tint text-brand-text" : "text-text-2 hover:bg-accent hover:text-foreground"
+  );
+
+/** Cero (o las dos vacías) es «sin duración». */
+const joinDuration = (h: string, m: string) => {
+  const total = Number(h) * 60 + Number(m);
+  return total > 0 ? String(total) : "";
+};
 
 /**
- * Duración como hora (`HH:MM`): 00:30 son 30 minutos, 01:30 una hora y media.
- * El estado de quien lo usa sigue siendo «minutos» (texto), igual que antes.
+ * Duración: atajos para lo habitual y «Otro» (horas y minutos) para lo demás. Hacia fuera sigue siendo «minutos»
+ * (texto; vacío = sin duración). No usa `<input type="time">`: una duración no es una hora del día.
  */
 export function DurationInput({
   id,
@@ -133,19 +141,85 @@ export function DurationInput({
   disabled?: boolean;
   invalid?: boolean;
 }) {
+  const [parts, setParts] = useState(() => splitDuration(minutes));
+  // «Otro» se queda abierto aunque lo escrito coincida con un atajo: cerrarlo a media palabra estorba.
+  const [custom, setCustom] = useState(() => minutes !== "" && !isPreset(minutes));
+  const total = Number(minutes);
+
+  // Un valor que llega de fuera se reparte; lo que se está escribiendo («90» en minutos) no se toca hasta salir.
+  useEffect(() => {
+    setParts((current) => (joinDuration(current.h, current.m) === minutes ? current : splitDuration(minutes)));
+  }, [minutes]);
+
+  const box = (key: "h" | "m", unit: string, label: string, inputId: string) => (
+    <div className="flex min-w-0 flex-1">
+      <Input
+        id={inputId}
+        inputMode="numeric"
+        autoComplete="off"
+        aria-label={label}
+        value={parts[key]}
+        onChange={(e) => {
+          const next = { ...parts, [key]: e.target.value.replace(/\D/g, "").slice(0, key === "h" ? 2 : 3) };
+          setParts(next);
+          onChange(joinDuration(next.h, next.m));
+        }}
+        // Solo se reordena lo que pasa de una hora («90 min» → 1 h 30).
+        onBlur={() => Number(parts.m) >= 60 && setParts(splitDuration(minutes))}
+        disabled={disabled}
+        aria-invalid={invalid || undefined}
+        className="min-w-0 rounded-r-none"
+      />
+      <span
+        aria-hidden
+        className="inline-flex items-center rounded-r-md border border-l-0 border-input bg-subtle px-2 text-sm text-text-2"
+      >
+        {unit}
+      </span>
+    </div>
+  );
+
   return (
-    <Input
-      id={id}
-      type="time"
-      step={300}
-      min="00:05"
-      max="10:00"
-      value={minutesToTime(minutes)}
-      onChange={(e) => onChange(timeToMinutes(e.target.value))}
-      disabled={disabled}
-      aria-invalid={invalid || undefined}
-      className="w-40"
-    />
+    <div id={id} role="group" aria-label="Duración" className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        {["", ...DURATION_PRESETS.map(String)].map((value) => {
+          const selected = !custom && minutes === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={selected}
+              disabled={disabled}
+              onClick={() => {
+                setCustom(false);
+                onChange(value);
+              }}
+              className={chipClass(selected)}
+            >
+              {value === "" ? "Sin definir" : durationLabel(Number(value))}
+            </button>
+          );
+        })}
+        <button type="button" aria-pressed={custom} disabled={disabled} onClick={() => setCustom(true)} className={chipClass(custom)}>
+          Otro tiempo
+        </button>
+      </div>
+
+      {custom && (
+        <div className="flex max-w-60 gap-2">
+          {box("h", "h", "Duración: horas", `${id}-h`)}
+          {box("m", "min", "Duración: minutos", `${id}-min`)}
+        </div>
+      )}
+
+      <p aria-live="polite" className="text-xs text-text-3">
+        {minutes === ""
+          ? "Sin duración fija: al agendar ocupa el tiempo estándar de la agenda (Ajustes → Calendario)."
+          : total < 5 || total > 600
+            ? "La duración va de 5 min a 10 h."
+            : `Duración: ${durationLabel(total)}`}
+      </p>
+    </div>
   );
 }
 

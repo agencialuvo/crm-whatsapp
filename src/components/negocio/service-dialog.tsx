@@ -54,6 +54,8 @@ export function ServiceDialog({
   const [price, setPrice] = useState(item && !(item.priceMode === "variable" && item.priceCents === 0) ? centsToInput(item.priceCents) : "");
   const [duration, setDuration] = useState(item?.durationMinutes != null ? String(item.durationMinutes) : "");
   const [commission, setCommission] = useState(item?.defaultCommissionPercentage?.toString() ?? "");
+  // La comisión solo se pide si se marca; al editar, viene marcada si el servicio ya tenía una.
+  const [withCommission, setWithCommission] = useState(item?.defaultCommissionPercentage != null);
   const [active, setActive] = useState(item?.active ?? true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -73,7 +75,7 @@ export function ServiceDialog({
       priceCents: variable && price.trim() === "" ? 0 : (cents ?? Number.NaN),
       priceMode,
       durationMinutes: duration.trim() === "" ? null : toInt(duration),
-      defaultCommissionPercentage: commission.trim() === "" ? null : toInt(commission),
+      defaultCommissionPercentage: withCommission && commission.trim() !== "" ? toInt(commission) : null,
       active,
       imageMediaId: image?.id ?? null,
       staffIds: staffToSend.staffIds,
@@ -215,7 +217,7 @@ export function ServiceDialog({
             label="Duración (opcional)"
             htmlFor="srv-duration"
             error={errors.durationMinutes}
-            hint="Horas y minutos: 00:30 es media hora."
+            className="sm:col-span-2"
           >
             <DurationInput
               id="srv-duration"
@@ -227,24 +229,41 @@ export function ServiceDialog({
           </Field>
         </div>
 
-        <Field
-          label="Comisión por defecto (% opcional)"
-          htmlFor="srv-commission"
-          error={errors.defaultCommissionPercentage}
-          hint="Opcional. Lo que se queda quien atiende, si no tiene un porcentaje propio. Vacío: sin comisión."
-        >
-          <Input
-            id="srv-commission"
-            type="number"
-            inputMode="numeric"
-            min={0}
-            max={100}
-            step={1}
-            value={commission}
-            onChange={(e) => setCommission(clampPercent(e.target.value))}
-            disabled={busy}
-          />
-        </Field>
+        <div className="space-y-2">
+          <label className="flex cursor-pointer items-start gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              checked={withCommission}
+              onChange={(e) => setWithCommission(e.target.checked)}
+              disabled={busy}
+              className="mt-0.5 h-4 w-4 accent-primary"
+            />
+            <span>Definir comisión por defecto (Opcional)</span>
+          </label>
+          {withCommission ? (
+            <Field
+              label="Comisión por defecto (%)"
+              htmlFor="srv-commission"
+              error={errors.defaultCommissionPercentage}
+              hint="Lo que se queda quien atiende, si no tiene un porcentaje propio."
+              className="pl-6"
+            >
+              <Input
+                id="srv-commission"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={100}
+                step={1}
+                value={commission}
+                onChange={(e) => setCommission(clampPercent(e.target.value))}
+                disabled={busy}
+              />
+            </Field>
+          ) : (
+            <p className="pl-6 text-xs text-text-3">Sin comisión por defecto.</p>
+          )}
+        </div>
 
         <div className="flex items-center justify-between rounded-md border bg-subtle px-3 py-2.5">
           <div>

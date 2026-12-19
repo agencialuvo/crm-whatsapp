@@ -6,6 +6,7 @@ import { bookingSegments, hhmm, longDayLabel, spanLabel, type DateRange } from "
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/empty-state";
 import { STATUS_LABEL, bookingTitle, bookingTone, googleConflictOf, hasDeliveryIssue, type Booking } from "./booking-look";
+import { hhmmTo12h } from "@/lib/time/slots";
 
 /**
  * 215 — La Lista: las citas del rango, agrupadas por día, como la «Agenda» de
@@ -77,8 +78,8 @@ export function AgendaList({
                     b.id === selectedId && "bg-row-hover"
                   )}
                 >
-                  <span className="w-[6.5rem] shrink-0 font-mono text-[12px] text-text-2">
-                    {hhmm(startMin)} – {hhmm(endMin)}
+                  <span className="w-[11rem] shrink-0 font-mono text-[12px] text-text-2">
+                    {hhmmTo12h(hhmm(startMin))} – {hhmmTo12h(hhmm(endMin))}
                   </span>
                   <span aria-hidden className={cn("h-2.5 w-2.5 shrink-0 rounded-full", bookingTone(b).dot)} />
                   <span className="min-w-0 flex-1">

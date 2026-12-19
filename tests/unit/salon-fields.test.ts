@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatPhone9, minutesToTime, sanitizeDecimal, timeToMinutes } from "@/components/negocio/fields";
+import { formatPhone9, sanitizeDecimal } from "@/components/negocio/fields";
 
 describe("campos del catálogo", () => {
   it("precio: solo dígitos y un punto, con 2 decimales", () => {
@@ -8,16 +8,6 @@ describe("campos del catálogo", () => {
     expect(sanitizeDecimal("1.2.3")).toBe("1.23");
     expect(sanitizeDecimal("S/ 25abc")).toBe("25");
     expect(sanitizeDecimal("")).toBe("");
-  });
-
-  it("duración: minutos ⇄ hora HH:MM", () => {
-    expect(minutesToTime("30")).toBe("00:30");
-    expect(minutesToTime("90")).toBe("01:30");
-    expect(minutesToTime("")).toBe("");
-    expect(minutesToTime("abc")).toBe("");
-    expect(timeToMinutes("00:45")).toBe("45");
-    expect(timeToMinutes("02:00")).toBe("120");
-    expect(timeToMinutes("")).toBe("");
   });
 
   it("celular: formato 999 999 999", () => {

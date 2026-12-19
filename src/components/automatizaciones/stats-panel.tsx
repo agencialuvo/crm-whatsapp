@@ -97,7 +97,7 @@ export function RefreshButton({
     <div className="flex items-center gap-3">
       {updatedAt && (
         <span className="hidden text-xs text-text-3 sm:inline">
-          Actualizado {updatedAt.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+          Actualizado {updatedAt.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h12" })}
         </span>
       )}
       <Button variant="outline" size="sm" onClick={onClick} disabled={loading}>

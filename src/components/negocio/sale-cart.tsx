@@ -376,7 +376,7 @@ export function PaymentMethodField({
   );
 }
 
-/** «Comisión distinta para esta venta (%)»: opcional, vacío = la regla de siempre. */
+/** «Comisión distinta para esta venta»: el porcentaje solo aparece si se marca; sin marcar rige la regla de siempre. */
 export function CustomCommissionField({
   value,
   onChange,
@@ -390,25 +390,44 @@ export function CustomCommissionField({
   error?: string;
   id: string;
 }) {
+  const [open, setOpen] = useState(false);
+  // Con un porcentaje ya puesto, la casilla viene marcada.
+  const checked = open || value !== "";
   return (
-    <Field
-      label="Comisión distinta para esta venta (%)"
-      htmlFor={id}
-      error={error}
-      hint="Opcional. Vacío: se aplica la regla de siempre."
-    >
-      <Input
-        id={id}
-        type="number"
-        inputMode="numeric"
-        min={0}
-        max={100}
-        step={1}
-        value={value}
-        onChange={(e) => onChange(clampPercent(e.target.value))}
-        disabled={busy}
-        className="w-32"
-      />
-    </Field>
+    <div className="space-y-2">
+      <label className="flex cursor-pointer items-start gap-2 text-sm font-medium">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => {
+            setOpen(e.target.checked);
+            if (!e.target.checked) onChange("");
+          }}
+          disabled={busy}
+          className="mt-0.5 h-4 w-4 accent-primary"
+        />
+        <span>Comisión distinta para esta venta (Opcional)</span>
+      </label>
+      {checked && (
+        <Field label="Comisión de esta venta (%)" htmlFor={id} error={error} className="pl-6">
+          <Input
+            id={id}
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={100}
+            step={1}
+            value={value}
+            onChange={(e) => {
+              // Borrar el número no desmarca la casilla mientras se escribe otro.
+              setOpen(true);
+              onChange(clampPercent(e.target.value));
+            }}
+            disabled={busy}
+            className="w-32"
+          />
+        </Field>
+      )}
+    </div>
   );
 }

@@ -41,7 +41,7 @@ export type StaffCalendarRow = {
 };
 
 const when = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString("es", { dateStyle: "short", timeStyle: "short" }) : "";
+  iso ? new Date(iso).toLocaleString("es", { dateStyle: "short", timeStyle: "short", hourCycle: "h12" }) : "";
 
 /** El texto corto de la columna de Equipo. */
 export function staffCalendarLabel(row: StaffCalendarRow | undefined): { text: string; tone: "ok" | "warn" | "muted" } {

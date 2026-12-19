@@ -28,7 +28,7 @@ export default async function ConectarCalendarioPage({ params }: { params: Promi
   }
 
   const { invite } = found;
-  const vence = invite.expiresAt.toLocaleString("es", { dateStyle: "medium", timeStyle: "short" });
+  const vence = invite.expiresAt.toLocaleString("es", { dateStyle: "medium", timeStyle: "short", hourCycle: "h12" });
   return (
     <Card>
       <CardHeader>

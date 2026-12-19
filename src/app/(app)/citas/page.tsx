@@ -63,6 +63,9 @@ export default async function BookingsPage({
         ? params.fecha
         : todayInTz(new Date(), settings.timezone);
 
+  // Con SALON el calendario agenda desde un hueco, y ese formulario muestra precios.
+  const currency = salonEnabled() ? (await getBranding(session.organizationId)).currency : undefined;
+
   const calendar = (
     <BookingsClient
       initialView={view}
@@ -75,6 +78,7 @@ export default async function BookingsPage({
       timezone={settings.timezone}
       weeklyHours={settings.weeklyHours}
       embedded={salonEnabled()}
+      currency={currency}
     />
   );
 
@@ -87,8 +91,6 @@ export default async function BookingsPage({
       : params.vista || params.desde
         ? "calendario"
         : "sillas";
-
-  const { currency } = await getBranding(session.organizationId);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -108,7 +110,7 @@ export default async function BookingsPage({
       ) : (
         <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
           <BoardClient
-            currency={currency}
+            currency={currency!}
             timezone={settings.timezone}
             today={todayInTz(new Date(), settings.timezone)}
             initialDate={isIsoDate(params.fecha) ? params.fecha : undefined}
