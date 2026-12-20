@@ -3,7 +3,9 @@ import { z } from "zod";
 import { APIError } from "better-auth/api";
 import { apiError, parseBody } from "@/lib/api";
 import { getAuth } from "@/lib/auth";
+import { CAPTCHA_PROOF_HEADER } from "@/lib/captcha";
 import { AUTH_RATE_LIMIT, checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { issueCaptchaProof } from "@/server/auth/captcha";
 import { consumeOtp } from "@/server/auth/otp";
 import { isPublicSignupAllowed } from "@/server/auth/registration";
 import { completeSignup, findPendingSignupWithPassword } from "@/server/auth/signup-verification";
@@ -43,9 +45,13 @@ export async function POST(req: Request) {
   if (result !== "ok") return apiError(422, `code_${result}`, CODE_ERRORS[result]);
 
   await completeSignup(user);
+  // `/sign-in/email` exige el «no soy un robot». Aquí ya se probó más que eso (el alta pasó el captcha, y ahora la
+  // contraseña y el código del correo): se presenta la constancia, como en el segundo paso del inicio de sesión.
+  const requestHeaders = new Headers(await headers());
+  requestHeaders.set(CAPTCHA_PROOF_HEADER, issueCaptchaProof(email));
   try {
     const signedIn = await getAuth().api.signInEmail({
-      headers: await headers(),
+      headers: requestHeaders,
       body: { email, password },
       returnHeaders: true,
     });
