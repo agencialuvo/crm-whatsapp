@@ -43,7 +43,7 @@ export function IntroLia({ activa }: { activa: boolean }) {
       )}
       style={{ transitionDuration: `${DESVANECER_MS}ms` }}
     >
-      <LiaLoader size={200} label="Entrando…" alTerminar={terminar} />
+      <LiaLoader size={120} label="Entrando…" alTerminar={terminar} />
     </div>
   );
 }
