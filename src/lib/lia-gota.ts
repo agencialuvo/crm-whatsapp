@@ -41,6 +41,9 @@ const LOBULOS = [
   { x: 78, y: 336, r: 62, atraso: 0.11 },
 ];
 
+/** Instante en que acaba la pausa con el isotipo completo. */
+const FIN_ISOTIPO_MS = RITMO[2][0];
+
 const limitar = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const suave = (a: number, b: number, v: number) => {
   const t = limitar((v - a) / (b - a));
@@ -358,21 +361,34 @@ export function faseEn(ms: number): number {
   );
 }
 
-/** Arranca el bucle en el canvas; devuelve la función que lo detiene. */
-export function animarGota(lienzo: HTMLCanvasElement, tamano: number): () => void {
+/** Lo que se ve el isotipo quieto antes de dar por terminado, con «reducir movimiento». */
+const QUIETO_MS = 800;
+
+/**
+ * Arranca el bucle en el canvas; devuelve la función que lo detiene. Con `alTerminar` no es un bucle: corre hasta
+ * el final de la pausa del isotipo completo, se queda ahí y avisa.
+ */
+export function animarGota(lienzo: HTMLCanvasElement, tamano: number, alTerminar?: () => void): () => void {
   const ctx = lienzo.getContext("2d");
   if (!ctx) return () => {};
   const lado = Math.min(LADO_MAX, Math.round(tamano * (window.devicePixelRatio || 1)));
   lienzo.width = lienzo.height = lado;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     pintarGota(ctx, lado, FASE_ISOTIPO);
-    return () => {};
+    const t = alTerminar ? setTimeout(alTerminar, QUIETO_MS) : undefined;
+    return () => clearTimeout(t);
   }
   let cuadro = 0;
   let inicio: number | null = null;
   const paso = (ahora: number) => {
     inicio ??= ahora;
-    pintarGota(ctx, lado, faseEn(ahora - inicio));
+    const va = ahora - inicio;
+    if (alTerminar && va >= FIN_ISOTIPO_MS) {
+      pintarGota(ctx, lado, faseEn(FIN_ISOTIPO_MS));
+      alTerminar();
+      return;
+    }
+    pintarGota(ctx, lado, faseEn(va));
     cuadro = requestAnimationFrame(paso);
   };
   cuadro = requestAnimationFrame(paso);

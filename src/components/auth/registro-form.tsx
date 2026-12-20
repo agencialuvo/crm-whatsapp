@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
+import { marcarIntro } from "@/lib/intro";
 import { authClient } from "@/lib/auth/client";
 import { EmailCodeStep } from "@/components/auth/email-code-step";
 import { CaptchaNotice, useCaptcha } from "@/components/auth/captcha";
@@ -61,6 +62,7 @@ export function RegistroForm() {
 
   function goHome() {
     // A la raíz, no a la Bandeja: ahí se decide si toca la guía de inicio.
+    marcarIntro();
     router.push("/");
     router.refresh();
   }

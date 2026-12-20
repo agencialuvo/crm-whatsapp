@@ -13,14 +13,20 @@ export function LiaLoader({
   size = 96,
   label = "Cargando…",
   className,
+  alTerminar,
 }: {
   size?: number;
   label?: string;
   className?: string;
+  /** Con esto la animación corre una sola vez y avisa. Debe ser estable (`useCallback`). */
+  alTerminar?: () => void;
 }) {
   const lienzo = useRef<HTMLCanvasElement>(null);
 
-  useEffect(() => (lienzo.current ? animarGota(lienzo.current, size) : undefined), [size]);
+  useEffect(
+    () => (lienzo.current ? animarGota(lienzo.current, size, alTerminar) : undefined),
+    [size, alTerminar]
+  );
 
   return (
     <span role="status" className={cn("inline-flex", className)}>

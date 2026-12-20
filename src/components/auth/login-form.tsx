@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { marcarIntro } from "@/lib/intro";
 import { signIn } from "@/lib/auth/client";
 import { CaptchaNotice, useCaptcha } from "@/components/auth/captcha";
 import { EmailCodeStep } from "@/components/auth/email-code-step";
@@ -73,6 +74,7 @@ export function LoginForm({ signupEnabled }: { signupEnabled: boolean }) {
   function goHome() {
     // A la raíz, no a la Bandeja: ahí se decide si toca la guía de inicio
     // (#86) o la Bandeja de siempre.
+    marcarIntro();
     router.push("/");
     router.refresh();
   }

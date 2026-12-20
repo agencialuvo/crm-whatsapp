@@ -1,8 +1,11 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getRequestAuthSession, getSessionOrNull } from "@/lib/auth/session";
 import { getBranding } from "@/server/branding";
 import { accentCssVariables } from "@/lib/branding";
 import { AppShell } from "@/components/app-shell";
+import { IntroLia } from "@/components/intro-lia";
+import { INTRO_COOKIE } from "@/lib/intro";
 import { agendaEnabled } from "@/server/agenda/flag";
 import { salonEnabled } from "@/server/business/flag";
 import { automationsEnabled } from "@/server/automation/flag";
@@ -59,11 +62,14 @@ export default async function AppLayout({
           .then((configured) => !configured)
       : Promise.resolve(false),
   ]);
+  // Recién iniciada la sesión: la animación de entrada tapa el sistema hasta terminar.
+  const conIntro = (await cookies()).has(INTRO_COOKIE);
   const sectorSetup = sector.setup;
   const sectorsToOffer = sector.offer;
 
   return (
     <>
+      <IntroLia activa={conIntro} />
       {detectTimezone && <TimezoneDetector />}
       {/* Acento white-label inyectado en SSR, solo dentro del sistema. */}
       <style dangerouslySetInnerHTML={{ __html: accentCssVariables(branding.accent) }} />
