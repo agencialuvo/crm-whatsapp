@@ -26,6 +26,8 @@ vi.mock("@/lib/ai", async (importOriginal) => ({ ...(await importOriginal<typeof
 const estadoIaDe = vi.fn(async () => ({ activa: true }));
 vi.mock("@/lib/ai/provider", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/ai/provider")>()), estadoIaDe }));
 
+const PARAMS_BASE = { chats: 40, mensajesPorChat: 120, ventanaDias: 90, estratos: ["cita", "traspaso", "abandono", "larga"] as ("cita" | "traspaso" | "abandono" | "larga")[] };
+
 describe.skipIf(!live)("análisis de conversaciones (049)", () => {
   let db: ReturnType<(typeof import("@/lib/db"))["getDb"]>;
   let schema: (typeof import("@/lib/db"))["schema"];
@@ -39,6 +41,9 @@ describe.skipIf(!live)("análisis de conversaciones (049)", () => {
   const orgA = `org_ca_${tag}`;
   const orgB = `org_cb_${tag}`;
   const orgVacia = `org_cv_${tag}`;
+  const orgI = `org_ci_${tag}`;
+  const orgX = `org_cx_${tag}`;
+  const orgV = `org_cw_${tag}`;
   const AHORA = new Date();
   const hace = (h: number) => new Date(AHORA.getTime() - h * 3_600_000);
   let n = 0;
@@ -53,12 +58,15 @@ describe.skipIf(!live)("análisis de conversaciones (049)", () => {
       handoff?: boolean;
       cita?: boolean;
       nombre?: string;
+      identidad?: string;
+      phone?: string;
+      waUserId?: string;
     }
   ): Promise<string> {
     const k = ++n;
     const ct = `ct_c${k}_${tag}`;
     const cv = `cv_c${k}_${tag}`;
-    await db.insert(schema.contact).values({ id: ct, organizationId: org, name: opts.nombre ?? `Cliente ${k}`, waIdentity: `c${k}-${tag}` });
+    await db.insert(schema.contact).values({ id: ct, organizationId: org, name: opts.nombre ?? `Cliente ${k}`, waIdentity: opts.identidad ?? `c${k}-${tag}`, phone: opts.phone ?? null, waUserId: opts.waUserId ?? null });
     const ultimo = Math.min(...opts.msgs.map((m) => m[3]));
     await db.insert(schema.conversation).values({
       id: cv,
@@ -155,7 +163,7 @@ describe.skipIf(!live)("análisis de conversaciones (049)", () => {
     seleccion = await import("@/server/conversation-analysis/seleccion");
     propuestas = await import("@/server/conversation-analysis/propuestas");
     queries = await import("@/server/conversation-analysis/queries");
-    for (const [id, nm] of [[orgA, "A"], [orgB, "B"], [orgVacia, "V"]] as const) {
+    for (const [id, nm] of [[orgA, "A"], [orgB, "B"], [orgVacia, "V"], [orgI, "I"], [orgX, "X"], [orgV, "W"]] as const) {
       await db.insert(schema.organization).values({ id, name: `Análisis ${nm} ${tag}`, slug: `an-${nm}-${tag}` });
     }
     await db.insert(schema.agentProfile).values({ id: `ap_ca_${tag}`, organizationId: orgA, name: "Ana", enabled: true, tone: "Formal" });
@@ -182,7 +190,7 @@ describe.skipIf(!live)("análisis de conversaciones (049)", () => {
 
   afterAll(async () => {
     if (!db) return;
-    for (const id of [orgA, orgB, orgVacia]) await db.delete(schema.organization).where(eq(schema.organization.id, id));
+    for (const id of [orgA, orgB, orgVacia, orgI, orgX, orgV]) await db.delete(schema.organization).where(eq(schema.organization.id, id));
   });
 
   beforeEach(() => {
@@ -197,7 +205,8 @@ describe.skipIf(!live)("análisis de conversaciones (049)", () => {
   };
 
   it("selección: solo reales de WhatsApp de la organización, con equipo/cita/traspaso bien contados", async () => {
-    const c = await seleccion.listarCandidatas(orgA, AHORA);
+    const { candidatas: c, excluidasIgnoradas } = await seleccion.listarCandidatas(orgA, AHORA);
+    expect(excluidasIgnoradas).toBe(0); // sin lista de ignorados no se excluye nada
     expect(c).toHaveLength(12); // 6 cita + 2 traspaso + abandono + larga + 2 sin equipo (se filtran en el muestreo)
     expect(c.every((x) => !x.isTest && x.channel === "whatsapp")).toBe(true);
     const cita = c.filter((x) => x.tieneCita);
@@ -213,6 +222,279 @@ describe.skipIf(!live)("análisis de conversaciones (049)", () => {
     expect(m.elegidas).toHaveLength(10);
   });
 
+  describe("números ignorados (Paso 1)", () => {
+    const SECRETO = "SECRETO-IGNORADO";
+    const ids: Record<string, string> = {};
+    const ignorar = (org: string, key: string, sufijo: string) =>
+      db.insert(schema.ignoredNumber).values({ id: `ign_${sufijo}_${tag}`, organizationId: org, channel: "whatsapp", key });
+    const chat = (extra: Omit<Parameters<typeof conv>[1], "msgs" | "cita">) =>
+      conv(orgI, {
+        ...extra,
+        cita: true,
+        msgs: [
+          ["in", "operator", `hola ${SECRETO}`, 80],
+          ["out", "operator", "te ayudo", 78],
+          ["in", "operator", "el jueves", 77],
+          ["out", "manual", "listo", 76],
+        ],
+      });
+
+    beforeAll(async () => {
+      await db.insert(schema.agentProfile).values({ id: `ap_ci_${tag}`, organizationId: orgI, name: "I", enabled: true });
+      await ignorar(orgI, "51987654321", "tel");
+      await ignorar(orgI, "525512345678", "mx");
+      await ignorar(orgI, "bsuid:abc123", "bs");
+      await ignorar(orgB, "51911111111", "otraorg"); // lo ignora OTRA organización: no debe afectar a orgI
+      // Ignorados por: identidad, teléfono guardado con formato libre, 521 de México, BSUID.
+      ids.porIdentidad = await chat({ identidad: "51987654321" });
+      ids.porTelefono = await chat({ identidad: "x-tel", phone: "+51 987 654 321" });
+      ids.porMexico = await chat({ identidad: "5215512345678" });
+      ids.porBsuid = await chat({ identidad: "bsuid:abc123" });
+      // Legítimos (uno comparte número con una lista AJENA y otro tiene un número casi igual).
+      ids.legitimoOtraOrg = await chat({ identidad: "51911111111" });
+      ids.casiIgual = await chat({ identidad: "51987654322" });
+      for (let i = 0; i < 4; i++) await chat({});
+      // Ruido que sigue filtrado por lo suyo, aunque su número esté ignorado: no cuenta como «excluido».
+      await chat({ identidad: "ruido-test", phone: "51987654321", isTest: true });
+      await chat({ identidad: "ruido-ig", phone: "51987654321", channel: "instagram" });
+    });
+
+    it("excluye los chats de números ignorados (identidad, teléfono, 521→52, BSUID) y cuenta cuántos", async () => {
+      const { candidatas, excluidasIgnoradas } = await seleccion.listarCandidatas(orgI, AHORA);
+      expect(excluidasIgnoradas).toBe(4);
+      expect(candidatas).toHaveLength(6); // 2 legítimos con número parecido + 4 normales
+      const ignorados = [ids.porIdentidad, ids.porTelefono, ids.porMexico, ids.porBsuid];
+      expect(candidatas.some((x) => ignorados.includes(x.id))).toBe(false);
+      expect(candidatas.some((x) => x.id === ids.legitimoOtraOrg)).toBe(true); // la lista de otra org no cuenta
+      expect(candidatas.some((x) => x.id === ids.casiIgual)).toBe(true);
+      // Los demás filtros siguen igual: nada de pruebas ni de otros canales.
+      expect(candidatas.every((x) => !x.isTest && x.channel === "whatsapp")).toBe(true);
+    });
+
+    it("la estimación y la muestra no incluyen ignorados y reportan el conteo", async () => {
+      const e = await runner.estimarAnalisis(orgI, AHORA);
+      expect(e.excluidasIgnoradas).toBe(4);
+      expect(e.seleccionadas).toBe(6);
+      expect(chatJson).not.toHaveBeenCalled();
+    });
+
+    it("quitar un número de la lista surte efecto de inmediato (no queda estado copiado)", async () => {
+      await db.delete(schema.ignoredNumber).where(eq(schema.ignoredNumber.id, `ign_bs_${tag}`));
+      const { candidatas, excluidasIgnoradas } = await seleccion.listarCandidatas(orgI, AHORA);
+      expect(excluidasIgnoradas).toBe(3);
+      expect(candidatas.some((x) => x.id === ids.porBsuid)).toBe(true);
+      await ignorar(orgI, "bsuid:abc123", "bs");
+    });
+
+    it("segunda barrera: cargarMensajes no entrega el chat de un número ignorado", async () => {
+      for (const id of [ids.porIdentidad, ids.porTelefono, ids.porMexico, ids.porBsuid]) {
+        expect(await seleccion.cargarMensajes(orgI, id!)).toBeNull();
+      }
+      expect((await seleccion.cargarMensajes(orgI, ids.casiIgual!))!.mensajes).toHaveLength(4);
+      // Un número que se ignora DESPUÉS de elegir la muestra tampoco se carga.
+      await ignorar(orgI, "51987654322", "tarde");
+      expect(await seleccion.cargarMensajes(orgI, ids.casiIgual!)).toBeNull();
+      await db.delete(schema.ignoredNumber).where(eq(schema.ignoredNumber.id, `ign_tarde_${tag}`));
+    });
+
+    it("la corrida no manda al modelo nada de un ignorado, guarda el conteo y no guarda chats", async () => {
+      respondeModelo();
+      const runId = await runner.crearCorrida(orgI, "usr_1", AHORA);
+      const { run } = await esperar(runId, orgI);
+      expect(run.status).toBe("done");
+      expect(run).toMatchObject({ selected: 6, analyzed: 6 });
+      expect((run.strata as { excluidasIgnoradas: number }).excluidasIgnoradas).toBe(4);
+      const mapas = chatJson.mock.calls.filter((c) => !(c[1] as { content: string }[])[0]!.content.includes("consultor"));
+      expect(mapas).toHaveLength(6);
+      // Los chats legítimos usan el mismo texto, así que el control es el CONTEO de hilos: 6, ninguno de los 4 ignorados.
+      expect(JSON.stringify(run)).not.toContain(SECRETO);
+    });
+  });
+
+  describe("parámetros elegibles (Paso 2)", () => {
+    let largaA: string;
+    const base = { chats: 10, mensajesPorChat: 30, ventanaDias: 90, estratos: ["cita"] as ("cita" | "traspaso" | "abandono" | "larga")[] };
+
+    beforeAll(async () => {
+      // Una conversación con cita de hace 40 días (dentro de 90, fuera de 30) en la organización con ignorados.
+      await conv(orgI, {
+        cita: true,
+        msgs: [["in", "operator", "hola", 960], ["out", "operator", "te ayudo", 959], ["in", "operator", "ok", 958], ["out", "manual", "listo", 957]],
+      });
+      largaA = (await seleccion.listarCandidatas(orgA, AHORA)).candidatas.find((x) => x.mensajes === 22)!.id;
+    });
+
+    it("la ventana en días acota las candidatas; el conteo de ignorados se conserva", async () => {
+      const corta = await seleccion.listarCandidatas(orgI, AHORA, 30);
+      const larga = await seleccion.listarCandidatas(orgI, AHORA, 90);
+      expect(larga.candidatas.length - corta.candidatas.length).toBe(1);
+      expect(corta.excluidasIgnoradas).toBe(4);
+      expect(larga.excluidasIgnoradas).toBe(4);
+    });
+
+    it("mensajes por chat: se leen los MÁS RECIENTES y nunca más del tope duro", async () => {
+      const todos = await seleccion.cargarMensajes(orgA, largaA);
+      expect(todos!.mensajes).toHaveLength(22);
+      const ultimos = await seleccion.cargarMensajes(orgA, largaA, 10);
+      expect(ultimos!.mensajes).toHaveLength(10);
+      const t = (x: { createdAt: Date }) => x.createdAt.getTime();
+      expect(Math.min(...ultimos!.mensajes.map(t))).toBe(Math.min(...todos!.mensajes.slice(-10).map(t)));
+      expect((await seleccion.cargarMensajes(orgA, largaA, 100_000))!.mensajes).toHaveLength(22);
+    });
+
+    it("estimación y corrida usan los MISMOS parámetros: misma muestra por estrato y mismos excluidos", async () => {
+      const est = await runner.estimarAnalisis(orgI, AHORA, base);
+      expect(est).toMatchObject({ parametros: base, maxConversaciones: 10, mensajesPorChat: 30, ventanaDias: 90, excluidasIgnoradas: 4, seleccionadas: 7 });
+      expect(est.porEstrato).toEqual({ cita: 7, traspaso: 0, abandono: 0, larga: 0 });
+      expect(est.tokensEstimados.entrada).toBeLessThanOrEqual(est.topeTokens.entrada);
+      expect(est.tokensEstimados.salida).toBeLessThanOrEqual(est.topeTokens.salida);
+
+      respondeModelo();
+      const runId = await runner.crearCorrida(orgI, "usr_1", new Date(AHORA.getTime() + 30_000), base);
+      const { run } = await esperar(runId, orgI);
+      expect(run.status).toBe("done");
+      expect(run.params).toMatchObject({ ...base, semilla: runId });
+      expect(run.selected).toBe(est.seleccionadas);
+      expect(run.strata).toMatchObject({ porEstrato: est.porEstrato, excluidasIgnoradas: est.excluidasIgnoradas });
+    });
+
+    it("el tope de chats y los estratos elegidos mandan sobre la muestra", async () => {
+      const dos = await runner.estimarAnalisis(orgI, AHORA, { ...base, chats: 10, estratos: ["cita"] });
+      expect(dos.seleccionadas).toBe(7);
+      // Sin ningún estrato disponible de los elegidos: no hay muestra y no se llama al modelo.
+      const sin = await runner.estimarAnalisis(orgI, AHORA, { ...base, estratos: ["traspaso"] });
+      expect(sin).toMatchObject({ seleccionadas: 0, suficiente: false, excluidasIgnoradas: 4 });
+      chatJson.mockReset();
+      const runId = await runner.crearCorrida(orgI, "usr_1", new Date(AHORA.getTime() + 40_000), { ...base, estratos: ["traspaso"] });
+      const { run } = await esperar(runId, orgI);
+      expect(run).toMatchObject({ status: "failed", error: "pocas_conversaciones", selected: 0 });
+      expect(chatJson).not.toHaveBeenCalled();
+    });
+
+    it("una corrida con params viejos o vacíos (primera versión) corre con los defectos", async () => {
+      const r = schema.conversationAnalysisRun;
+      const viejo = `can_v1_${tag}`;
+      await db.insert(r).values({ id: viejo, organizationId: orgVacia, status: "running", params: { ventanaDias: 90, max: 40, semilla: viejo }, expiresAt: hace(-100), startedAt: new Date() });
+      await runner.ejecutarAnalisis(viejo, orgVacia);
+      expect((await queries.obtenerCorrida(orgVacia, viejo))!.run).toMatchObject({ status: "failed", error: "pocas_conversaciones" });
+      await db.delete(r).where(eq(r.id, viejo));
+    });
+  });
+
+  describe("fuente «exportación» (Paso 3)", () => {
+    const SECRETO = "SECRETO-EXPORT";
+    const IGNORADO = "SECRETO-IGNORADO-EXP";
+    const tel = "+51 987 654 321";
+    const dd = (d: number) => {
+      const f = new Date(Date.now() - d * 86_400_000);
+      return `${String(f.getDate()).padStart(2, "0")}/${String(f.getMonth() + 1).padStart(2, "0")}/${f.getFullYear()}`;
+    };
+    /** Un chat de dos personas que termina con el equipo hablando hace 3 días (estrato «abandono»). */
+    const chatTxt = (cliente: string, marca: string) =>
+      [
+        `${dd(4)}, 10:00 - ${cliente}: Hola, precio? ${marca}`,
+        `${dd(4)}, 10:05 - Barbería Luvo: Hola, el corte cuesta 77 soles`,
+        `${dd(4)}, 10:10 - ${cliente}: Y mañana hay cupo?`,
+        `${dd(3)}, 11:00 - Barbería Luvo: Sí, te espero`,
+      ].join("\n");
+    const archivo = (cliente: string, marca: string) => ({
+      nombre: `Chat de WhatsApp con ${cliente}.txt`,
+      bytes: new TextEncoder().encode(chatTxt(cliente, marca)),
+    });
+    let fuente: import("@/server/conversation-analysis/fuentes").FuenteChats;
+    let lectura: import("@/server/conversation-analysis/exportacion").LecturaExportacion;
+    let exportacion: typeof import("@/server/conversation-analysis/exportacion");
+    let fuenteMod: typeof import("@/server/conversation-analysis/fuente-exportacion");
+
+    beforeAll(async () => {
+      exportacion = await import("@/server/conversation-analysis/exportacion");
+      fuenteMod = await import("@/server/conversation-analysis/fuente-exportacion");
+      await db.insert(schema.ignoredNumber).values({ id: `ign_x_${tag}`, organizationId: orgX, channel: "whatsapp", key: "51987654321" });
+      lectura = exportacion.leerExportaciones([
+        archivo(tel, IGNORADO),
+        ...Array.from({ length: 6 }, (_, i) => archivo(`Cliente ${i + 1}`, SECRETO)),
+      ]);
+      fuente = await fuenteMod.fuenteExportacion(orgX, lectura, { zonaHoraria: "America/Lima" });
+    });
+
+    it("excluye el chat de un número ignorado (por el número del título), cuenta los excluidos y respeta los filtros", async () => {
+      const p = { ...PARAMS_BASE, ventanaDias: 30 };
+      const r = await fuente.listar(new Date(), p);
+      expect(r.excluidasIgnoradas).toBe(1);
+      expect(r.candidatas).toHaveLength(6);
+      expect(r.detalle).toMatchObject({ chatsSubidos: 7, excluidasPorUsuario: 0, sinNumeroVerificable: 6, fueraDeVentana: 0 });
+      expect(r.candidatas.every((c) => !c.isTest && c.channel === "whatsapp" && !c.tieneCita && !c.traspaso)).toBe(true);
+      // Fuera de la ventana no entra.
+      expect((await fuente.listar(new Date(Date.now() + 40 * 86_400_000), p)).detalle).toMatchObject({ fueraDeVentana: 6 });
+    });
+
+    it("`excluir` deja fuera chats por nombre y se cuenta aparte", async () => {
+      const f2 = await fuenteMod.fuenteExportacion(orgX, lectura, { zonaHoraria: "America/Lima", excluir: ["cliente 1", "CLIENTE 2"] });
+      const r = await f2.listar(new Date(), PARAMS_BASE);
+      expect(r.candidatas).toHaveLength(4);
+      expect(r.detalle).toMatchObject({ excluidasPorUsuario: 2 });
+      expect(r.excluidasIgnoradas).toBe(1);
+    });
+
+    it("segunda barrera: el chat ignorado nunca se carga, ni siquiera por su id; los demás sí, anonimizando el nombre", async () => {
+      expect(await fuente.cargar("exp_1", 50)).toBeNull();
+      const d = (await fuente.cargar("exp_2", 50))!;
+      expect(d.mensajes).toHaveLength(4);
+      expect(d.mensajes.map((m) => m.direction)).toEqual(["in", "out", "in", "out"]);
+      expect(d.nombres).toContain("Cliente");
+      // Se leen los más recientes.
+      expect((await fuente.cargar("exp_2", 2))!.mensajes.map((m) => m.direction)).toEqual(["in", "out"]);
+      // Un número que se ignora DESPUÉS de leer la subida tampoco se carga.
+      const otra = await fuenteMod.fuenteExportacion(orgX, exportacion.leerExportaciones([archivo("+51 999 888 777", "x")]), { zonaHoraria: "America/Lima" });
+      expect(await otra.cargar("exp_1", 50)).not.toBeNull();
+      await db.insert(schema.ignoredNumber).values({ id: `ign_x2_${tag}`, organizationId: orgX, channel: "whatsapp", key: "51999888777" });
+      expect(await otra.cargar("exp_1", 50)).toBeNull();
+      await db.delete(schema.ignoredNumber).where(eq(schema.ignoredNumber.id, `ign_x2_${tag}`));
+    });
+
+    it("estimación y corrida con la exportación usan los mismos parámetros; la base de la organización no se toca", async () => {
+      const est = await runner.estimarAnalisis(orgX, new Date(), PARAMS_BASE, fuente);
+      expect(est).toMatchObject({ fuente: "exportacion", excluidasIgnoradas: 1, seleccionadas: 6, detalleFuente: { chatsSubidos: 7 } });
+      expect(est.porEstrato).toEqual({ cita: 0, traspaso: 0, abandono: 6, larga: 0 });
+      // La fuente por defecto (la base) de esta organización está vacía: son mundos separados.
+      expect((await runner.estimarAnalisis(orgX, new Date(), PARAMS_BASE)).seleccionadas).toBe(0);
+
+      respondeModelo();
+      const runId = await runner.crearCorrida(orgX, "usr_1", new Date(), PARAMS_BASE, "exportacion");
+      await runner.ejecutarAnalisis(runId, orgX, fuente);
+      const { run, propuestas: ps } = (await queries.obtenerCorrida(orgX, runId))!;
+      expect(run.status).toBe("done");
+      expect(run.params).toMatchObject({ ...PARAMS_BASE, fuente: "exportacion" });
+      expect(run).toMatchObject({ selected: est.seleccionadas, analyzed: 6 });
+      expect(run.strata).toMatchObject({ fuente: "exportacion", excluidasIgnoradas: 1, porEstrato: est.porEstrato });
+
+      // Al modelo solo llegaron los 6 hilos permitidos: nada del chat ignorado.
+      const mapas = chatJson.mock.calls.filter((c) => !(c[1] as { content: string }[])[0]!.content.includes("consultor"));
+      expect(mapas).toHaveLength(6);
+      const salida = chatJson.mock.calls.map((c) => (c[1] as { content: string }[]).map((m) => m.content).join("\n")).join("\n");
+      expect(salida).toContain(SECRETO);
+      expect(salida).not.toContain(IGNORADO);
+
+      // NO PERSISTENCIA: ni la corrida ni las propuestas guardan texto de los chats, y no se crearon conversaciones.
+      const guardado = JSON.stringify({ run, ps });
+      expect(guardado).not.toContain(SECRETO);
+      expect(guardado).not.toContain(IGNORADO);
+      expect(guardado).not.toMatch(/Cliente \d|Barbería Luvo|77 soles/);
+      const convs = await db.select().from(schema.conversation).where(eq(schema.conversation.organizationId, orgX));
+      const msgs = await db.select().from(schema.message).where(eq(schema.message.organizationId, orgX));
+      const contactos = await db.select().from(schema.contact).where(eq(schema.contact.organizationId, orgX));
+      expect([convs.length, msgs.length, contactos.length]).toEqual([0, 0, 0]);
+    });
+
+    it("una corrida de exportación NO se corre con la base en silencio: falla con `fuente_no_disponible`", async () => {
+      chatJson.mockReset();
+      const runId = await runner.crearCorrida(orgX, "usr_1", new Date(Date.now() + 5_000), PARAMS_BASE, "exportacion");
+      await runner.ejecutarAnalisis(runId, orgX); // sin la fuente en memoria (p. ej. tras un reinicio)
+      expect((await queries.obtenerCorrida(orgX, runId))!.run).toMatchObject({ status: "failed", error: "fuente_no_disponible" });
+      expect(chatJson).not.toHaveBeenCalled();
+    });
+  });
+
   it("la estimación no llama al modelo", async () => {
     const e = await runner.estimarAnalisis(orgA, AHORA);
     expect(e.seleccionadas).toBe(10);
@@ -222,7 +504,7 @@ describe.skipIf(!live)("análisis de conversaciones (049)", () => {
   });
 
   it("los mensajes cargados son de SU organización: una conversación ajena devuelve null", async () => {
-    const c = await seleccion.listarCandidatas(orgB, AHORA);
+    const { candidatas: c } = await seleccion.listarCandidatas(orgB, AHORA);
     expect(await seleccion.cargarMensajes(orgA, c[0]!.id)).toBeNull();
     expect((await seleccion.cargarMensajes(orgB, c[0]!.id))!.mensajes).toHaveLength(5);
   });
@@ -369,6 +651,158 @@ describe.skipIf(!live)("análisis de conversaciones (049)", () => {
       expect(await queries.borrarCorrida(orgA, runA!.id)).toBe(true);
       const restantes = await db.select().from(schema.conversationAnalysisProposal).where(eq(schema.conversationAnalysisProposal.runId, runA!.id));
       expect(restantes).toHaveLength(0);
+    });
+  });
+  describe("propuestas de mejora del agente: versiones y reversión (Paso 4)", () => {
+    const INSTR = "Eres el asistente de Casa Luna. Atiende con calidez.\nTeléfono de la tienda: +51 999 888 777.";
+    const INSTR_NUEVA = `${INSTR}\nPregunta siempre el servicio antes de ofrecer horario.`;
+    const P = () => schema.conversationAnalysisProposal;
+    const perfilV = async () => (await db.select().from(schema.agentProfile).where(eq(schema.agentProfile.organizationId, orgV)))[0]!;
+    const propDe = async (kind: string) => (await db.select().from(P()).where(eq(P().organizationId, orgV))).find((x) => x.kind === kind)!;
+    const recarga = async (id: string) => (await db.select().from(P()).where(eq(P().id, id)))[0]!;
+    let runV = "";
+    let promptInforme = "";
+
+    beforeAll(async () => {
+      await db.insert(schema.agentProfile).values({ id: `ap_cw_${tag}`, organizationId: orgV, name: "Luna", enabled: true, tone: "Formal", instructions: INSTR });
+      for (let i = 0; i < 6; i++) await conCita(orgV);
+      chatJson.mockReset();
+      chatJson.mockImplementation(async (_s: unknown, messages: { role: string; content: string }[]) =>
+        messages[0]!.content.includes("consultor")
+          ? {
+              ...INFORME_OK,
+              data: {
+                ...INFORME_OK.data,
+                propuestas: [
+                  { tipo: "instrucciones", titulo: "Preguntar el servicio", motivo: "Lo piden antes de agendar", conversaciones: 6, texto: INSTR_NUEVA },
+                  { tipo: "calificacion", titulo: "Calificar", motivo: "m", conversaciones: 5, preguntas: ["¿Qué servicio buscas?", "¿Qué día te acomoda?"] },
+                  { tipo: "objeciones", titulo: "Precio", motivo: "m", conversaciones: 4, objeciones: [{ objecion: "Es caro", respuesta: "Incluye todo el servicio" }] },
+                  { tipo: "contexto", titulo: "Recordar", motivo: "m", conversaciones: 3, recordar: ["el servicio elegido"], noRepreguntar: ["el día ya dado"] },
+                  { tipo: "regla_escalado", titulo: "Escalar", motivo: "m", conversaciones: 2, texto: "Pasa a una persona si hay un reclamo." },
+                  { tipo: "tono", titulo: "Tono", motivo: "m", conversaciones: 2, texto: "Cercano y de tú." },
+                  { tipo: "instrucciones", titulo: "Con correo", motivo: "m", conversaciones: 2, texto: `${INSTR}\nEscribe a nuevo@correo.com` },
+                ],
+              },
+            }
+          : MAPA_OK
+      );
+      runV = await runner.crearCorrida(orgV, "usr_1", AHORA);
+      await runner.ejecutarAnalisis(runV, orgV);
+      // `beforeEach` limpia el registro de llamadas: se guarda aquí lo que salió al modelo en el informe.
+      const informe = chatJson.mock.calls.find((c) => (c[1] as { content: string }[])[0]!.content.includes("consultor"))!;
+      promptInforme = (informe[1] as { content: string }[])[1]!.content;
+    });
+
+    it("el informe recibe las instrucciones actuales y guarda los tipos nuevos como borradores", async () => {
+      expect(promptInforme).toContain("Casa Luna");
+      const ps = await db.select().from(P()).where(eq(P().runId, runV));
+      // La segunda propuesta de instrucciones (con un correo nuevo) se descartó.
+      expect(ps.map((p) => p.kind).sort()).toEqual(["calificacion", "contexto", "instrucciones", "objeciones", "regla_escalado", "tono"]);
+      expect(ps.every((p) => p.status === "proposed" && p.appliedSnapshot === null)).toBe(true);
+      const ins = ps.find((p) => p.kind === "instrucciones")!;
+      expect(ins.payload).toMatchObject({ texto: INSTR_NUEVA, base: INSTR });
+      expect(ps.find((p) => p.kind === "calificacion")!.payload).toMatchObject({ preguntas: ["¿Qué servicio buscas?", "¿Qué día te acomoda?"] });
+      expect((await perfilV()).instructions).toBe(INSTR); // nada se aplicó solo
+    });
+
+    it("la comparación muestra actual vs. propuesto sin modificar nada", async () => {
+      const r = (await queries.obtenerCorrida(orgV, runV))!;
+      const ins = r.propuestas.find((p) => p.kind === "instrucciones")!;
+      expect(ins.comparacion).toMatchObject({ actual: INSTR, propuesto: INSTR_NUEVA, baseCambio: false });
+      expect(ins.comparacion!.diff.filter((d) => d.tipo === "agregada").map((d) => d.texto)).toEqual(["Pregunta siempre el servicio antes de ofrecer horario."]);
+      expect(r.propuestas.find((p) => p.kind === "regla_escalado")!.comparacion).toBeNull();
+      expect((await perfilV()).instructions).toBe(INSTR);
+    });
+
+    it("aplicar instrucciones guarda la versión anterior; revertir la restaura; no se repite", async () => {
+      const ins = await propDe("instrucciones");
+      expect(await propuestas.decidirPropuesta(orgV, "usr_1", ins.id, { accion: "aplicar" })).toEqual({ ok: true, estado: "applied" });
+      expect((await perfilV()).instructions).toBe(INSTR_NUEVA);
+      expect((await recarga(ins.id)).appliedSnapshot).toEqual({ campo: "instructions", anterior: INSTR, aplicado: INSTR_NUEVA });
+      expect((await queries.obtenerCorrida(orgV, runV))!.propuestas.find((p) => p.id === ins.id)!.comparacion).toMatchObject({ revertible: true });
+
+      expect(await propuestas.revertirPropuesta(orgV, "usr_9", ins.id)).toEqual({ ok: true, estado: "reverted" });
+      expect((await perfilV()).instructions).toBe(INSTR);
+      expect(await recarga(ins.id)).toMatchObject({ status: "reverted", revertedBy: "usr_9" });
+      expect(await propuestas.revertirPropuesta(orgV, "usr_9", ins.id)).toMatchObject({ ok: false, error: "no_revertible" });
+      expect(await propuestas.decidirPropuesta(orgV, "usr_1", ins.id, { accion: "aplicar" })).toEqual({ ok: false, error: "ya_decidida" });
+    });
+
+    it("los bloques (preguntas, objeciones, contexto) se agregan a las instrucciones y se revierten por separado", async () => {
+      const cal = await propDe("calificacion");
+      const obj = await propDe("objeciones");
+      expect(await propuestas.decidirPropuesta(orgV, "usr_1", cal.id, { accion: "aplicar", texto: "1. ¿Qué servicio buscas?\n2. ¿Para cuándo?" })).toMatchObject({ ok: true });
+      expect(await propuestas.decidirPropuesta(orgV, "usr_1", obj.id, { accion: "aplicar" })).toMatchObject({ ok: true });
+      const aplicadas = (await perfilV()).instructions!;
+      expect(aplicadas.startsWith(INSTR)).toBe(true);
+      expect(aplicadas).toContain("## Preguntas de calificación\n1. ¿Qué servicio buscas?\n2. ¿Para cuándo?");
+      expect(aplicadas).toContain("## Manejo de objeciones\n- Si el cliente dice «Es caro»: Incluye todo el servicio");
+
+      // Revertir la PRIMERA no es seguro: la segunda cambió el campo después → no se pisa.
+      expect(await propuestas.revertirPropuesta(orgV, "usr_9", cal.id)).toMatchObject({ ok: false, error: "cambio_posterior" });
+      expect((await perfilV()).instructions).toBe(aplicadas);
+      expect((await recarga(cal.id)).status).toBe("applied");
+      // En orden inverso sí.
+      expect(await propuestas.revertirPropuesta(orgV, "usr_9", obj.id)).toMatchObject({ ok: true });
+      expect(await propuestas.revertirPropuesta(orgV, "usr_9", cal.id)).toMatchObject({ ok: true });
+      expect((await perfilV()).instructions).toBe(INSTR);
+    });
+
+    it("un cambio manual posterior bloquea la reversión; revertir ajena u otra organización no existe", async () => {
+      const ctx = await propDe("contexto");
+      await propuestas.decidirPropuesta(orgV, "usr_1", ctx.id, { accion: "aplicar" });
+      await db.update(schema.agentProfile).set({ instructions: "Editado a mano" }).where(eq(schema.agentProfile.organizationId, orgV));
+      expect(await propuestas.revertirPropuesta(orgV, "usr_9", ctx.id)).toMatchObject({ ok: false, error: "cambio_posterior" });
+      expect((await perfilV()).instructions).toBe("Editado a mano");
+      expect(await propuestas.revertirPropuesta(orgB, "usr_b", ctx.id)).toEqual({ ok: false, error: "not_found" });
+      await db.update(schema.agentProfile).set({ instructions: INSTR }).where(eq(schema.agentProfile.organizationId, orgV));
+    });
+
+    it("tono: versión anterior y reversión; la regla de escalado sigue sin aplicarse", async () => {
+      const tono = await propDe("tono");
+      expect(await propuestas.decidirPropuesta(orgV, "usr_1", tono.id, { accion: "aplicar" })).toMatchObject({ ok: true });
+      expect((await perfilV()).tone).toBe("Cercano y de tú.");
+      expect(await propuestas.revertirPropuesta(orgV, "usr_1", tono.id)).toMatchObject({ ok: true });
+      expect((await perfilV()).tone).toBe("Formal");
+      const esc = await propDe("regla_escalado");
+      expect(await propuestas.decidirPropuesta(orgV, "usr_1", esc.id, { accion: "aplicar" })).toEqual({ ok: false, error: "no_aplicable" });
+      expect(await propuestas.revertirPropuesta(orgV, "usr_1", esc.id)).toMatchObject({ ok: false, error: "no_revertible" });
+    });
+
+    it("P/R: revertir borra la entrada creada, salvo que se haya editado", async () => {
+      const p = P();
+      const crear = async (k: string) => {
+        const id = `cap_k${k}_${tag}`;
+        await db.insert(p).values({ id, organizationId: orgV, runId: runV, kind: "kb_qa", title: `kb ${k}`, payload: { pregunta: `¿Pregunta ${k}?`, respuesta: `Respuesta ${k}` } });
+        return id;
+      };
+      const a = await crear("a");
+      const ra = (await propuestas.decidirPropuesta(orgV, "usr_1", a, { accion: "aplicar" })) as { kbEntryId: string };
+      expect(await propuestas.revertirPropuesta(orgV, "usr_1", a)).toMatchObject({ ok: true });
+      expect(await db.select().from(schema.kbEntry).where(eq(schema.kbEntry.id, ra.kbEntryId))).toHaveLength(0);
+
+      const b = await crear("b");
+      const rb = (await propuestas.decidirPropuesta(orgV, "usr_1", b, { accion: "aplicar" })) as { kbEntryId: string };
+      await db.update(schema.kbEntry).set({ answer: "otra" }).where(eq(schema.kbEntry.id, rb.kbEntryId));
+      expect(await propuestas.revertirPropuesta(orgV, "usr_1", b)).toMatchObject({ ok: false, error: "cambio_posterior" });
+      expect(await db.select().from(schema.kbEntry).where(eq(schema.kbEntry.id, rb.kbEntryId))).toHaveLength(1);
+    });
+
+    it("aplicar es atómico: si las instrucciones quedarían pasadas de 8000, no se marca nada", async () => {
+      await db.update(schema.agentProfile).set({ instructions: "x".repeat(7800) }).where(eq(schema.agentProfile.organizationId, orgV));
+      const id = `cap_big_${tag}`;
+      await db.insert(P()).values({ id, organizationId: orgV, runId: runV, kind: "contexto", title: "grande", payload: { texto: "y".repeat(1000) } });
+      expect(await propuestas.decidirPropuesta(orgV, "usr_1", id, { accion: "aplicar" })).toMatchObject({ ok: false, error: "invalido" });
+      expect(await recarga(id)).toMatchObject({ status: "proposed", decidedBy: null, appliedSnapshot: null });
+      expect((await perfilV()).instructions).toHaveLength(7800);
+    });
+
+    it("sin perfil: no se aplica y la propuesta sigue abierta", async () => {
+      await db.delete(schema.agentProfile).where(eq(schema.agentProfile.organizationId, orgV));
+      const solo = `cap_np2_${tag}`;
+      await db.insert(P()).values({ id: solo, organizationId: orgV, runId: runV, kind: "saludo", title: "s", payload: { texto: "Hola" } });
+      expect(await propuestas.decidirPropuesta(orgV, "usr_1", solo, { accion: "aplicar" })).toEqual({ ok: false, error: "sin_perfil" });
+      expect((await recarga(solo)).status).toBe("proposed");
     });
   });
 });

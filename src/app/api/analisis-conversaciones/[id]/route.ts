@@ -38,6 +38,8 @@ export const GET = withAuth(async (session, _req: Request, ctx: Params) => {
       payload: p.payload,
       status: p.status,
       decidedAt: p.decidedAt,
+      revertedAt: p.revertedAt ?? null,
+      comparacion: p.comparacion ?? null,
     })),
   });
 });

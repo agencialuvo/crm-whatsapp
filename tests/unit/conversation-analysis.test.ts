@@ -11,6 +11,20 @@ import {
 } from "@/lib/conversation-analysis/esquemas";
 import { promptInforme, promptMapa } from "@/lib/conversation-analysis/prompts";
 import { ANALISIS_MAX_CONVERSACIONES } from "@/lib/conversation-analysis/config";
+import {
+  ANALISIS_TOPE_TOKENS_ENTRADA,
+  ANALISIS_TOPE_TOKENS_SALIDA,
+  CHATS_DEFECTO,
+  completarParametros,
+  estimarTokens,
+  MENSAJES_DEFECTO,
+  OPCIONES_CHATS,
+  OPCIONES_MENSAJES,
+  PARAMETROS_DEFECTO,
+  parametrosAnalisisSchema,
+  parametrosDeCorrida,
+  VENTANA_DEFECTO_DIAS,
+} from "@/lib/conversation-analysis/parametros";
 
 /**
  * Spec 049 — reglas PURAS del análisis de conversaciones: anonimización, compactación del hilo, muestreo
@@ -158,8 +172,8 @@ describe("muestreo", () => {
       ...Array.from({ length: 3 }, (_, i) => cand(`t${i}`, { traspaso: true })),
       ...Array.from({ length: 100 }, (_, i) => cand(`a${i}`, { ultimoEntrante: h(60), ultimoSaliente: h(30) })),
     ];
-    const m = elegirMuestra(cs, { semilla: "s", ahora: AHORA });
-    expect(m.elegidas).toHaveLength(ANALISIS_MAX_CONVERSACIONES);
+    const m = elegirMuestra(cs, { semilla: "s", ahora: AHORA, max: CHATS_DEFECTO });
+    expect(m.elegidas).toHaveLength(CHATS_DEFECTO);
     expect(m.porEstrato.traspaso).toBe(3);
     expect(m.porEstrato.cita + m.porEstrato.abandono).toBe(37);
     expect(Math.abs(m.porEstrato.cita - m.porEstrato.abandono)).toBeLessThanOrEqual(1);
@@ -174,6 +188,18 @@ describe("muestreo", () => {
     const c = elegirMuestra(cs, { semilla: "dos", ahora: AHORA, max: 10 }).elegidas.map((x) => x.id);
     expect(a).toEqual(b);
     expect(a).not.toEqual(c);
+  });
+
+  it("el tope duro (50) manda aunque se pida más; `estratos` limita de dónde se toma pero `disponibles` cuenta todos", () => {
+    const cs = [
+      ...Array.from({ length: 80 }, (_, i) => cand(`c${i}`, { tieneCita: true })),
+      ...Array.from({ length: 80 }, (_, i) => cand(`t${i}`, { traspaso: true })),
+    ];
+    expect(elegirMuestra(cs, { semilla: "s", ahora: AHORA, max: 500 }).elegidas).toHaveLength(ANALISIS_MAX_CONVERSACIONES);
+    const solo = elegirMuestra(cs, { semilla: "s", ahora: AHORA, max: 20, estratos: ["traspaso"] });
+    expect(solo.elegidas).toHaveLength(20);
+    expect(solo.elegidas.every((x) => x.estrato === "traspaso")).toBe(true);
+    expect(solo.disponibles).toMatchObject({ cita: 80, traspaso: 80 });
   });
 
   it("nunca elige las no elegibles y con pocas devuelve las que hay", () => {
@@ -212,7 +238,7 @@ describe("esquemas del modelo", () => {
     expect(ps[0]!.conversaciones).toBe(40);
     expect(ps[0]!.motivo).not.toContain("987654321");
     expect(ps[0]!.respuesta).toBe("S/ 50 x");
-    expect(PROPUESTAS_APLICABLES).toEqual(["kb_qa", "tono", "saludo"]);
+    expect(PROPUESTAS_APLICABLES).toEqual(["kb_qa", "tono", "saludo", "instrucciones", "calificacion", "objeciones", "contexto"]);
   });
 
   it("el informe del modelo acepta propuestas crudas y nunca revienta por un campo roto", () => {
@@ -287,5 +313,63 @@ describe("prompts", () => {
     expect(user).toContain("- ¿Horario?");
     expect(user).toContain("- Corte");
     expect(user).toContain("<<<DATOS");
+  });
+});
+
+describe("parámetros elegibles con topes duros (Paso 2)", () => {
+  const ok = (v: unknown) => parametrosAnalisisSchema.safeParse(v);
+
+  it("sin nada elegido valen los valores por defecto (40 chats, 120 mensajes, 90 días, los 4 estratos)", () => {
+    expect(completarParametros(ok({}).data)).toEqual(PARAMETROS_DEFECTO);
+    expect(PARAMETROS_DEFECTO).toEqual({ chats: 40, mensajesPorChat: 120, ventanaDias: 90, estratos: ["cita", "traspaso", "abandono", "larga"] });
+    expect([CHATS_DEFECTO, MENSAJES_DEFECTO, VENTANA_DEFECTO_DIAS]).toEqual([40, 120, 90]);
+  });
+
+  it("acepta SOLO las opciones de chats y de mensajes (hasta 50 y 120)", () => {
+    for (const chats of OPCIONES_CHATS) expect(ok({ chats }).success).toBe(true);
+    for (const mensajesPorChat of OPCIONES_MENSAJES) expect(ok({ mensajesPorChat }).success).toBe(true);
+    expect(OPCIONES_CHATS).toEqual([10, 15, 20, 30, 40, 50]);
+    expect(OPCIONES_MENSAJES).toEqual([30, 50, 80, 120]);
+    for (const chats of [0, 5, 12, 41, 51, 100, -10, "x", null, 20.5]) expect(ok({ chats }).success).toBe(false);
+    for (const mensajesPorChat of [0, 20, 60, 121, 200, "x", null]) expect(ok({ mensajesPorChat }).success).toBe(false);
+  });
+
+  it("la ventana es un entero de 30 a 180 días", () => {
+    for (const ventanaDias of [30, 90, 180]) expect(ok({ ventanaDias }).success).toBe(true);
+    for (const ventanaDias of [0, 29, 181, 365, 45.5, "x", null]) expect(ok({ ventanaDias }).success).toBe(false);
+  });
+
+  it("estratos: lista no vacía de los 4 conocidos (también «cita,larga» de la querystring); sin duplicar", () => {
+    expect(completarParametros(ok({ estratos: "larga,cita" }).data).estratos).toEqual(["cita", "larga"]);
+    expect(completarParametros(ok({ estratos: ["cita", "cita"] }).data).estratos).toEqual(["cita"]);
+    for (const estratos of [[], "", "otro", ["cita", "otro"], 3]) expect(ok({ estratos }).success).toBe(false);
+  });
+
+  it("una clave desconocida es un error, no se ignora", () => {
+    expect(ok({ chats: 20, organizationId: "org_b" }).success).toBe(false);
+  });
+
+  it("el máximo de opciones coincide con el tope duro y con el tope de tokens", () => {
+    expect(Math.max(...OPCIONES_CHATS)).toBe(ANALISIS_MAX_CONVERSACIONES);
+    const peor = estimarTokens(ANALISIS_MAX_CONVERSACIONES, Math.max(...OPCIONES_MENSAJES));
+    expect(peor.entrada).toBeLessThanOrEqual(ANALISIS_TOPE_TOKENS_ENTRADA);
+    expect(peor.salida).toBeLessThanOrEqual(ANALISIS_TOPE_TOKENS_SALIDA);
+    // Menos chats o menos mensajes cuestan menos.
+    expect(estimarTokens(10, 30).entrada).toBeLessThan(estimarTokens(50, 120).entrada);
+    expect(estimarTokens(20, 30).entrada).toBeLessThan(estimarTokens(20, 120).entrada);
+  });
+
+  it("lo guardado en run.params: lo válido se respeta; lo viejo, vacío o inválido cae a los defectos", () => {
+    expect(parametrosDeCorrida({ chats: 20, mensajesPorChat: 50, ventanaDias: 60, estratos: ["cita"], semilla: "s" })).toEqual({
+      chats: 20,
+      mensajesPorChat: 50,
+      ventanaDias: 60,
+      estratos: ["cita"],
+    });
+    expect(parametrosDeCorrida({})).toEqual(PARAMETROS_DEFECTO);
+    expect(parametrosDeCorrida(null)).toEqual(PARAMETROS_DEFECTO);
+    // Corrida de la primera versión: `{ ventanaDias: 90, max: 40, semilla }`.
+    expect(parametrosDeCorrida({ ventanaDias: 90, max: 40, semilla: "x" })).toEqual(PARAMETROS_DEFECTO);
+    expect(parametrosDeCorrida({ chats: 999, ventanaDias: 5, estratos: [] })).toEqual(PARAMETROS_DEFECTO);
   });
 });

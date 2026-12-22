@@ -1,12 +1,13 @@
 /**
- * Análisis de conversaciones reales (spec 049) — parámetros FIJOS de la primera versión (decisión de producto: no
- * los elige quien configura). Puros: los comparten el muestreo, el servidor y las pruebas.
+ * Análisis de conversaciones reales (spec 049) — constantes y topes. Lo que SÍ elige quien configura (chats, mensajes por
+ * chat, ventana, estratos) vive en `parametros.ts`, siempre acotado por estos topes. Puros: los comparten el muestreo,
+ * el servidor y las pruebas.
  */
 
 /** Cuánto hacia atrás se miran las conversaciones. */
 export const ANALISIS_VENTANA_DIAS = 90;
-/** Tope duro de conversaciones por corrida (una llamada del modelo cada una). */
-export const ANALISIS_MAX_CONVERSACIONES = 40;
+/** Tope DURO de conversaciones por corrida (una llamada del modelo cada una): ninguna opción lo pasa. */
+export const ANALISIS_MAX_CONVERSACIONES = 50;
 /** Con menos conversaciones analizadas no hay patrón que valga: la corrida termina sin informe. */
 export const ANALISIS_MIN_CONVERSACIONES = 5;
 /** Candidatas que se traen de la base antes de estratificar (las más recientes). */
@@ -25,7 +26,7 @@ export const ANALISIS_RETENCION_DIAS = 90;
 export const ANALISIS_MAX_CORRIDAS_POR_DIA = 3;
 /** Tope de tokens de salida: de cada conversación y del informe final. */
 export const ANALISIS_MAX_TOKENS_MAPA = 700;
-export const ANALISIS_MAX_TOKENS_INFORME = 2500;
+export const ANALISIS_MAX_TOKENS_INFORME = 6000;
 /** Un silencio de esta duración tras un mensaje nuestro cuenta como abandono. */
 export const ANALISIS_ABANDONO_HORAS = 24;
 /** Desde cuántos mensajes una conversación «larga» sin resultado interesa. */

@@ -41,6 +41,19 @@ export async function isIgnoredContact(organizationId: string, contact: ContactI
   return rows.length > 0;
 }
 
+/**
+ * Las llaves ignoradas de un canal en UNA sola lectura (máx. `IGNORED_LIMIT`), para revisar muchos contactos sin una
+ * consulta por cada uno (`isIgnoredByKeys`). LANZA si la base falla: quien la usa debe fallar cerrado.
+ */
+export async function ignoredKeySet(organizationId: string, channel: Channel): Promise<Set<string>> {
+  const rows = await getDb()
+    .select({ key: table.key })
+    .from(table)
+    .where(scoped(table.organizationId, organizationId, eq(table.channel, channel)))
+    .limit(IGNORED_LIMIT);
+  return new Set(rows.map((r) => r.key));
+}
+
 /** La entrada que ignora a este contacto, o `null`. La Bandeja la usa para mostrar «Número ignorado» y para quitarlo. */
 export async function findIgnoredForContact(
   organizationId: string,

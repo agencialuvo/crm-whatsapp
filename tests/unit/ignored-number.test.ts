@@ -4,6 +4,7 @@ import {
   cleanLabel,
   ignoreKeyOf,
   ignoreKeysOfContact,
+  isIgnoredByKeys,
   NEEDS_COUNTRY_CODE,
   parseIgnoredInput,
   phoneKeyOf,
@@ -211,5 +212,25 @@ describe("números ignorados: la capa de datos", () => {
     // Los comentarios lo mencionan para explicarlo; lo que cuenta es el código.
     const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     expect(code).not.toMatch(/aiPaused|ai_paused|\.update\(|handoff/i);
+  });
+});
+
+describe("isIgnoredByKeys (una lectura de la lista, comparación en memoria)", () => {
+  const lista = new Set(["51987654321", "525512345678", "bsuid:abc"]);
+  const wa = (c: { waIdentity: string; phone?: string | null; waUserId?: string | null }) =>
+    isIgnoredByKeys({ channel: "whatsapp", ...c }, lista);
+
+  it("coincide por identidad, teléfono con formato libre, 521→52 y BSUID", () => {
+    expect(wa({ waIdentity: "51987654321" })).toBe(true);
+    expect(wa({ waIdentity: "x", phone: "+51 987-654-321" })).toBe(true);
+    expect(wa({ waIdentity: "5215512345678" })).toBe(true);
+    expect(wa({ waIdentity: "bsuid:abc" })).toBe(true);
+    expect(wa({ waIdentity: "otro", waUserId: "abc" })).toBe(true);
+  });
+
+  it("no coincide con otro número, con una lista vacía ni con otro canal", () => {
+    expect(wa({ waIdentity: "51987654322" })).toBe(false);
+    expect(isIgnoredByKeys({ channel: "whatsapp", waIdentity: "51987654321" }, new Set())).toBe(false);
+    expect(isIgnoredByKeys({ channel: "instagram", waIdentity: "ig:1" }, lista)).toBe(false);
   });
 });

@@ -8,15 +8,15 @@ export const dynamic = "force-dynamic";
 type Params = { params: Promise<{ id: string }> };
 
 /**
- * Decidir una propuesta: `aplicar` (solo P/R de la base de conocimiento, tono y saludo; el texto ya editado por la
- * persona llega aquí), `revisada` (reglas de escalado y de agenda: texto revisable) o `descartar`.
+ * Decidir una propuesta: `aplicar` (P/R de la base de conocimiento, tono, saludo, instrucciones y los bloques de
+ * preguntas, objeciones y contexto; el texto ya editado por la persona llega aquí; se guarda la versión anterior), `revisada` (reglas de escalado y de agenda: texto revisable) o `descartar`.
  */
 const bodySchema = z.discriminatedUnion("accion", [
   z.object({
     accion: z.literal("aplicar"),
     pregunta: z.string().trim().max(500).optional(),
     respuesta: z.string().trim().max(4000).optional(),
-    texto: z.string().trim().max(1000).optional(),
+    texto: z.string().trim().max(6000).optional(),
   }),
   z.object({ accion: z.literal("revisada") }),
   z.object({ accion: z.literal("descartar") }),

@@ -3960,20 +3960,29 @@ export const conversationAnalysisProposal = pgTable(
     runId: text("run_id")
       .notNull()
       .references(() => conversationAnalysisRun.id, { onDelete: "cascade" }),
-    kind: text("kind", { enum: ["kb_qa", "tono", "saludo", "regla_escalado", "regla_agenda"] }).notNull(),
+    kind: text("kind", {
+      enum: ["kb_qa", "tono", "saludo", "regla_escalado", "regla_agenda", "instrucciones", "calificacion", "objeciones", "contexto"],
+    }).notNull(),
     title: text("title").notNull(),
     reason: text("reason").notNull().default(""),
     /** En cuántas de las conversaciones analizadas se apoya. */
     evidenceCount: integer("evidence_count").notNull().default(0),
-    /** `{ pregunta, respuesta }` para `kb_qa`; `{ texto }` para el resto. */
+    /** `{ pregunta, respuesta }` para `kb_qa`; `{ texto, … }` para el resto (los estructurados traen además su lista). */
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
-    status: text("status", { enum: ["proposed", "applied", "reviewed", "dismissed"] })
+    status: text("status", { enum: ["proposed", "applied", "reviewed", "dismissed", "reverted"] })
       .notNull()
       .default("proposed"),
     /** La entrada de la base de conocimiento que creó, si fue `kb_qa` aplicada. */
     appliedKbEntryId: text("applied_kb_entry_id"),
     decidedBy: text("decided_by"),
     decidedAt: timestamp("decided_at"),
+    /**
+     * 0118 — La versión anterior, guardada en la MISMA transacción que aplica: `{ campo, anterior, aplicado }`
+     * (`campo` = columna de `agent_profile` o `kb`). Con ella se revierte, y solo si el campo sigue valiendo `aplicado`.
+     */
+    appliedSnapshot: jsonb("applied_snapshot").$type<{ campo: string; anterior: string | null; aplicado: string | null }>(),
+    revertedBy: text("reverted_by"),
+    revertedAt: timestamp("reverted_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [index("conversation_analysis_proposal_run_idx").on(t.organizationId, t.runId)]

@@ -2,121 +2,29 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Check, Loader2, MessagesSquare, ShieldCheck, Trash2, X } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { ArrowLeft, Loader2, MessagesSquare, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { ETIQUETA_ESTRATO } from "@/lib/conversation-analysis/ui";
+import { AnalisisLanzador } from "./analisis-lanzador";
+import { Propuestas } from "./analisis-propuestas";
+import { ERRORES, FRICCIONES, fmtFecha, leerError, type Propuesta, type RunDetalle, type RunResumen } from "./analisis-tipos";
 
 /**
- * 049 — Laboratorio → Analizar conversaciones. Lee una muestra de chats REALES de WhatsApp (anonimizados), aprende
- * cómo atiende el equipo y propone mejoras para el agente. Todo es BORRADOR: nada se aplica sin que una persona lo
- * decida aquí, y cada corrida exige confirmar el aviso de privacidad.
+ * 049 — Laboratorio → Analizar conversaciones. Lee una muestra de chats REALES de WhatsApp (o de archivos exportados,
+ * en memoria), anonimizados, aprende cómo atiende el equipo y propone mejoras para el agente. Todo es BORRADOR: nada se
+ * aplica sin que una persona lo decida aquí (y lo aplicado se puede revertir), y cada corrida exige confirmar el aviso
+ * de privacidad. Esta pantalla nunca muestra el texto de una conversación.
  */
 
-type Estimacion = {
-  ventanaDias: number;
-  maxConversaciones: number;
-  minConversaciones: number;
-  disponibles: Record<string, number>;
-  seleccionadas: number;
-  porEstrato: Record<string, number>;
-  suficiente: boolean;
-  tokensEstimados: { entrada: number; salida: number };
-};
-type RunResumen = {
-  id: string;
-  status: "running" | "done" | "failed";
-  selected: number;
-  analyzed: number;
-  skipped: number;
-  error: string | null;
-  startedAt: string;
-};
-type Agregado = {
-  analizadas: number;
-  porEstrato: Record<string, number>;
-  resultados: Record<string, number>;
-  fricciones: { tipo: string; conversaciones: number; ejemplos: string[] }[];
-  estilo: { saludos: string[]; despedidas: string[]; muletillas: { texto: string; veces: number }[] };
-  cierre: { conCita: number; medianaMensajesHastaHorario: number | null; datosPedidos: { dato: string; veces: number }[] };
-};
-type Informe = {
-  agregado: Agregado;
-  estilo: { resumen: string; tratamiento: string; frasesTipo: string[] };
-  cierre: { resumen: string; patron: string[]; diferenciasConIa: string[] };
-  redaccionFallida: boolean;
-};
-type Propuesta = {
-  id: string;
-  kind: "kb_qa" | "tono" | "saludo" | "regla_escalado" | "regla_agenda";
-  title: string;
-  reason: string;
-  evidenceCount: number;
-  payload: { pregunta?: string; respuesta?: string; texto?: string };
-  status: "proposed" | "applied" | "reviewed" | "dismissed";
-};
-type RunDetalle = RunResumen & { report: Informe | null; tokensIn: number; tokensOut: number };
-
-const ESTRATOS: Record<string, string> = {
-  cita: "Terminaron en cita",
-  traspaso: "Pasaron a una persona",
-  abandono: "El cliente dejó de contestar",
-  larga: "Largas sin resultado",
-};
-const FRICCIONES: Record<string, string> = {
-  precio: "Precio",
-  disponibilidad: "Disponibilidad",
-  pregunta_sin_respuesta: "Pregunta sin respuesta",
-  espera_larga: "Espera larga",
-  objecion: "Objeción",
-  dato_faltante: "Dato que faltaba",
-  otro: "Otro",
-};
-const TIPOS: Record<string, string> = {
-  kb_qa: "Pregunta frecuente",
-  tono: "Tono",
-  saludo: "Saludo",
-  regla_escalado: "Regla de escalado (sugerencia)",
-  regla_agenda: "Regla de agenda (sugerencia)",
-};
-const ERRORES: Record<string, string> = {
-  pocas_conversaciones: "No hay suficientes conversaciones reales con atención del equipo para encontrar patrones.",
-  ia_no_configurada: "El proveedor de IA no está configurado o dejó de responder.",
-  interrumpida: "El análisis se interrumpió (el servidor se reinició). Lánzalo de nuevo.",
-  tiempo_agotado: "El análisis tardó demasiado y se canceló. Lánzalo de nuevo.",
-  error_interno: "El análisis falló. Inténtalo de nuevo.",
-};
-const MSG_API: Record<string, string> = {
-  ia_no_configurada: "Configura tu proveedor de IA en Ajustes → IA.",
-  en_curso: "Ya hay un análisis en curso.",
-  limite_diario: "Llegaste al máximo de análisis de las últimas 24 horas.",
-  confirmacion_requerida: "Confirma el aviso de privacidad para continuar.",
-  ya_decidida: "Esta propuesta ya se decidió.",
-  kb_limit: "Tu base de conocimiento llegó a su límite.",
-  no_aplicable: "Esta propuesta es solo una sugerencia.",
-  invalido: "El texto está vacío o es demasiado largo.",
-};
-
-async function leerError(res: Response): Promise<string> {
-  const j = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
-  return MSG_API[j?.error?.code ?? ""] ?? j?.error?.message ?? "No se pudo completar la acción";
-}
-
-const fmtFecha = (iso: string) => new Date(iso).toLocaleString("es", { dateStyle: "medium", timeStyle: "short", hourCycle: "h12" });
+const etiquetaEstrato = (k: string) => (ETIQUETA_ESTRATO as Record<string, string>)[k] ?? k;
 
 export function AnalisisConversacionesClient() {
   const [cargando, setCargando] = useState(true);
   const [prohibido, setProhibido] = useState(false);
-  const [est, setEst] = useState<Estimacion | null>(null);
   const [runs, setRuns] = useState<RunResumen[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [detalle, setDetalle] = useState<{ run: RunDetalle; proposals: Propuesta[] } | null>(null);
-  const [perfil, setPerfil] = useState<{ tone: string | null; greeting: string | null } | null>(null);
-  const [confirmo, setConfirmo] = useState(false);
-  const [lanzando, setLanzando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const selRef = useRef<string | null>(null);
   selRef.current = sel;
@@ -140,10 +48,6 @@ export function AnalisisConversacionesClient() {
   useEffect(() => {
     void (async () => {
       await cargarLista();
-      const e = await fetch("/api/analisis-conversaciones/estimacion").catch(() => null);
-      if (e?.ok) setEst((await e.json()) as Estimacion);
-      const p = await fetch("/api/agent/profile").catch(() => null);
-      if (p?.ok) setPerfil(((await p.json()) as { profile: { tone: string | null; greeting: string | null } }).profile);
       setCargando(false);
     })();
   }, [cargarLista]);
@@ -164,28 +68,18 @@ export function AnalisisConversacionesClient() {
     return () => clearInterval(t);
   }, [corriendo, cargarLista, cargarDetalle]);
 
-  async function lanzar() {
+  async function alLanzar(id: string) {
     setError(null);
-    setLanzando(true);
-    const res = await fetch("/api/analisis-conversaciones", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ confirmar: true }),
-    }).catch(() => null);
-    setLanzando(false);
-    if (!res) return setError("No se pudo conectar");
-    if (!res.ok) return setError(await leerError(res));
-    const { id } = (await res.json()) as { id: string };
-    setConfirmo(false);
     setSel(id);
     await cargarLista();
+    await cargarDetalle(id);
   }
 
   async function borrar(id: string) {
-    if (!window.confirm("¿Borrar este análisis y sus propuestas?")) return;
+    if (!window.confirm("¿Borrar este análisis y sus propuestas? Lo que ya aplicaste al agente se queda como está.")) return;
     const res = await fetch(`/api/analisis-conversaciones/${id}`, { method: "DELETE" }).catch(() => null);
     if (!res?.ok) return setError("No se pudo borrar");
-    setSel(null);
+    setError(null);
     setDetalle(null);
     const lista = runs.filter((r) => r.id !== id);
     setRuns(lista);
@@ -199,10 +93,24 @@ export function AnalisisConversacionesClient() {
       body: JSON.stringify(cuerpo),
     }).catch(() => null);
     if (!res) return "No se pudo conectar";
-    if (!res.ok) return await leerError(res);
-    if (cuerpo.accion === "aplicar" && (p.kind === "tono" || p.kind === "saludo")) {
-      const t = (cuerpo.texto as string | undefined) ?? p.payload.texto ?? "";
-      setPerfil((prev) => (prev ? { ...prev, ...(p.kind === "tono" ? { tone: t } : { greeting: t }) } : prev));
+    // Ya decidida desde otra pestaña: se recarga para mostrar el estado real.
+    if (!res.ok) {
+      const msg = await leerError(res);
+      if (res.status === 409 && selRef.current) await cargarDetalle(selRef.current);
+      return msg;
+    }
+    if (selRef.current) await cargarDetalle(selRef.current);
+    return null;
+  }
+
+  async function revertir(p: Propuesta): Promise<string | null> {
+    const res = await fetch(`/api/analisis-conversaciones/propuestas/${p.id}/revertir`, { method: "POST" }).catch(() => null);
+    if (!res) return "No se pudo conectar";
+    if (!res.ok) {
+      const msg = await leerError(res);
+      // `cambio_posterior`: el valor cambió; se recarga para que la tarjeta muestre que ya no es revertible.
+      if (res.status === 409 && selRef.current) await cargarDetalle(selRef.current);
+      return msg;
     }
     if (selRef.current) await cargarDetalle(selRef.current);
     return null;
@@ -210,11 +118,7 @@ export function AnalisisConversacionesClient() {
 
   if (cargando) return <p className="p-6 text-sm text-muted-foreground">Cargando…</p>;
   if (prohibido) {
-    return (
-      <div className="p-6 text-sm text-muted-foreground">
-        Solo el dueño o un administrador puede analizar las conversaciones.
-      </div>
-    );
+    return <div className="p-6 text-sm text-muted-foreground">Solo el dueño o un administrador puede analizar las conversaciones.</div>;
   }
 
   return (
@@ -224,72 +128,16 @@ export function AnalisisConversacionesClient() {
           <h2 className="flex items-center gap-2 text-[17px] font-bold tracking-tight">
             <MessagesSquare className="h-4 w-4 text-primary" /> Analizar conversaciones
           </h2>
-          <p className="text-xs text-muted-foreground">
-            Aprende de tus chats reales de WhatsApp y propone mejoras al agente — tú decides qué se aplica
-          </p>
+          <p className="text-xs text-muted-foreground">Aprende de tus chats reales de WhatsApp y propone mejoras al agente — tú decides qué se aplica</p>
         </div>
-        <Link href="/laboratorio" className="inline-flex items-center gap-1 text-sm text-brand-text underline underline-offset-2">
+        <Link href="/laboratorio" className="inline-flex min-h-9 items-center gap-1 text-sm text-brand-text underline underline-offset-2">
           <ArrowLeft className="h-3.5 w-3.5" /> Laboratorio
         </Link>
       </header>
 
-      <div className="space-y-4 p-4 sm:p-6">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <ShieldCheck className="h-4 w-4 text-primary" /> Antes de empezar: privacidad
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-              <li>
-                Se leen hasta {est?.maxConversaciones ?? 40} conversaciones reales de WhatsApp de los últimos{" "}
-                {est?.ventanaDias ?? 90} días.
-              </li>
-              <li>
-                Los textos se <strong>anonimizan</strong> (teléfonos, correos, enlaces y el nombre del cliente) y se
-                envían a <strong>tu proveedor de IA</strong> (Ajustes → IA). Se recortan y no se manda el contenido de las
-                automatizaciones ni plantillas.
-              </li>
-              <li>No se guardan copias de los chats: solo el informe y las propuestas, que caducan a los 90 días y puedes borrar.</li>
-              <li>No se envía ningún mensaje a clientes ni se cambia nada del agente sin que tú lo apruebes.</li>
-              <li>El análisis es del equipo en conjunto: no hay ranking de personas.</li>
-            </ul>
-            {est && (
-              <div className="rounded-md border bg-secondary/40 p-3 text-xs">
-                <p className="font-medium">
-                  {est.seleccionadas} conversaciones para esta corrida
-                  {est.suficiente ? "" : ` (se necesitan al menos ${est.minConversaciones})`}
-                </p>
-                <p className="mt-1 text-muted-foreground">
-                  {Object.entries(est.porEstrato)
-                    .map(([k, v]) => `${ESTRATOS[k] ?? k}: ${v}`)
-                    .join(" · ")}
-                </p>
-                <p className="mt-1 text-muted-foreground">
-                  Consumo aproximado: {Math.round(est.tokensEstimados.entrada / 1000)}k tokens de entrada y{" "}
-                  {Math.round(est.tokensEstimados.salida / 1000)}k de salida, con la llave de tu proveedor. Se mide aparte y
-                  no gasta monedas.
-                </p>
-              </div>
-            )}
-            <label className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={confirmo}
-                onChange={(e) => setConfirmo(e.target.checked)}
-                disabled={corriendo}
-              />
-              <span>Entiendo que se enviarán fragmentos anonimizados de mis conversaciones a mi proveedor de IA.</span>
-            </label>
-            {error && <p className="text-sm text-destructive">{error}</p>}
-            <Button onClick={() => void lanzar()} disabled={!confirmo || lanzando || corriendo || (est ? !est.suficiente : false)}>
-              {corriendo || lanzando ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessagesSquare className="h-4 w-4" />}
-              {corriendo ? "Análisis en curso…" : "Analizar conversaciones"}
-            </Button>
-          </CardContent>
-        </Card>
+      <div className="mx-auto w-full max-w-4xl space-y-4 p-4 sm:p-6">
+        <AnalisisLanzador corriendo={corriendo} onLanzado={alLanzar} />
+        {error && <p className="text-sm text-destructive">{error}</p>}
 
         {runs.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
@@ -298,23 +146,16 @@ export function AnalisisConversacionesClient() {
               <button
                 key={r.id}
                 onClick={() => setSel(r.id)}
-                className={`rounded-md border px-2 py-1 text-xs ${sel === r.id ? "border-brand bg-brand-tint" : "border-border-strong bg-card"}`}
+                aria-pressed={sel === r.id}
+                className={`min-h-9 rounded-md border px-2 py-1 text-xs ${sel === r.id ? "border-brand bg-brand-tint" : "border-border-strong bg-card"}`}
               >
-                {fmtFecha(r.startedAt)} ·{" "}
-                {r.status === "running" ? "en curso" : r.status === "done" ? "listo" : "falló"}
+                {fmtFecha(r.startedAt)} · {r.status === "running" ? "en curso" : r.status === "done" ? "listo" : "falló"}
               </button>
             ))}
           </div>
         )}
 
-        {detalle && (
-          <Resultado
-            detalle={detalle}
-            perfil={perfil}
-            onDecidir={decidir}
-            onBorrar={() => void borrar(detalle.run.id)}
-          />
-        )}
+        {detalle && <Resultado detalle={detalle} onDecidir={decidir} onRevertir={revertir} onBorrar={() => void borrar(detalle.run.id)} />}
       </div>
     </div>
   );
@@ -322,13 +163,13 @@ export function AnalisisConversacionesClient() {
 
 function Resultado({
   detalle,
-  perfil,
   onDecidir,
+  onRevertir,
   onBorrar,
 }: {
   detalle: { run: RunDetalle; proposals: Propuesta[] };
-  perfil: { tone: string | null; greeting: string | null } | null;
   onDecidir: (p: Propuesta, cuerpo: Record<string, unknown>) => Promise<string | null>;
+  onRevertir: (p: Propuesta) => Promise<string | null>;
   onBorrar: () => void;
 }) {
   const { run, proposals } = detalle;
@@ -355,16 +196,25 @@ function Resultado({
   }
   const r = run.report;
   const a = r.agregado;
+  const ex = run.strata?.excluidasIgnoradas ?? 0;
+  const desdeArchivos = run.strata?.fuente === "exportacion";
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">
-          {a.analizadas} conversaciones analizadas{run.skipped > 0 ? ` (${run.skipped} omitidas)` : ""} ·{" "}
-          {Object.entries(a.porEstrato)
-            .filter(([, v]) => v > 0)
-            .map(([k, v]) => `${ESTRATOS[k] ?? k}: ${v}`)
-            .join(" · ")}
-        </p>
+        <div className="space-y-1 text-sm text-muted-foreground">
+          <p>
+            {a.analizadas} conversaciones analizadas{run.skipped > 0 ? ` (${run.skipped} omitidas)` : ""}
+            {desdeArchivos ? " · desde archivos exportados" : ""} ·{" "}
+            {Object.entries(a.porEstrato)
+              .filter(([, v]) => v > 0)
+              .map(([k, v]) => `${etiquetaEstrato(k)}: ${v}`)
+              .join(" · ")}
+          </p>
+          <p className="text-xs">
+            {ex} chat{ex === 1 ? "" : "s"} excluido{ex === 1 ? "" : "s"} por tus números ignorados ·{" "}
+            {Math.round((run.tokensIn + run.tokensOut) / 1000)}k tokens usados
+          </p>
+        </div>
         <Button variant="outline" onClick={onBorrar}>
           <Trash2 className="h-4 w-4" /> Borrar análisis
         </Button>
@@ -389,13 +239,9 @@ function Resultado({
             </ul>
           )}
           {a.estilo.muletillas.length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              Giros frecuentes: {a.estilo.muletillas.map((m) => `${m.texto} (${m.veces})`).join(", ")}
-            </p>
+            <p className="text-xs text-muted-foreground">Giros frecuentes: {a.estilo.muletillas.map((m) => `${m.texto} (${m.veces})`).join(", ")}</p>
           )}
-          {a.estilo.saludos.length > 0 && (
-            <p className="text-xs text-muted-foreground">Saludos: {a.estilo.saludos.join(" · ")}</p>
-          )}
+          {a.estilo.saludos.length > 0 && <p className="text-xs text-muted-foreground">Saludos: {a.estilo.saludos.join(" · ")}</p>}
         </CardContent>
       </Card>
 
@@ -424,12 +270,8 @@ function Resultado({
           )}
           <p className="text-xs text-muted-foreground">
             {a.cierre.conCita} con cita
-            {a.cierre.medianaMensajesHastaHorario !== null
-              ? ` · mediana de ${a.cierre.medianaMensajesHastaHorario} mensajes hasta proponer horario`
-              : ""}
-            {a.cierre.datosPedidos.length > 0
-              ? ` · piden: ${a.cierre.datosPedidos.map((d) => `${d.dato} (${d.veces})`).join(", ")}`
-              : ""}
+            {a.cierre.medianaMensajesHastaHorario !== null ? ` · mediana de ${a.cierre.medianaMensajesHastaHorario} mensajes hasta proponer horario` : ""}
+            {a.cierre.datosPedidos.length > 0 ? ` · piden: ${a.cierre.datosPedidos.map((d) => `${d.dato} (${d.veces})`).join(", ")}` : ""}
           </p>
         </CardContent>
       </Card>
@@ -452,111 +294,7 @@ function Resultado({
         </Card>
       )}
 
-      <div className="space-y-3">
-        <p className="kicker">Propuestas (borradores para que decidas)</p>
-        {proposals.length === 0 && <p className="text-sm text-muted-foreground">No hay propuestas en este análisis.</p>}
-        {proposals.map((p) => (
-          <PropuestaCard key={p.id} p={p} total={a.analizadas} actual={perfil} onDecidir={onDecidir} />
-        ))}
-      </div>
+      <Propuestas proposals={proposals} total={a.analizadas} onDecidir={onDecidir} onRevertir={onRevertir} />
     </div>
-  );
-}
-
-function PropuestaCard({
-  p,
-  total,
-  actual,
-  onDecidir,
-}: {
-  p: Propuesta;
-  total: number;
-  actual: { tone: string | null; greeting: string | null } | null;
-  onDecidir: (p: Propuesta, cuerpo: Record<string, unknown>) => Promise<string | null>;
-}) {
-  const [pregunta, setPregunta] = useState(p.payload.pregunta ?? "");
-  const [respuesta, setRespuesta] = useState(p.payload.respuesta ?? "");
-  const [texto, setTexto] = useState(p.payload.texto ?? "");
-  const [ocupado, setOcupado] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const aplicable = p.kind === "kb_qa" || p.kind === "tono" || p.kind === "saludo";
-  const abierta = p.status === "proposed";
-  const valorActual = p.kind === "tono" ? actual?.tone : p.kind === "saludo" ? actual?.greeting : null;
-
-  async function ir(cuerpo: Record<string, unknown>) {
-    setErr(null);
-    setOcupado(true);
-    setErr(await onDecidir(p, cuerpo));
-    setOcupado(false);
-  }
-
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="secondary">{TIPOS[p.kind]}</Badge>
-          <CardTitle className="text-sm">{p.title}</CardTitle>
-          {!abierta && (
-            <Badge variant={p.status === "applied" ? "success" : "outline"}>
-              {p.status === "applied" ? "Aplicada" : p.status === "reviewed" ? "Revisada" : "Descartada"}
-            </Badge>
-          )}
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Se apoya en {p.evidenceCount} de {total} conversaciones{p.reason ? ` · ${p.reason}` : ""}
-        </p>
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
-        {p.kind === "kb_qa" ? (
-          <div className="space-y-2">
-            <div>
-              <Label htmlFor={`q-${p.id}`}>Pregunta</Label>
-              <Input id={`q-${p.id}`} value={pregunta} maxLength={500} disabled={!abierta} onChange={(e) => setPregunta(e.target.value)} />
-            </div>
-            <div>
-              <Label htmlFor={`a-${p.id}`}>Respuesta</Label>
-              <Textarea id={`a-${p.id}`} rows={3} value={respuesta} maxLength={4000} disabled={!abierta} onChange={(e) => setRespuesta(e.target.value)} />
-              {/\[COMPLETAR/.test(respuesta) && (
-                <p className="mt-1 text-xs text-warning-text">Completa los datos marcados con [COMPLETAR: …] antes de aplicar.</p>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {aplicable && (
-              <p className="text-xs text-muted-foreground">
-                Actual: {valorActual ? `«${valorActual}»` : "(vacío)"} — al aplicar se reemplaza.
-              </p>
-            )}
-            <Textarea rows={3} value={texto} maxLength={p.kind === "tono" ? 500 : p.kind === "saludo" ? 1000 : 1500} disabled={!abierta} onChange={(e) => setTexto(e.target.value)} />
-            {!aplicable && (
-              <p className="text-xs text-muted-foreground">
-                Es una sugerencia: cópiala a Agente → Reglas si te sirve y márcala como revisada. No se aplica sola.
-              </p>
-            )}
-          </div>
-        )}
-        {err && <p className="text-xs text-destructive">{err}</p>}
-        {abierta && (
-          <div className="flex flex-wrap gap-2">
-            {aplicable ? (
-              <Button
-                disabled={ocupado || (p.kind === "kb_qa" ? !pregunta.trim() || !respuesta.trim() || /\[COMPLETAR/.test(respuesta) : !texto.trim())}
-                onClick={() => void ir({ accion: "aplicar", ...(p.kind === "kb_qa" ? { pregunta, respuesta } : { texto }) })}
-              >
-                <Check className="h-4 w-4" /> Aplicar
-              </Button>
-            ) : (
-              <Button disabled={ocupado} onClick={() => void ir({ accion: "revisada" })}>
-                <Check className="h-4 w-4" /> Marcar como revisada
-              </Button>
-            )}
-            <Button variant="outline" disabled={ocupado} onClick={() => void ir({ accion: "descartar" })}>
-              <X className="h-4 w-4" /> Descartar
-            </Button>
-          </div>
-        )}
-      </CardContent>
-    </Card>
   );
 }

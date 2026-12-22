@@ -97,6 +97,15 @@ export function ignoreKeysOfContact(c: ContactIdentity): string[] {
   return keys;
 }
 
+/**
+ * ¿Está ignorado este contacto frente a un conjunto de llaves YA leído (una sola lectura de la lista)? Misma regla que
+ * `isIgnoredContact` pero sin una consulta por contacto: la usa quien revisa muchos contactos de una vez.
+ */
+export function isIgnoredByKeys(c: ContactIdentity, ignored: ReadonlySet<string>): boolean {
+  if (ignored.size === 0) return false;
+  return ignoreKeysOfContact(c).some((k) => ignored.has(k));
+}
+
 /** La llave con la que se GUARDA un contacto ignorado desde la Bandeja. `null` si no tiene ninguna. */
 export function primaryIgnoreKey(c: ContactIdentity): string | null {
   return ignoreKeysOfContact(c)[0] ?? null;

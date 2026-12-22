@@ -9,26 +9,38 @@ import { anonimizarTexto } from "@/lib/conversation-analysis/anonimizar";
 import { aplanar, compactarHilo } from "@/lib/conversation-analysis/compactar";
 import {
   ANALISIS_CONCURRENCIA,
-  ANALISIS_MAX_CONVERSACIONES,
   ANALISIS_MAX_CORRIDAS_POR_DIA,
   ANALISIS_MAX_TOKENS_INFORME,
   ANALISIS_MAX_TOKENS_MAPA,
   ANALISIS_MIN_CONVERSACIONES,
   ANALISIS_RETENCION_DIAS,
   ANALISIS_TIMEOUT_MS,
-  ANALISIS_VENTANA_DIAS,
 } from "@/lib/conversation-analysis/config";
 import { agregarMapas, type Analizada } from "@/lib/conversation-analysis/agregar";
 import {
   InformeModelo,
   MapaConversacion,
   normalizarPropuestas,
+  payloadDePropuesta,
   type InformeModeloType,
   type MapaConversacionType,
 } from "@/lib/conversation-analysis/esquemas";
 import { elegirMuestra } from "@/lib/conversation-analysis/muestreo";
+import {
+  ANALISIS_TOPE_TOKENS_ENTRADA,
+  ANALISIS_TOPE_TOKENS_SALIDA,
+  estimarTokens,
+  OPCIONES_CHATS,
+  OPCIONES_MENSAJES,
+  PARAMETROS_DEFECTO,
+  parametrosDeCorrida,
+  VENTANA_MAX_DIAS,
+  VENTANA_MIN_DIAS,
+  type ParametrosAnalisis,
+} from "@/lib/conversation-analysis/parametros";
 import { promptInforme, promptMapa } from "@/lib/conversation-analysis/prompts";
-import { cargarConfigActual, cargarMensajes, listarCandidatas } from "./seleccion";
+import { fuenteBase, type FuenteChats, type TipoFuente } from "./fuentes";
+import { cargarConfigActual } from "./seleccion";
 
 /**
  * 049 — El análisis de conversaciones reales, en segundo plano e in-process (como el Laboratorio):
@@ -72,21 +84,46 @@ export async function limpiarCorridas(organizationId: string, ahora: Date = new 
     .where(scoped(r.organizationId, organizationId, eq(r.status, "running"), lt(r.startedAt, new Date(ahora.getTime() - RUN_STALE_MS))));
 }
 
+/**
+ * La muestra de una corrida: candidatas SIN las de números ignorados, y de ellas las elegidas con estos parámetros. La
+ * usan la estimación Y la corrida real, así que lo que se estima es lo que se corre (salvo la semilla del sorteo).
+ */
+async function armarMuestra(fuente: FuenteChats, ahora: Date, params: ParametrosAnalisis, semilla: string) {
+  const { candidatas, excluidasIgnoradas, detalle } = await fuente.listar(ahora, params);
+  const muestra = elegirMuestra(candidatas, { semilla, ahora, max: params.chats, estratos: params.estratos });
+  return { muestra, excluidasIgnoradas, detalle };
+}
+
 /** Lo que se va a analizar, sin llamar al modelo: la estimación que se muestra antes de confirmar. */
-export async function estimarAnalisis(organizationId: string, ahora: Date = new Date()) {
-  const candidatas = await listarCandidatas(organizationId, ahora);
-  const m = elegirMuestra(candidatas, { semilla: "estimacion", ahora });
+export async function estimarAnalisis(
+  organizationId: string,
+  ahora: Date = new Date(),
+  params: ParametrosAnalisis = PARAMETROS_DEFECTO,
+  fuente: FuenteChats = fuenteBase(organizationId)
+) {
+  const { muestra: m, excluidasIgnoradas, detalle } = await armarMuestra(fuente, ahora, params, "estimacion");
   const n = m.elegidas.length;
   return {
-    ventanaDias: ANALISIS_VENTANA_DIAS,
-    maxConversaciones: ANALISIS_MAX_CONVERSACIONES,
+    fuente: fuente.tipo,
+    ...(detalle ? { detalleFuente: detalle } : {}),
+    excluidasIgnoradas,
+    parametros: params,
+    opciones: {
+      chats: [...OPCIONES_CHATS],
+      mensajesPorChat: [...OPCIONES_MENSAJES],
+      ventanaDias: { min: VENTANA_MIN_DIAS, max: VENTANA_MAX_DIAS },
+    },
+    ventanaDias: params.ventanaDias,
+    maxConversaciones: params.chats,
+    mensajesPorChat: params.mensajesPorChat,
     minConversaciones: ANALISIS_MIN_CONVERSACIONES,
     disponibles: m.disponibles,
     seleccionadas: n,
     porEstrato: m.porEstrato,
     suficiente: n >= ANALISIS_MIN_CONVERSACIONES,
-    // Orden de magnitud, para que se sepa que no es gratis: ~2.500 tokens de entrada y ~700 de salida por conversación.
-    tokensEstimados: { entrada: n * 3000 + 3000, salida: n * ANALISIS_MAX_TOKENS_MAPA + ANALISIS_MAX_TOKENS_INFORME },
+    // Orden de magnitud, para que se sepa que no es gratis; nunca pasa de los topes de la corrida.
+    tokensEstimados: estimarTokens(n, params.mensajesPorChat),
+    topeTokens: { entrada: ANALISIS_TOPE_TOKENS_ENTRADA, salida: ANALISIS_TOPE_TOKENS_SALIDA },
   };
 }
 
@@ -94,7 +131,9 @@ export async function estimarAnalisis(organizationId: string, ahora: Date = new 
 export async function crearCorrida(
   organizationId: string,
   startedBy: string | null,
-  ahora: Date = new Date()
+  ahora: Date = new Date(),
+  params: ParametrosAnalisis = PARAMETROS_DEFECTO,
+  fuenteTipo: TipoFuente = "base"
 ): Promise<string> {
   const db = getDb();
   const r = schema.conversationAnalysisRun;
@@ -116,7 +155,7 @@ export async function crearCorrida(
       organizationId,
       status: "running",
       startedBy,
-      params: { ventanaDias: ANALISIS_VENTANA_DIAS, max: ANALISIS_MAX_CONVERSACIONES, semilla: id },
+      params: { ...params, fuente: fuenteTipo, semilla: id },
       startedAt: ahora,
       expiresAt: new Date(ahora.getTime() + ANALISIS_RETENCION_DIAS * 86_400_000),
     });
@@ -128,9 +167,14 @@ export async function crearCorrida(
 }
 
 /** Crea la corrida y la lanza en segundo plano. */
-export async function iniciarAnalisis(organizationId: string, startedBy: string | null): Promise<string> {
-  const id = await crearCorrida(organizationId, startedBy);
-  void ejecutarAnalisis(id, organizationId).catch((err) => console.error("[analisis] corrida falló:", err));
+export async function iniciarAnalisis(
+  organizationId: string,
+  startedBy: string | null,
+  params: ParametrosAnalisis = PARAMETROS_DEFECTO,
+  fuente: FuenteChats = fuenteBase(organizationId)
+): Promise<string> {
+  const id = await crearCorrida(organizationId, startedBy, new Date(), params, fuente.tipo);
+  void ejecutarAnalisis(id, organizationId, fuente).catch((err) => console.error("[analisis] corrida falló:", err));
   return id;
 }
 
@@ -143,13 +187,17 @@ async function fallar(runId: string, organizationId: string, codigo: string): Pr
 }
 
 /** Corre toda la corrida con tope de tiempo. Nunca lanza: un fallo deja la corrida en `failed` con un código. */
-export async function ejecutarAnalisis(runId: string, organizationId: string): Promise<void> {
+export async function ejecutarAnalisis(
+  runId: string,
+  organizationId: string,
+  fuente: FuenteChats = fuenteBase(organizationId)
+): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("timeout")), ANALISIS_TIMEOUT_MS);
   });
   try {
-    await Promise.race([correr(runId, organizationId), timeout]);
+    await Promise.race([correr(runId, organizationId, fuente), timeout]);
   } catch (err) {
     // Sin texto de chats en el log: solo qué pasó.
     console.error(`[analisis] ${runId}:`, err instanceof Error ? err.message : "error");
@@ -189,22 +237,27 @@ function informeLimpio(m: InformeModeloType | null) {
   };
 }
 
-async function correr(runId: string, organizationId: string): Promise<void> {
+async function correr(runId: string, organizationId: string, fuente: FuenteChats): Promise<void> {
   const db = getDb();
   const r = schema.conversationAnalysisRun;
   const vigente = and(eq(r.id, runId), eq(r.status, "running"));
   const ahora = new Date();
 
   // 1. Muestra (solo SQL).
-  const candidatas = await listarCandidatas(organizationId, ahora);
-  const muestra = elegirMuestra(candidatas, { semilla: runId, ahora });
+  // Los parámetros salen de la corrida guardada (los mismos que se estimaron); lo viejo o inválido cae a los defectos.
+  const [fila] = await db.select({ params: r.params }).from(r).where(scoped(r.organizationId, organizationId, eq(r.id, runId))).limit(1);
+  const params = parametrosDeCorrida(fila?.params);
+  // Una corrida de exportación solo se puede correr con SU fuente en memoria: nunca se cae a la base en silencio.
+  const tipoGuardado = (fila?.params as { fuente?: string } | null)?.fuente ?? "base";
+  if (tipoGuardado !== fuente.tipo) return fallar(runId, organizationId, "fuente_no_disponible");
+  const { muestra, excluidasIgnoradas, detalle } = await armarMuestra(fuente, ahora, params, runId);
   const disponibles = muestra.disponibles;
   await db
     .update(r)
     .set({
       candidates: Object.values(disponibles).reduce((a, b) => a + b, 0),
       selected: muestra.elegidas.length,
-      strata: { disponibles, porEstrato: muestra.porEstrato },
+      strata: { disponibles, porEstrato: muestra.porEstrato, excluidasIgnoradas, fuente: fuente.tipo, ...(detalle ? { detalleFuente: detalle } : {}) },
     })
     .where(scoped(r.organizationId, organizationId, vigente));
   if (muestra.elegidas.length < ANALISIS_MIN_CONVERSACIONES) return fallar(runId, organizationId, "pocas_conversaciones");
@@ -227,7 +280,7 @@ async function correr(runId: string, organizationId: string): Promise<void> {
     muestra.elegidas,
     ANALISIS_CONCURRENCIA,
     async (e) => {
-      const datos = await cargarMensajes(organizationId, e.id);
+      const datos = await fuente.cargar(e.id, params.mensajesPorChat);
       const hilo = datos ? compactarHilo(datos.mensajes, { nombres: datos.nombres }) : null;
       if (!hilo || hilo.mensajes < 2) {
         omitidas++;
@@ -283,7 +336,7 @@ async function correr(runId: string, organizationId: string): Promise<void> {
   tokensOut += informe.meta?.tokensOut ?? 0;
 
   const modelo = informe.ok ? informe.data : null;
-  const propuestas = modelo ? normalizarPropuestas(modelo.propuestas, analizadas.length) : [];
+  const propuestas = modelo ? normalizarPropuestas(modelo.propuestas, analizadas.length, { instrucciones: config.instrucciones }) : [];
   const reporte = { agregado, ...informeLimpio(modelo), redaccionFallida: !modelo };
 
   await db.transaction(async (tx) => {
@@ -311,7 +364,7 @@ async function correr(runId: string, organizationId: string): Promise<void> {
         title: p.titulo,
         reason: p.motivo,
         evidenceCount: p.conversaciones,
-        payload: p.tipo === "kb_qa" ? { pregunta: p.pregunta, respuesta: p.respuesta } : { texto: p.texto },
+        payload: payloadDePropuesta(p),
       }))
     );
   });

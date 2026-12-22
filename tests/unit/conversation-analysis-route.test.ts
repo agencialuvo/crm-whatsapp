@@ -33,8 +33,10 @@ const runner = vi.hoisted(() => {
 vi.mock("@/server/conversation-analysis/runner", () => runner);
 const q = vi.hoisted(() => ({ listarCorridas: vi.fn(), obtenerCorrida: vi.fn(), borrarCorrida: vi.fn() }));
 vi.mock("@/server/conversation-analysis/queries", () => q);
-const props = vi.hoisted(() => ({ decidirPropuesta: vi.fn() }));
+const props = vi.hoisted(() => ({ decidirPropuesta: vi.fn(), revertirPropuesta: vi.fn() }));
 vi.mock("@/server/conversation-analysis/propuestas", () => props);
+
+import { PARAMETROS_DEFECTO } from "@/lib/conversation-analysis/parametros";
 
 const json = (method: string, body?: unknown) =>
   new Request("https://x/api/analisis-conversaciones", {
@@ -53,6 +55,7 @@ beforeEach(() => {
   q.obtenerCorrida.mockReset();
   q.borrarCorrida.mockReset();
   props.decidirPropuesta.mockReset();
+  props.revertirPropuesta.mockReset();
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -66,7 +69,7 @@ describe("bandera y permisos", () => {
     const res = [
       await base.GET(),
       await base.POST(json("POST", { confirmar: true })),
-      await est.GET(),
+      await est.GET(json("GET")),
       await one.GET(json("GET"), ctx("x")),
       await one.DELETE(json("DELETE"), ctx("x")),
       await prop.POST(json("POST", { accion: "descartar" }), ctx("x")),
@@ -85,7 +88,7 @@ describe("bandera y permisos", () => {
     const res = [
       await base.GET(),
       await base.POST(json("POST", { confirmar: true })),
-      await est.GET(),
+      await est.GET(json("GET")),
       await one.GET(json("GET"), ctx("x")),
       await one.DELETE(json("DELETE"), ctx("x")),
       await prop.POST(json("POST", { accion: "aplicar" }), ctx("x")),
@@ -111,7 +114,8 @@ describe("POST /api/analisis-conversaciones", () => {
     const res = await POST(json("POST", { confirmar: true, organizationId: "org_b" }));
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ id: "can_1" });
-    expect(runner.iniciarAnalisis).toHaveBeenCalledWith("org_a", "usr_1");
+    // Sin `parametros`, los valores por defecto.
+    expect(runner.iniciarAnalisis).toHaveBeenCalledWith("org_a", "usr_1", PARAMETROS_DEFECTO);
   });
 
   it("errores del motor con su código: sin IA 409, en curso 409, límite diario 429", async () => {
@@ -169,6 +173,96 @@ describe("GET/DELETE [id] y propuestas", () => {
     for (const [error, status] of casos) {
       props.decidirPropuesta.mockResolvedValueOnce({ ok: false, error, detalle: "d" });
       expect((await POST(json("POST", { accion: "aplicar" }), ctx("cap_1"))).status).toBe(status);
+    }
+  });
+});
+
+describe("parámetros del análisis (Paso 2)", () => {
+  const estUrl = (qs: string) => new Request(`https://x/api/analisis-conversaciones/estimacion${qs}`);
+
+  it("POST con parámetros válidos: se pasan al motor completos (lo omitido toma el defecto)", async () => {
+    const { POST } = await import("@/app/api/analisis-conversaciones/route");
+    const res = await POST(json("POST", { confirmar: true, parametros: { chats: 20, mensajesPorChat: 50, estratos: ["cita", "larga"] } }));
+    expect(res.status).toBe(202);
+    expect(runner.iniciarAnalisis).toHaveBeenCalledWith("org_a", "usr_1", {
+      chats: 20,
+      mensajesPorChat: 50,
+      ventanaDias: 90,
+      estratos: ["cita", "larga"],
+    });
+  });
+
+  it("POST con parámetros fuera de opciones o de rango: 422 y no se lanza nada", async () => {
+    const { POST } = await import("@/app/api/analisis-conversaciones/route");
+    const malos = [
+      { chats: 60 },
+      { chats: 12 },
+      { mensajesPorChat: 200 },
+      { mensajesPorChat: 0 },
+      { ventanaDias: 10 },
+      { ventanaDias: 400 },
+      { estratos: [] },
+      { estratos: ["x"] },
+      { otra: 1 },
+      "chats=20",
+    ];
+    for (const parametros of malos) {
+      const res = await POST(json("POST", { confirmar: true, parametros }));
+      expect(res.status, JSON.stringify(parametros)).toBe(422);
+      expect((await res.json()).error.code).toBe("parametros_invalidos");
+    }
+    expect(runner.iniciarAnalisis).not.toHaveBeenCalled();
+  });
+
+  it("GET estimación: sin query usa los defectos; con query, los mismos parámetros validados", async () => {
+    const { GET } = await import("@/app/api/analisis-conversaciones/estimacion/route");
+    expect((await GET(estUrl(""))).status).toBe(200);
+    expect(runner.estimarAnalisis).toHaveBeenLastCalledWith("org_a", expect.any(Date), PARAMETROS_DEFECTO);
+    await GET(estUrl("?chats=15&mensajesPorChat=30&ventanaDias=30&estratos=traspaso,abandono"));
+    expect(runner.estimarAnalisis).toHaveBeenLastCalledWith("org_a", expect.any(Date), {
+      chats: 15,
+      mensajesPorChat: 30,
+      ventanaDias: 30,
+      estratos: ["traspaso", "abandono"],
+    });
+  });
+
+  it("GET estimación fuera de opciones o de rango: 422", async () => {
+    const { GET } = await import("@/app/api/analisis-conversaciones/estimacion/route");
+    runner.estimarAnalisis.mockClear();
+    for (const qs of ["?chats=51", "?chats=7", "?chats=", "?mensajesPorChat=121", "?ventanaDias=29", "?ventanaDias=181", "?estratos=", "?estratos=x", "?otra=1"]) {
+      const res = await GET(estUrl(qs));
+      expect(res.status, qs).toBe(422);
+      expect((await res.json()).error.code).toBe("parametros_invalidos");
+    }
+    expect(runner.estimarAnalisis).not.toHaveBeenCalled();
+  });
+});
+
+describe("versiones y reversión (Paso 4)", () => {
+  it("decidir acepta un texto de hasta 6000 caracteres (instrucciones) y no más", async () => {
+    const { POST } = await import("@/app/api/analisis-conversaciones/propuestas/[id]/route");
+    props.decidirPropuesta.mockResolvedValueOnce({ ok: true, estado: "applied" });
+    expect((await POST(json("POST", { accion: "aplicar", texto: "x".repeat(6000) }), ctx("cap_1"))).status).toBe(200);
+    expect((await POST(json("POST", { accion: "aplicar", texto: "x".repeat(6001) }), ctx("cap_1"))).status).toBe(422);
+  });
+
+  it("revertir: solo dueño/administrador, apagada sin bandera y cada error con su código", async () => {
+    const { POST } = await import("@/app/api/analisis-conversaciones/propuestas/[id]/revertir/route");
+    session.role = "agent";
+    expect((await POST(json("POST"), ctx("cap_1"))).status).toBe(403);
+    session.role = "owner";
+    vi.stubEnv("ANALISIS_CONVERSACIONES", "");
+    expect((await POST(json("POST"), ctx("cap_1"))).status).toBe(404);
+    vi.stubEnv("ANALISIS_CONVERSACIONES", "on");
+    expect(props.revertirPropuesta).not.toHaveBeenCalled();
+
+    props.revertirPropuesta.mockResolvedValueOnce({ ok: true, estado: "reverted" });
+    expect((await POST(json("POST"), ctx("cap_1"))).status).toBe(200);
+    expect(props.revertirPropuesta).toHaveBeenCalledWith("org_a", "usr_1", "cap_1");
+    for (const [error, status] of [["not_found", 404], ["cambio_posterior", 409], ["no_revertible", 409], ["sin_perfil", 404]] as const) {
+      props.revertirPropuesta.mockResolvedValueOnce({ ok: false, error, detalle: "d" });
+      expect((await POST(json("POST"), ctx("cap_1"))).status).toBe(status);
     }
   });
 });

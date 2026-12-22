@@ -78,9 +78,11 @@ const vacio = (): Record<Estrato, number> => ({ cita: 0, traspaso: 0, abandono: 
 
 export function elegirMuestra(
   candidatas: Candidata[],
-  opts: { semilla: string; ahora: Date; max?: number }
+  opts: { semilla: string; ahora: Date; max?: number; estratos?: readonly Estrato[] }
 ): ResultadoMuestreo {
-  const max = Math.max(0, opts.max ?? ANALISIS_MAX_CONVERSACIONES);
+  // El tope duro manda sobre lo que se pida. `estratos`: de cuáles se TOMA (`disponibles` los cuenta todos).
+  const max = Math.min(ANALISIS_MAX_CONVERSACIONES, Math.max(0, opts.max ?? ANALISIS_MAX_CONVERSACIONES));
+  const permitidos = new Set<Estrato>(opts.estratos ?? ESTRATOS);
   const cubos = new Map<Estrato, { id: string; k: number }[]>(ESTRATOS.map((e) => [e, []]));
   const disponibles = vacio();
   for (const c of candidatas) {
@@ -99,7 +101,7 @@ export function elegirMuestra(
     let avanzo = false;
     for (const e of ESTRATOS) {
       if (restante === 0) break;
-      if (tomadas[e] < cubos.get(e)!.length) {
+      if (permitidos.has(e) && tomadas[e] < cubos.get(e)!.length) {
         tomadas[e]++;
         restante--;
         avanzo = true;
