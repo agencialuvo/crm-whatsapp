@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Heart, Mail, MapPin, MessageCircle, Navigation, Phone, Search, Share2, Star, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Mail, MapPin, MessageCircle, Navigation, Phone, Search, Share2, Star, X } from "lucide-react";
 import { BookingDialog, bookingTarget, type BookingTarget } from "@/components/negocio-publico/booking-dialog";
 import { iconForOption } from "@/components/negocio-publico/page-icons";
 import { SocialIcon } from "@/components/settings/social-links-editor";
@@ -288,26 +288,17 @@ function HoursBlock({ rows }: { rows: { day: string; text: string }[] }) {
   );
 }
 
-const savedKey = (slug: string) => `vocero:negocio-guardado:${slug}`;
-
 /**
- * Compartir (el menú nativo si existe; si no, copia el enlace) y Guardar. Guardar es un favorito de ESTE navegador
- * (almacenamiento local): no pide cuenta y, si el navegador no lo permite, solo se avisa sin romper nada.
+ * Compartir: el menú nativo si existe; si no, copia el enlace.
  */
-function QuickActions({ slug, name, tagline, compact = false }: { slug: string; name: string; tagline: string | null; compact?: boolean }) {
+function QuickActions({ name, tagline, compact = false }: { name: string; tagline: string | null; compact?: boolean }) {
   const [notice, setNotice] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    try {
-      setSaved(window.localStorage.getItem(savedKey(slug)) === "1");
-    } catch {
-      /* sin almacenamiento: el botón sigue funcionando en memoria */
-    }
     return () => {
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [slug]);
+  }, []);
   const say = (text: string) => {
     setNotice(text);
     if (timer.current) clearTimeout(timer.current);
@@ -328,17 +319,6 @@ function QuickActions({ slug, name, tagline, compact = false }: { slug: string; 
       say("No se pudo copiar el enlace");
     }
   }
-  function toggleSaved() {
-    const next = !saved;
-    setSaved(next);
-    try {
-      if (next) window.localStorage.setItem(savedKey(slug), "1");
-      else window.localStorage.removeItem(savedKey(slug));
-      say(next ? "Guardado en este dispositivo" : "Quitado de guardados");
-    } catch {
-      say(next ? "Guardado solo mientras esta página esté abierta" : "Quitado de guardados");
-    }
-  }
   const btn = "inline-flex h-9 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
   if (compact) {
     // Barra al hacer scroll: solo los iconos, sin recuadro (como la referencia).
@@ -348,9 +328,6 @@ function QuickActions({ slug, name, tagline, compact = false }: { slug: string; 
         <button type="button" onClick={() => void share()} aria-label="Compartir" title="Compartir" className={ico}>
           <Share2 className="h-6 w-6" aria-hidden />
         </button>
-        <button type="button" onClick={toggleSaved} aria-pressed={saved} aria-label={saved ? "Quitar de guardados" : "Guardar"} title={saved ? "Guardado" : "Guardar"} className={ico}>
-          <Heart className={cn("h-6 w-6", saved && "fill-current text-danger-text")} aria-hidden />
-        </button>
         <span role="status" aria-live="polite" className="sr-only">{notice}</span>
       </div>
     );
@@ -359,9 +336,6 @@ function QuickActions({ slug, name, tagline, compact = false }: { slug: string; 
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" onClick={() => void share()} className={btn}>
         <Share2 className="h-4 w-4" aria-hidden /> Compartir
-      </button>
-      <button type="button" onClick={toggleSaved} aria-pressed={saved} className={btn}>
-        <Heart className={cn("h-4 w-4", saved && "fill-current text-danger-text")} aria-hidden /> {saved ? "Guardado" : "Guardar"}
       </button>
       <span role="status" aria-live="polite" className="inline-flex items-center gap-1 text-xs text-text-3">
         {notice && (<><Check className="h-3.5 w-3.5" aria-hidden />{notice}</>)}
@@ -426,7 +400,7 @@ export function BusinessPageView({ page }: { page: PublicBusinessPage }) {
               {(page.addressText || page.tagline) && <p className="truncate text-sm text-text-3">{show.location && page.addressText ? page.addressText : page.tagline}</p>}
             </div>
             <div className="hidden shrink-0 sm:block">
-              <QuickActions compact slug={page.slug} name={page.name} tagline={page.tagline} />
+              <QuickActions compact name={page.name} tagline={page.tagline} />
             </div>
             {mainAction && (
               <a
@@ -481,7 +455,7 @@ export function BusinessPageView({ page }: { page: PublicBusinessPage }) {
                   </span>
                 </a>
               )}
-              <QuickActions slug={page.slug} name={page.name} tagline={page.tagline} />
+              <QuickActions name={page.name} tagline={page.tagline} />
             </div>
           </header>
 

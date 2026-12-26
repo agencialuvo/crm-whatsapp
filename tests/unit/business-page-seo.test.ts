@@ -7,6 +7,7 @@ import {
   lengthTone,
   mergeSeo,
   normalizeSeo,
+  polishSuggestion,
   resolveSeo,
   seoPatchSchema,
   shortText,
@@ -83,5 +84,32 @@ describe("SEO de la Página de negocio", () => {
     const out = jsonLdScript({ name: "</script><script>alert(1)</script>" });
     expect(out).not.toContain("</script>");
     expect(JSON.parse(out).name).toBe("</script><script>alert(1)</script>");
+  });
+});
+
+describe("SEO avanzado", () => {
+  it("JSON-LD suma reseñas reales, identidad, reserva e imágenes, y nada sin datos", () => {
+    const seo = resolveSeo(normalizeSeo({ summary: "Barbería en Comas." }), base, "https://lia.test/a.png");
+    const full = buildJsonLd({ name: "Rey", url: "https://lia.test/negocio/rey", seo, address: null, phone: null, sameAs: [], services: [], reviews: { average: 4.8, count: 12 }, logo: "https://lia.test/l.png", images: ["https://lia.test/a.png", "https://lia.test/b.png"], email: "a@b.pe", bookingUrl: "https://lia.test/negocio/rey" });
+    expect(full["@id"]).toBe("https://lia.test/negocio/rey#negocio");
+    expect(full.aggregateRating).toMatchObject({ ratingValue: 4.8, reviewCount: 12 });
+    expect(full.image).toEqual(["https://lia.test/a.png", "https://lia.test/b.png"]);
+    expect(JSON.stringify(full.potentialAction)).toContain("ReserveAction");
+    const bare = buildJsonLd({ name: "Rey", url: null, seo: { ...seo, image: null }, address: null, phone: null, sameAs: [], services: [], reviews: { average: 0, count: 0 } });
+    expect(bare).not.toHaveProperty("aggregateRating");
+    expect(bare).not.toHaveProperty("potentialAction");
+    expect(bare).not.toHaveProperty("@id");
+  });
+
+  it("pule la sugerencia: marca al final, sin el nombre en las palabras clave y sin gritos", () => {
+    const out = polishSuggestion(
+      { title: "Limpieza facial en Comas", description: "RESERVA TU CITA AHORA MISMO EN LA MEJOR BARBERÍA!!!", summary: "Rey es una barbería.", keywords: ["Barbería Rey", "corte en Comas", "Corte en comas", "ab"] },
+      "Barbería Rey"
+    );
+    expect(out.title).toBe("Limpieza facial en Comas | Barbería Rey");
+    expect(out.description).not.toContain("!!!");
+    expect(out.description).not.toBe(out.description.toUpperCase());
+    expect(out.keywords).toEqual(["corte en Comas"]);
+    expect(polishSuggestion({ title: "Barbería Rey en Comas", description: "d", summary: "s", keywords: [] }, "Barbería Rey").title).toBe("Barbería Rey en Comas");
   });
 });

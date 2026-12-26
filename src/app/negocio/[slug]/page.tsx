@@ -34,7 +34,9 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     title: seo.title,
     description: seo.description ?? undefined,
     keywords: seo.keywords.length ? seo.keywords : undefined,
-    ...(url ? { alternates: { canonical: url } } : {}),
+    // Vista previa grande en buscadores y sin tope de fragmento: más espacio en los resultados.
+    robots: { index: true, follow: true, googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1, "max-video-preview": -1 } },
+    ...(url ? { alternates: { canonical: url, languages: { "es-PE": url, "x-default": url } } } : {}),
     openGraph: {
       type: "website",
       title: seo.title,
@@ -69,6 +71,11 @@ export default async function NegocioPage({ params }: { params: Promise<{ slug: 
     address: page.addressText,
     phone: page.contact.phone,
     sameAs: page.contact.socials.map((s) => s.url),
+    reviews: page.reviews ? { average: page.reviews.average, count: page.reviews.count } : null,
+    logo: absoluteUrl(base, page.logoUrl),
+    images: page.gallery.map((g) => absoluteUrl(base, g)).filter((u): u is string => !!u),
+    email: page.contact.email,
+    bookingUrl: absoluteUrl(base, `/negocio/${page.slug}`),
     services: page.services.map((s) => ({ name: s.name, description: s.description })),
   });
   return (

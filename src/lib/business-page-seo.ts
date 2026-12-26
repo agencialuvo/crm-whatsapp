@@ -136,6 +136,14 @@ export type JsonLdInput = {
   phone: string | null;
   sameAs: string[];
   services: { name: string; description: string | null }[];
+  /** Reseñas REALES (nunca inventadas): habilitan `aggregateRating`. */
+  reviews?: { average: number; count: number } | null;
+  logo?: string | null;
+  /** Más fotos reales del negocio (absolutas): Google prefiere varias proporciones. */
+  images?: string[];
+  email?: string | null;
+  /** Dirección absoluta donde se reserva en línea: habilita `ReserveAction`. */
+  bookingUrl?: string | null;
 };
 
 /**
@@ -143,12 +151,26 @@ export type JsonLdInput = {
  * hay `aggregateRating`. El resumen para IA va como `description`.
  */
 export function buildJsonLd(i: JsonLdInput): Record<string, unknown> {
-  const ld: Record<string, unknown> = { "@context": "https://schema.org", "@type": "LocalBusiness", name: i.name };
+  const ld: Record<string, unknown> = { "@context": "https://schema.org", "@type": "LocalBusiness", name: i.name, inLanguage: "es" };
   const description = i.seo.summary ?? i.seo.description;
   if (description) ld.description = description;
-  if (i.url) ld.url = i.url;
-  if (i.seo.image) ld.image = i.seo.image;
+  if (i.url) {
+    ld.url = i.url;
+    // Identidad estable de la entidad: otras marcas de datos (y las IA) pueden referirse a ella.
+    ld["@id"] = `${i.url}#negocio`;
+  }
+  const images = [...new Set([i.seo.image, ...(i.images ?? [])].filter((u): u is string => !!u))].slice(0, 6);
+  if (images.length === 1) ld.image = images[0];
+  else if (images.length > 1) ld.image = images;
+  if (i.logo) ld.logo = i.logo;
   if (i.phone) ld.telephone = i.phone;
+  if (i.email) ld.email = i.email;
+  if (i.reviews && i.reviews.count > 0 && i.reviews.average >= 1 && i.reviews.average <= 5) {
+    ld.aggregateRating = { "@type": "AggregateRating", ratingValue: i.reviews.average, reviewCount: i.reviews.count, bestRating: 5, worstRating: 1 };
+  }
+  if (i.bookingUrl) {
+    ld.potentialAction = { "@type": "ReserveAction", target: { "@type": "EntryPoint", urlTemplate: i.bookingUrl, actionPlatform: ["http://schema.org/DesktopWebPlatform", "http://schema.org/MobileWebPlatform"] }, result: { "@type": "Reservation", name: "Reserva de cita" } };
+  }
   if (i.address) ld.address = { "@type": "PostalAddress", streetAddress: i.address };
   if (i.seo.keywords.length) ld.keywords = i.seo.keywords.join(", ");
   if (i.sameAs.length) ld.sameAs = i.sameAs;
@@ -168,3 +190,41 @@ export function buildJsonLd(i: JsonLdInput): Record<string, unknown> {
 /** JSON para incrustar en `<script type="application/ld+json">`: nunca puede cerrar la etiqueta. */
 export const jsonLdScript = (ld: Record<string, unknown>): string =>
   JSON.stringify(ld).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+
+/* ------------------- pulido de la sugerencia de la IA (determinista) ------------------- */
+
+/** Largo que Google muestra completo en el título (~60); el límite duro de guardado sigue siendo `SEO_LIMITS.title`. */
+const TITLE_IDEAL = 60;
+
+const fold = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/**
+ * Reglas SEO que NO se dejan al modelo: el título lleva el nombre de la marca (al final si no estaba, para que lo
+ * principal vaya primero), la descripción no queda sin cierre ni en mayúsculas gritadas y las palabras clave no repiten
+ * el nombre del negocio ni son una sola palabra genérica repetida en las demás.
+ */
+export function polishSuggestion(
+  s: { title: string; description: string; summary: string; keywords: string[] },
+  businessName: string
+): { title: string; description: string; summary: string; keywords: string[] } {
+  const name = businessName.replace(/\s+/g, " ").trim();
+  let title = s.title.replace(/\s+/g, " ").trim();
+  if (name && !fold(title).includes(fold(name))) {
+    const suffix = ` | ${name}`;
+    title = title.length + suffix.length <= TITLE_IDEAL ? `${title}${suffix}` : `${shortText(title, Math.max(20, TITLE_IDEAL - suffix.length))}${suffix}`;
+  }
+  // «Ofrecemos… ¡¡¡LLAME YA!!!» no ayuda ni a la persona ni al buscador.
+  const calm = (t: string) => (t.length > 20 && t === t.toUpperCase() ? t.charAt(0) + t.slice(1).toLowerCase() : t).replace(/([!?¡¿])\1+/g, "$1");
+  const brand = fold(name);
+  const keywords = dedupeKeywords(
+    s.keywords
+      .map((k) => k.replace(/^[-•\s]+/, "").trim())
+      .filter((k) => k.length >= 3 && fold(k) !== brand)
+  );
+  return {
+    title: shortText(title, SEO_LIMITS.title),
+    description: shortText(calm(s.description.replace(/\s+/g, " ").trim()), SEO_LIMITS.description),
+    summary: shortText(calm(s.summary.replace(/\s+/g, " ").trim()), SEO_LIMITS.summary),
+    keywords,
+  };
+}
