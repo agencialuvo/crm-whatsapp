@@ -58,18 +58,18 @@ describe("Artefactos — menú lateral", () => {
   const hrefs = (role: string | null, agenda: boolean) =>
     appNavGroups({ agenda, salon: true, role, automations: false }).flatMap((g) => g.items.map((i) => i.href));
 
-  it("existe en el catálogo, en «Trabajo», con icono válido y el módulo de la agenda", () => {
+  it("existe en el catálogo, en «Agente y herramientas», con icono válido y el módulo de la agenda", () => {
     const e = NAV_ITEM_CATALOG.artefactos;
     expect(e.href).toBe("/artefactos");
     expect(e.module).toBe("agenda");
-    expect(NAV_ITEM_GROUP.artefactos).toBe("trabajo");
+    expect(NAV_ITEM_GROUP.artefactos).toBe("agente");
     expect(ICON_KEYS).toContain(e.iconKey);
   });
 
-  it("lo ve quien administra, justo después de Citas, y solo con la agenda de la instancia", () => {
+  it("lo ve quien administra, en «Agente y herramientas», y solo con la agenda de la instancia", () => {
     const owner = hrefs("owner", true);
     expect(owner).toContain("/artefactos");
-    expect(owner.indexOf("/artefactos")).toBe(owner.indexOf("/citas") + 1);
+    expect(owner.indexOf("/artefactos")).toBeGreaterThan(owner.indexOf("/medios"));
     expect(hrefs("admin", true)).toContain("/artefactos");
     expect(hrefs("owner", false)).not.toContain("/artefactos");
   });

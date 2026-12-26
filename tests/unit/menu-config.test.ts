@@ -163,12 +163,12 @@ describe("applyMenuConfig", () => {
 
   it("ocultar un bloque oculta todas sus entradas; uno sin entradas visibles desaparece solo", () => {
     const sinTrabajo = applyMenuConfig(base(), cfg([{ key: "trabajo", hidden: true, items: [] }]));
-    expect(sinTrabajo.map((g) => g.key)).toEqual(["gestion", "sistema"]);
+    expect(sinTrabajo.map((g) => g.key)).toEqual(["gestion", "agente", "sistema"]);
     const todoOculto = applyMenuConfig(
       base(),
       cfg([{ key: "gestion", items: ["servicios", "equipo", "gastos", "contactos", "medios"].map((key) => ({ key: key as never, hidden: true })) }])
     );
-    expect(todoOculto.map((g) => g.key)).toEqual(["trabajo", "sistema"]);
+    expect(todoOculto.map((g) => g.key)).toEqual(["trabajo", "agente", "sistema"]);
   });
 
   it("renombrar y cambiar el icono clona solo esa entrada; el resto conserva su identidad", () => {
@@ -190,9 +190,9 @@ describe("applyMenuConfig", () => {
         { key: "trabajo", items: [{ key: "servicios" }, { key: "panel" }] },
       ])
     );
-    expect(out.map((g) => g.key)).toEqual(["gestion", "trabajo", "sistema"]);
+    expect(out.map((g) => g.key)).toEqual(["gestion", "trabajo", "agente", "sistema"]);
     expect(out[0]!.items.map((i) => i.key)).toEqual(["medios", "contactos", "equipo", "gastos"]);
-    expect(out[1]!.items.map((i) => i.key)).toEqual(["servicios", "panel", "caja", "citas", "artefactos", "clientes"]);
+    expect(out[1]!.items.map((i) => i.key)).toEqual(["servicios", "panel", "caja", "citas", "clientes"]);
   });
 
   it("renombra el título de un bloque, y el bloque de abajo siempre queda abajo", () => {
@@ -204,7 +204,7 @@ describe("applyMenuConfig", () => {
 
   it("una entrada del código que la configuración no conoce aparece en su bloque de siempre", () => {
     const out = applyMenuConfig(base(), cfg([{ key: "trabajo", items: [{ key: "panel" }] }]));
-    expect(out.find((g) => g.key === "trabajo")!.items.map((i) => i.key)).toEqual(["panel", "caja", "citas", "artefactos", "clientes"]);
+    expect(out.find((g) => g.key === "trabajo")!.items.map((i) => i.key)).toEqual(["panel", "caja", "citas", "clientes"]);
   });
 
   it("lo que una configuración sucia pide y el menú base no trae, se ignora", () => {
@@ -349,6 +349,7 @@ describe("destino inicial coherente con el menú efectivo", () => {
     const todo = cfg([
       { key: "trabajo", hidden: true, items: [] },
       { key: "gestion", hidden: true, items: [] },
+      { key: "agente", hidden: true, items: [] },
     ]);
     expect(salonHomePath({ agenda: true, role: "owner", menu: todo })).toBe("/notificaciones");
     const sinNotif = cfg([...todo.groups, { key: "sistema", items: [{ key: "notificaciones", hidden: true }, { key: "ajustes" }] }]);

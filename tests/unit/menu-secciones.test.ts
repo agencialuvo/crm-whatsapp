@@ -137,7 +137,7 @@ describe("resolveMenu / applyMenuConfig con secciones propias", () => {
 
   it("lo que la configuración no menciona queda en su sección de siempre", () => {
     const out = resolveMenu(base(), conPropia);
-    expect(out.find((g) => g.key === "trabajo")!.items.map((r) => r.item.key)).toEqual(["panel", "citas", "artefactos", "clientes"]);
+    expect(out.find((g) => g.key === "trabajo")!.items.map((r) => r.item.key)).toEqual(["panel", "citas", "clientes"]);
     expect(out.find((g) => g.key === "gestion")!.items.map((r) => r.item.key)).not.toContain("servicios");
   });
 

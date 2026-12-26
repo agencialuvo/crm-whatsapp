@@ -109,7 +109,7 @@ function navItem(key: NavItemKey): NavItem {
 export const NAV_GROUP_TITLES: Record<NavGroupKey, string | undefined> = {
   trabajo: "Trabajo",
   gestion: "Gestión y equipo",
-  agente: "Agente",
+  agente: "Agente y herramientas",
   resultados: "Métricas",
   sistema: SYSTEM_TITLE,
 };
@@ -165,8 +165,6 @@ export function appNavGroups({
     ...(NAV_V2 ? [navItem("bandeja"), navItem("pipeline")] : []),
     ...(salonManager ? [navItem("caja")] : []),
     ...(agenda ? [navItem("citas")] : []),
-    // Los artefactos se crean y administran: solo dueño o administrador, y solo con la agenda de la instancia.
-    ...(agenda && canConfigure(role) ? [navItem("artefactos")] : []),
     ...(salonManager ? [navItem("clientes")] : []),
   ];
   const gestion: NavItem[] = [
@@ -176,12 +174,19 @@ export function appNavGroups({
     // Configura mensajes automáticos a clientes: solo dueño o administrador, y solo con la bandera.
     ...(automations && canConfigure(role) ? [navItem("automatizaciones")] : []),
   ];
+  // «Agente y herramientas»: lo que el negocio comparte con sus clientes (Artefactos: se crean y administran, solo dueño o
+  // administrador y con la agenda de la instancia) y, con la v2.0, el Agente y el Laboratorio.
+  const herramientas: NavItem[] = [
+    ...(agenda && canConfigure(role) ? [navItem("artefactos")] : []),
+    ...(NAV_V2 ? [navItem("agente"), navItem("laboratorio")] : []),
+  ];
   const sistema: NavItem[] = [navItem("notificaciones"), navItem("ajustes")];
   // Sin entradas, un grupo no se pinta (un miembro del equipo sin agenda no tiene «Trabajo»).
   const groups: NavGroup[] = (
     [
       { key: "trabajo", title: NAV_GROUP_TITLES.trabajo, items: trabajo },
       { key: "gestion", title: NAV_GROUP_TITLES.gestion, items: gestion },
+      { key: "agente", title: NAV_GROUP_TITLES.agente, items: herramientas },
     ] satisfies NavGroup[]
   ).filter((g) => g.items.length > 0);
   if (!NAV_V2) {
@@ -189,8 +194,6 @@ export function appNavGroups({
   }
 
   // La guía de inicio ya no va en el menú: es un botón dentro del Laboratorio (`/guia-de-inicio` sigue activa).
-  const agente: NavItem[] = [navItem("agente"), navItem("laboratorio")];
-  groups.push({ key: "agente", title: NAV_GROUP_TITLES.agente, items: agente });
   // 019 — Se mide al final: primero se atiende y se organiza.
   groups.push({ key: "resultados", title: NAV_GROUP_TITLES.resultados, items: [navItem("resultados")] });
   return markLocked([...groups, { key: "sistema", title: SYSTEM_TITLE, items: sistema, bottom: true }], activeModules);

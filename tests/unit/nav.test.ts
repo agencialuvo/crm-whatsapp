@@ -30,15 +30,16 @@ describe("barra lateral agrupada (v1.0)", () => {
     expect(labels(groups)).toEqual([["Citas"], ["Contactos", "Medios"], ["Notificaciones", "Ajustes"]]);
   });
 
-  it("dueño con SALON: Trabajo, Gestión y equipo y Sistema, en el orden pedido", () => {
+  it("dueño con SALON: Trabajo, Gestión y equipo, Agente y herramientas y Sistema, en el orden pedido", () => {
     const groups = appNavGroups({ salon: true, agenda: true, role: "owner" });
-    expect(groups.map((g) => g.title)).toEqual(["Trabajo", "Gestión y equipo", "Sistema"]);
+    expect(groups.map((g) => g.title)).toEqual(["Trabajo", "Gestión y equipo", "Agente y herramientas", "Sistema"]);
     expect(labels(groups)).toEqual([
-      ["Panel", "Caja", "Citas", "Artefactos", "Clientes"],
+      ["Panel", "Caja", "Citas", "Clientes"],
       ["Servicios", "Equipo", "Gastos", "Contactos", "Medios"],
+      ["Artefactos"],
       ["Notificaciones", "Ajustes"],
     ]);
-    expect(groups.map((g) => g.bottom ?? false)).toEqual([false, false, true]);
+    expect(groups.map((g) => g.bottom ?? false)).toEqual([false, false, false, true]);
   });
 
   it("la v1.0 oculta Bandeja, Pipeline y todo el bloque Agente; las rutas siguen existiendo", () => {

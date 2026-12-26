@@ -52,7 +52,7 @@ export const NAV_ITEM_GROUP: Record<NavItemKey, NavGroupKey> = {
   pipeline: "trabajo",
   caja: "trabajo",
   citas: "trabajo",
-  artefactos: "trabajo",
+  artefactos: "agente",
   clientes: "trabajo",
   servicios: "gestion",
   equipo: "gestion",
