@@ -28,6 +28,13 @@ import { resolveAccentSet, type Branding } from "./branding";
  */
 export const FAVICON_ASSET = "favicon";
 
+/**
+ * El LOGO del negocio (barra lateral, inicio de sesión, vitrina) es otro archivo distinto del icono de la pestaña.
+ * Mismo almacén y mismas reglas de formato; el tope es mayor porque un logo no es un icono de 64 px.
+ */
+export const LOGO_ASSET = "logo";
+export const MAX_LOGO_BYTES = 1024 * 1024;
+
 /** Lo que el navegador acepta como icono y nosotros sabemos verificar. */
 export const FAVICON_MIMES = [
   "image/png",
@@ -160,4 +167,9 @@ export function faviconHref(
   branding: Pick<Branding, "name" | "accent" | "favicon">
 ): string {
   return `/api/branding/favicon?v=${faviconCacheKey(branding)}`;
+}
+
+/** URL versionada del logo propio (cambia con cada subida, para que el navegador suelte el anterior). */
+export function logoHref(logo: { version: number }): string {
+  return `/api/branding/logo?v=l${logo.version}`;
 }

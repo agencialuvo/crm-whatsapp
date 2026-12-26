@@ -524,11 +524,14 @@ type FiltroGaleria = "todo" | "image" | "video";
 export function GalleryPickerDialog({
   excludeIds,
   maxSelect,
+  soloImagenes = false,
   onPick,
   onClose,
 }: {
   /** Los que ya están en la galería: se muestran marcados y no se pueden volver a agregar. */
   excludeIds: readonly string[];
+  /** Solo imágenes (la galería de la Página de negocio): sin videos ni filtro por tipo. */
+  soloImagenes?: boolean;
   /** Cuántos caben todavía. */
   maxSelect: number;
   onPick: (medios: MedioDto[]) => void;
@@ -538,7 +541,7 @@ export function GalleryPickerDialog({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [query, setQuery] = useState("");
-  const [filtro, setFiltro] = useState<FiltroGaleria>("todo");
+  const [filtro, setFiltro] = useState<FiltroGaleria>(soloImagenes ? "image" : "todo");
   const inputRef = useRef<HTMLInputElement>(null);
   const yaEsta = new Set(excludeIds);
 
@@ -583,7 +586,11 @@ export function GalleryPickerDialog({
   return (
     <Modal
       title="Agregar a la galería"
-      description={`Elige hasta ${maxSelect} ${maxSelect === 1 ? "archivo" : "archivos"} (imágenes o videos) de tu biblioteca.`}
+      description={
+        soloImagenes
+          ? `Elige hasta ${maxSelect} ${maxSelect === 1 ? "imagen" : "imágenes"} de tu biblioteca o sube varias a la vez.`
+          : `Elige hasta ${maxSelect} ${maxSelect === 1 ? "archivo" : "archivos"} (imágenes o videos) de tu biblioteca.`
+      }
       onClose={onClose}
       busy={subiendo}
       size="lg"
@@ -591,7 +598,7 @@ export function GalleryPickerDialog({
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" size="sm" onClick={() => inputRef.current?.click()} disabled={subiendo}>
           <Upload className="h-4 w-4" aria-hidden />
-          Subir imagen nueva
+          Subir imágenes nuevas
         </Button>
         <input
           ref={inputRef}
@@ -607,6 +614,7 @@ export function GalleryPickerDialog({
             void subir(archivos);
           }}
         />
+        {!soloImagenes && (
         <p className="text-xs text-text-3">
           ¿Un video?{" "}
           <a href="/medios" target="_blank" rel="noreferrer" className="font-medium text-brand underline-offset-2 hover:underline">
@@ -614,11 +622,12 @@ export function GalleryPickerDialog({
           </a>
           , que lo optimiza para WhatsApp, y vuelve aquí.
         </p>
+        )}
       </div>
       <EnviosList envios={envios} onDismiss={descartar} className="mb-3" />
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <div role="radiogroup" aria-label="Tipo de archivo" className="flex rounded-md border p-0.5">
+        <div role="radiogroup" aria-label="Tipo de archivo" className={cn("flex rounded-md border p-0.5", soloImagenes && "hidden")}>
           {(
             [
               ["todo", "Todo"],

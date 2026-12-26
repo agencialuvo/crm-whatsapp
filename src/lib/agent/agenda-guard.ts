@@ -10,7 +10,7 @@ export const MAX_REPROGRAMACIONES_AGENTE = 2;
 export type CitaDelContacto = {
   id: string;
   kind: "session" | "block";
-  status: "agendada" | "realizada" | "cancelada" | "no_show";
+  status: "agendada" | "realizada" | "cancelada" | "no_show" | "pendiente_pago";
   isTest: boolean;
   scheduledAt: Date;
 };

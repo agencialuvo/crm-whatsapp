@@ -16,6 +16,8 @@ const FOCUSABLE =
  * fuera): perder un formulario a medio guardar es peor que esperar un segundo.
  */
 export function Modal({
+  eyebrow,
+  hideTitle = false,
   title,
   description,
   onClose,
@@ -24,6 +26,10 @@ export function Modal({
   closeButton = true,
   children,
 }: {
+  /** Texto pequeño en mayúsculas sobre el título (p. ej. el nombre de la página de negocio). */
+  eyebrow?: string;
+  /** Oculta el encabezado a la vista (sigue disponible para lectores de pantalla). */
+  hideTitle?: boolean;
   title: string;
   description?: string;
   onClose: () => void;
@@ -102,7 +108,8 @@ export function Modal({
         {closeButton && (
           <DialogCloseButton onClick={onClose} disabled={busy} />
         )}
-        <div className={cn("mb-4", closeButton && "pr-8")}>
+        <div className={cn(hideTitle ? "sr-only" : "mb-4", closeButton && "pr-8")}>
+          {eyebrow && <p className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-text-3">{eyebrow}</p>}
           <h3 id={titleId} className="text-[16px] font-bold tracking-tight">
             {title}
           </h3>

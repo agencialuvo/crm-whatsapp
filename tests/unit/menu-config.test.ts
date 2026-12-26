@@ -192,7 +192,7 @@ describe("applyMenuConfig", () => {
     );
     expect(out.map((g) => g.key)).toEqual(["gestion", "trabajo", "sistema"]);
     expect(out[0]!.items.map((i) => i.key)).toEqual(["medios", "contactos", "equipo", "gastos"]);
-    expect(out[1]!.items.map((i) => i.key)).toEqual(["servicios", "panel", "caja", "citas", "clientes"]);
+    expect(out[1]!.items.map((i) => i.key)).toEqual(["servicios", "panel", "caja", "citas", "artefactos", "clientes"]);
   });
 
   it("renombra el título de un bloque, y el bloque de abajo siempre queda abajo", () => {
@@ -204,7 +204,7 @@ describe("applyMenuConfig", () => {
 
   it("una entrada del código que la configuración no conoce aparece en su bloque de siempre", () => {
     const out = applyMenuConfig(base(), cfg([{ key: "trabajo", items: [{ key: "panel" }] }]));
-    expect(out.find((g) => g.key === "trabajo")!.items.map((i) => i.key)).toEqual(["panel", "caja", "citas", "clientes"]);
+    expect(out.find((g) => g.key === "trabajo")!.items.map((i) => i.key)).toEqual(["panel", "caja", "citas", "artefactos", "clientes"]);
   });
 
   it("lo que una configuración sucia pide y el menú base no trae, se ignora", () => {
@@ -360,7 +360,7 @@ describe("Ajustes → Menú", () => {
   const negocio = (o: Parameters<typeof settingsSections>[0]) => settingsSections(o).find((s) => s.title === "Negocio")!.links;
 
   it("por defecto no existe: los tests y las pantallas de siempre no cambian", () => {
-    expect(negocio({}).map((l) => l.label)).toEqual(["Marca", "Plantillas", "Equipo"]);
+    expect(negocio({}).map((l) => l.label)).toEqual(["Perfil", "Plantillas", "Equipo"]);
     expect(settingsSections({}).flatMap((s) => s.links).some((l) => l.href === "/ajustes/menu")).toBe(false);
   });
   it("con la bandera aparece en Sistema y en ninguna otra sección", () => {

@@ -73,6 +73,8 @@ export const NAV_ITEM_CATALOG: Record<NavItemKey, CatalogEntry> = {
   pipeline: { href: "/pipeline", label: "Pipeline", iconKey: "kanban" },
   caja: { href: "/caja", label: "Caja", iconKey: "wallet", module: "finances" },
   citas: { href: "/citas", label: "Citas", iconKey: "calendarDays", module: "agenda" },
+  // Artefactos: lo que el negocio comparte con sus clientes (hoy, eventos con calendario de reserva). Misma agenda y mismo plan que Citas.
+  artefactos: { href: "/artefactos", label: "Artefactos", iconKey: "layoutTemplate", module: "agenda" },
   clientes: { href: "/clientes", label: "Clientes", iconKey: "userCheck", module: "salon" },
   servicios: { href: "/servicios", label: "Servicios", iconKey: "briefcase", module: "salon" },
   equipo: { href: "/equipo", label: "Equipo", iconKey: "usersRound", module: "salon" },
@@ -163,6 +165,8 @@ export function appNavGroups({
     ...(NAV_V2 ? [navItem("bandeja"), navItem("pipeline")] : []),
     ...(salonManager ? [navItem("caja")] : []),
     ...(agenda ? [navItem("citas")] : []),
+    // Los artefactos se crean y administran: solo dueño o administrador, y solo con la agenda de la instancia.
+    ...(agenda && canConfigure(role) ? [navItem("artefactos")] : []),
     ...(salonManager ? [navItem("clientes")] : []),
   ];
   const gestion: NavItem[] = [
@@ -303,7 +307,7 @@ export function settingsSections({
   if (tiktok) canales.push({ href: "/ajustes/tiktok", label: "TikTok" });
 
   const negocio: SettingsLink[] = [
-    { href: "/ajustes/marca", label: "Marca" },
+    { href: "/ajustes/negocio/perfil", label: "Perfil" },
     { href: "/ajustes/plantillas", label: "Plantillas" },
     { href: "/ajustes/equipo", label: "Equipo" },
   ];

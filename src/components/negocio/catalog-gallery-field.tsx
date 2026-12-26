@@ -2,27 +2,11 @@
 
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  DndContext,
-  KeyboardSensor,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-  arrayMove,
-  rectSortingStrategy,
-  sortableKeyboardCoordinates,
-  useSortable,
-} from "@dnd-kit/sortable";
-import { ChevronLeft, ChevronRight, Film, GripVertical, Plus, X } from "lucide-react";
 import { Label } from "@/components/ui/label";
+import { SortableGallery, type SortableGalleryItem } from "@/components/medios/sortable-gallery";
 import { GalleryPickerDialog } from "@/components/medios/media-picker";
 import type { MedioDto } from "@/lib/medios";
-import { MAX_CATALOG_MEDIA, moveCatalogMedia, entriesFromIds } from "@/lib/salon/catalog-media";
+import { MAX_CATALOG_MEDIA } from "@/lib/salon/catalog-media";
 import type { CatalogGalleryItemDto } from "@/lib/salon/types";
 import { cn } from "@/lib/utils";
 
@@ -68,30 +52,21 @@ export function CatalogGalleryField({
   error?: string;
 }) {
   const [picking, setPicking] = useState(false);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
-  );
   const libres = MAX_CATALOG_MEDIA - value.length;
 
-  function mover(mediaId: string, to: number) {
-    const orden = moveCatalogMedia(
-      entriesFromIds(value.map((v) => v.mediaId)),
-      mediaId,
-      to
-    ).map((e) => e.mediaId);
-    const porId = new Map(value.map((v) => [v.mediaId, v]));
-    onChange(orden.map((mid) => porId.get(mid)!));
-  }
-
-  function onDragEnd(e: DragEndEvent) {
-    const { active, over } = e;
-    if (!over || active.id === over.id) return;
-    const from = value.findIndex((v) => v.mediaId === active.id);
-    const to = value.findIndex((v) => v.mediaId === over.id);
-    if (from < 0 || to < 0) return;
-    onChange(arrayMove(value, from, to));
-  }
+  /** Cada elemento de la galería del agente → una ficha del componente común (con su aviso de estado para WhatsApp). */
+  const items: SortableGalleryItem[] = value.map((v) => ({
+    id: v.mediaId,
+    name: v.nombre,
+    src: v.tipo === "video" ? (v.urlVariante ?? v.ruta) : v.ruta,
+    video: v.tipo === "video",
+    danger: v.noEnviable,
+    badge: v.noEnviable
+      ? { text: "No se envía", className: "bg-danger-tint text-danger-text" }
+      : v.varianteEstado === "processing"
+        ? { text: "Optimizando…", className: "bg-warning-tint text-warning-text" }
+        : null,
+  }));
 
   const avisos = value.flatMap((v): { tono: "error" | "info"; texto: string }[] => {
     if (v.noEnviable) {
@@ -129,49 +104,20 @@ export function CatalogGalleryField({
         WhatsApp a quien pregunte por esto (hasta {MAX_CATALOG_MEDIA}, en este orden).
       </p>
 
-      <DndContext id={`${id}-dnd`} sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
-        <SortableContext items={value.map((v) => v.mediaId)} strategy={rectSortingStrategy}>
-          <ul className="grid grid-cols-3 gap-2">
-            {value.map((v, i) => (
-              <GalleryTile
-                key={v.mediaId}
-                item={v}
-                index={i}
-                total={value.length}
-                disabled={disabled}
-                onLeft={() => mover(v.mediaId, i - 1)}
-                onRight={() => mover(v.mediaId, i + 1)}
-                onRemove={() => onChange(value.filter((x) => x.mediaId !== v.mediaId))}
-              />
-            ))}
-            {libres > 0 && (
-              <li>
-                <button
-                  id={id}
-                  type="button"
-                  onClick={() => setPicking(true)}
-                  disabled={disabled}
-                  className={cn(
-                    "flex aspect-square w-full flex-col items-center justify-center gap-1 rounded-md border border-dashed text-xs text-text-2 transition-colors",
-                    "hover:border-brand hover:bg-brand-tint hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-                    error && "border-danger"
-                  )}
-                >
-                  <Plus className="h-5 w-5" aria-hidden />
-                  <span className="font-semibold">Agregar</span>
-                  <span className="text-text-3">
-                    {libres} {libres === 1 ? "lugar libre" : "lugares libres"}
-                  </span>
-                </button>
-              </li>
-            )}
-          </ul>
-        </SortableContext>
-      </DndContext>
-
-      {value.length > 1 && (
-        <p className="text-xs text-text-3">Arrastra desde el asa o usa ◀ ▶ para cambiar el orden.</p>
-      )}
+      <SortableGallery
+        id={id}
+        addId={id}
+        items={items}
+        free={libres}
+        disabled={disabled}
+        error={!!error}
+        onReorder={(orden) => {
+          const porId = new Map(value.map((v) => [v.mediaId, v]));
+          onChange(orden.map((mid) => porId.get(mid)!));
+        }}
+        onRemove={(mid) => onChange(value.filter((x) => x.mediaId !== mid))}
+        onAdd={() => setPicking(true)}
+      />
       {avisos.map((a, i) => (
         <p
           key={i}
@@ -209,120 +155,5 @@ export function CatalogGalleryField({
           document.body
         )}
     </div>
-  );
-}
-
-function GalleryTile({
-  item,
-  index,
-  total,
-  disabled,
-  onLeft,
-  onRight,
-  onRemove,
-}: {
-  item: CatalogGalleryItemDto;
-  index: number;
-  total: number;
-  disabled?: boolean;
-  onLeft: () => void;
-  onRight: () => void;
-  onRemove: () => void;
-}) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
-    id: item.mediaId,
-    disabled,
-  });
-  const esVideo = item.tipo === "video";
-  const insignia = item.noEnviable
-    ? { texto: "No se envía", clase: "bg-danger-tint text-danger-text" }
-    : item.varianteEstado === "processing"
-      ? { texto: "Optimizando…", clase: "bg-warning-tint text-warning-text" }
-      : null;
-  const boton =
-    "flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-40";
-
-  return (
-    <li
-      ref={setNodeRef}
-      style={{
-        transform: transform ? `translate3d(${Math.round(transform.x)}px, ${Math.round(transform.y)}px, 0)` : undefined,
-        transition,
-      }}
-      className={cn(
-        "relative aspect-square overflow-hidden rounded-md border bg-muted",
-        isDragging && "z-10 opacity-80 shadow-pop",
-        item.noEnviable && "border-danger"
-      )}
-      title={item.nombre}
-    >
-      {esVideo ? (
-        <video
-          src={item.urlVariante ?? item.ruta}
-          muted
-          playsInline
-          preload="metadata"
-          className="h-full w-full object-cover"
-          aria-label={item.nombre}
-        />
-      ) : (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={item.ruta} alt={item.nombre} loading="lazy" className="h-full w-full object-cover" />
-      )}
-
-      <span className="absolute left-1.5 top-1.5 flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-full bg-black/65 px-1.5 text-[11px] font-semibold text-white">
-        {index + 1}
-        {esVideo && <Film className="h-3 w-3" aria-label="Video" />}
-      </span>
-      <button
-        type="button"
-        ref={setActivatorNodeRef}
-        aria-label={`Mover ${item.nombre} (posición ${index + 1} de ${total})`}
-        disabled={disabled}
-        className={cn(boton, "absolute right-1.5 top-1.5 cursor-grab touch-none active:cursor-grabbing")}
-        {...attributes}
-        {...listeners}
-      >
-        <GripVertical className="h-3.5 w-3.5" aria-hidden />
-      </button>
-
-      {insignia && (
-        <span className={cn("absolute inset-x-1 bottom-8 truncate rounded px-1 py-0.5 text-[10px] font-medium", insignia.clase)}>
-          {insignia.texto}
-        </span>
-      )}
-
-      <div className="absolute inset-x-1.5 bottom-1.5 flex items-center justify-between">
-        <div className="flex gap-1">
-          <button
-            type="button"
-            className={boton}
-            onClick={onLeft}
-            disabled={disabled || index === 0}
-            aria-label={`Mover ${item.nombre} antes`}
-          >
-            <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
-          </button>
-          <button
-            type="button"
-            className={boton}
-            onClick={onRight}
-            disabled={disabled || index === total - 1}
-            aria-label={`Mover ${item.nombre} después`}
-          >
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-          </button>
-        </div>
-        <button
-          type="button"
-          className={cn(boton, "hover:bg-danger")}
-          onClick={onRemove}
-          disabled={disabled}
-          aria-label={`Quitar ${item.nombre} de la galería`}
-        >
-          <X className="h-3.5 w-3.5" aria-hidden />
-        </button>
-      </div>
-    </li>
   );
 }

@@ -25,6 +25,7 @@ import {
   Inbox,
   Kanban,
   LayoutDashboard,
+  LayoutTemplate,
   Lightbulb,
   ListChecks,
   Mail,
@@ -66,6 +67,7 @@ import {
  */
 export const ICON_CATALOG = {
   layoutDashboard: LayoutDashboard,
+  layoutTemplate: LayoutTemplate,
   inbox: Inbox,
   kanban: Kanban,
   wallet: Wallet,
@@ -129,6 +131,7 @@ export const ICON_KEYS = Object.keys(ICON_CATALOG) as [IconKey, ...IconKey[]];
 /** Cómo se llama cada icono en el selector (español). */
 export const ICON_LABELS: Record<IconKey, string> = {
   layoutDashboard: "Panel",
+  layoutTemplate: "Plantilla",
   inbox: "Bandeja",
   kanban: "Tablero",
   wallet: "Cartera",

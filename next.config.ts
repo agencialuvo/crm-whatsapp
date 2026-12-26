@@ -63,13 +63,20 @@ const CULQI_ORIGENES = "https://js.culqi.com https://checkout.culqi.com https://
 
 const R2_ORIGENES = " https://*.r2.cloudflarestorage.com";
 
+// Mapa visible de la Página de negocio: una vista previa de Google Maps (sin llave de API) en un iframe. Se abre SOLO
+// la ruta `https://www.google.com/maps/` (no todo google.com). Si no se quiere ningún tercero en las páginas públicas,
+// `NEXT_PUBLIC_MAP_EMBED=off` al construir la cierra y la página conserva el enlace «Ver en el mapa».
+const MAP_EMBED = process.env.NEXT_PUBLIC_MAP_EMBED !== "off";
+// El visor incrustado es `/maps?q=…&output=embed` (sin barra final): CSP compara la ruta exacta, así que van las dos formas.
+const MAP_ORIGEN = "https://www.google.com/maps/ https://www.google.com/maps";
+
 const SECURITY_HEADERS = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   {
     key: "Permissions-Policy",
-    value: "camera=(), microphone=(), geolocation=(), payment=()",
+    value: "camera=(), microphone=(), geolocation=(self), payment=()",
   },
   // HSTS: solo importa detrás de HTTPS (Coolify/Caddy en el borde); de más no
   // hace daño servirla siempre.
@@ -89,8 +96,8 @@ const SECURITY_HEADERS = [
       "font-src 'self' data:",
       `connect-src 'self'${R2_ORIGENES}${RECAPTCHA ? " https://www.google.com/recaptcha/" : ""}${CULQI_CSP ? ` ${CULQI_ORIGENES}` : ""}`,
       // reCAPTCHA y Culqi (solo con su variable): los desafíos y el checkout viven en un iframe de terceros.
-      ...(RECAPTCHA || CULQI_CSP
-        ? [`frame-src${RECAPTCHA ? " https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/" : ""}${CULQI_CSP ? ` ${CULQI_ORIGENES}` : ""}`]
+      ...(RECAPTCHA || CULQI_CSP || MAP_EMBED
+        ? [`frame-src${RECAPTCHA ? " https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/" : ""}${CULQI_CSP ? ` ${CULQI_ORIGENES}` : ""}${MAP_EMBED ? ` ${MAP_ORIGEN}` : ""}`]
         : []),
       "frame-ancestors 'none'",
       "base-uri 'self'",

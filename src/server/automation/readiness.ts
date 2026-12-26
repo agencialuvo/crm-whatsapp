@@ -63,6 +63,10 @@ export function sampleRender(triggerType: string, today: string): (raw: string) 
     fecha: booking ? "mañana" : null,
     hora: booking ? "10:00 a.m." : null,
     servicio: booking || triggerType === "ad_referral" || triggerType === "sale_completed" ? "Servicio" : null,
+    // Una cita por enlace de reserva llena `{{evento}}`, `{{lugar}}`, `{{enlace_gestion}}`… (en otra cita salen vacías).
+    bookingLink: booking
+      ? { eventName: "Evento", modalityLabel: "Presencial", place: "Lugar", meetingLink: "https://enlace", staffName: "Profesional", manageUrl: "https://enlace/cita", answers: "Pregunta: respuesta" }
+      : null,
     loyalty:
       triggerType === "loyalty_reward_unlocked" || triggerType === "loyalty_stamp_earned" || triggerType === "loyalty_reward_expiring"
         ? { milestoneStamps: 5, title: "Premio", discountPercentage: 10, currentStamps: 5, stampsAdded: 1, stampsToNext: 1, nextTitle: "Premio", expiresOn: addDaysISO(today, 30) }

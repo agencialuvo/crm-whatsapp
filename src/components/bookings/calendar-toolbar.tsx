@@ -2,7 +2,8 @@
 
 import { ChevronDown, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { MAX_RANGE_DAYS, type CalendarView } from "@/lib/time/calendar";
-import { Button } from "@/components/ui/button";
+import Link from "next/link";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +42,7 @@ export function CalendarToolbar({
   onBlock,
   showTitle = true,
   onNew,
+  eventsHref,
 }: {
   view: CalendarView;
   anchor: string;
@@ -57,6 +59,8 @@ export function CalendarToolbar({
   showTitle?: boolean;
   /** «Agendar cita»: lleva a la vista por sillas, donde se elige profesional. */
   onNew?: () => void;
+  /** «Crear evento»: lleva a Artefactos, donde se crean y editan los eventos con calendario. Solo quien administra. */
+  eventsHref?: string;
 }) {
 
   return (
@@ -127,6 +131,12 @@ export function CalendarToolbar({
             </button>
           ))}
         </div>
+        {eventsHref && (
+          <Link href={eventsHref} className={buttonVariants({ variant: "outline", size: "sm" })} aria-label="Crear evento">
+            <Plus className="h-4 w-4" />
+            <span className="hidden sm:inline">Crear evento</span>
+          </Link>
+        )}
         {onNew && (
           <Button size="sm" onClick={onNew} aria-label="Agendar cita">
             <Plus className="h-4 w-4" />

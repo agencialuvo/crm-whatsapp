@@ -8,6 +8,7 @@ import {
   rescheduleBooking,
   retryMeetingLink,
 } from "@/server/agenda/service";
+import { confirmBookingPayment, failBookingPayment } from "@/server/agenda/booking-payment";
 import { requestCalendarSync } from "@/server/agenda/calendar-sync/sync";
 import { bookingErrorResponse } from "@/server/agenda/http";
 import { moduleGate } from "@/server/business/saas-guard";
@@ -26,6 +27,9 @@ const patchSchema = z.discriminatedUnion("action", [
     status: z.enum(["realizada", "no_show"]),
   }),
   z.object({ action: z.literal("retry_link") }),
+  // Paso 4 (pagos): el equipo confirma el cobro (con su referencia) o libera el hueco de un pago que no llegó.
+  z.object({ action: z.literal("confirm_payment"), reference: z.string().trim().max(120).optional() }),
+  z.object({ action: z.literal("fail_payment") }),
   // Paso 3: volver a publicar la cita en Google Calendar (tras agotar reintentos o reconectar).
   z.object({ action: z.literal("retry_calendar_sync") }),
 ]);
@@ -75,6 +79,19 @@ export const PATCH = withAuth(async (session, req: Request, ctx: Params) => {
           status: body.data.status,
         });
         return Response.json({ ok: true });
+      }
+      case "confirm_payment": {
+        const r = await confirmBookingPayment({
+          organizationId: session.organizationId,
+          bookingId: id,
+          reference: body.data.reference || null,
+          actor: "team",
+        });
+        return Response.json({ ok: true, alreadyPaid: !r.changed });
+      }
+      case "fail_payment": {
+        const r = await failBookingPayment({ organizationId: session.organizationId, bookingId: id, actor: "team" });
+        return Response.json({ ok: true, alreadyReleased: !r.changed });
       }
       case "retry_calendar_sync": {
         // Sin la sincronización encendida no hace nada; una cita ajena o de prueba no se marca.

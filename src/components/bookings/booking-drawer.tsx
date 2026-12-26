@@ -28,6 +28,9 @@ import {
   type Booking,
 } from "./booking-look";
 import { hhmmTo12h } from "@/lib/time/slots";
+import { BookingAnswers } from "@/components/bookings/booking-answers";
+import { BookingHistory } from "@/components/bookings/booking-history";
+import { BookingPaymentPanel } from "@/components/bookings/booking-payment-panel";
 
 /**
  * 215 — La cita, abierta, sin salir del calendario. Tiene TODO lo que tenía la
@@ -161,6 +164,8 @@ export function BookingDrawer({
                       ? "warning"
                       : b.status === "cancelada"
                         ? "secondary"
+                        : b.status === "pendiente_pago"
+                          ? "warning"
                         : "default"
                 }
               >
@@ -169,7 +174,7 @@ export function BookingDrawer({
               {isSession && (
                 <Badge variant="secondary" className="gap-1">
                   {b.source === "ai" && <Sparkles className="h-3 w-3" />}
-                  {b.source === "ai" ? "Agendó la IA" : "Manual"}
+                  {b.source === "ai" ? "Agendó la IA" : b.source === "booking_link" ? "Enlace de reserva" : "Manual"}
                 </Badge>
               )}
               {b.isTest && <Badge variant="secondary">Prueba del Laboratorio</Badge>}
@@ -183,8 +188,19 @@ export function BookingDrawer({
             )}
           </section>
 
+          {/* Paso 4: el cobro de la reserva por enlace (confirmar el pago o liberar el hueco). */}
+          {isSession && b.payment && (
+            <BookingPaymentPanel
+              payment={b.payment}
+              timezone={timezone}
+              busy={busy}
+              onConfirm={(reference) => void run({ action: "confirm_payment", ...(reference ? { reference } : {}) })}
+              onFail={() => void run({ action: "fail_payment" })}
+            />
+          )}
+
           {/* Con quién y dónde (la nota de un bloqueo ya es su título) */}
-          {((b.contact && b.conversationId) || b.meetingLink || (b.notes && isSession)) && (
+          {((b.contact && b.conversationId) || b.meetingLink || (b.notes && isSession) || (b.formAnswers.length > 0 && isSession) || (b.changes.length > 1 && isSession)) && (
             <section className="space-y-2 border-b p-4">
               {b.contact && b.conversationId && (
                 <Link
@@ -215,6 +231,8 @@ export function BookingDrawer({
                   <p className="whitespace-pre-wrap text-sm text-text-2">{b.notes}</p>
                 </div>
               )}
+              {isSession && <BookingAnswers answers={b.formAnswers} />}
+              {isSession && <BookingHistory changes={b.changes} timezone={timezone} />}
             </section>
           )}
 

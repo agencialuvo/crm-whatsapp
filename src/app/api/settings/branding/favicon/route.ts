@@ -5,6 +5,7 @@ import {
 } from "@/lib/favicon";
 import { getBranding, saveBranding } from "@/server/branding";
 import { guardarFavicon, quitarFavicon } from "@/server/favicon-store";
+import { desdeGaleria, espejarEnMedios } from "@/server/medios/espejo";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +55,11 @@ export const PUT = withAuth(async (session, req: Request) => {
     ...branding,
     favicon: { mime, version },
   });
+
+  // Subido desde el equipo: también queda en la biblioteca de Medios (no si se eligió de ahí; el ICO no lo admite).
+  if (!desdeGaleria(req)) {
+    await espejarEnMedios({ organizationId: session.organizationId, userId: session.userId, data: buf, nombre: "Favicon" });
+  }
 
   return Response.json({ favicon: { mime, version } });
 });

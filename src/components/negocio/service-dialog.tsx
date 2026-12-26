@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { clampPercent } from "@/lib/percent";
+import { ComboboxInput } from "@/components/ui/combobox-input";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,7 +16,7 @@ import { Modal, ModalFooter } from "@/components/negocio/modal";
 import { StaffSelect, staffIdsToSend, type StaffOption } from "@/components/negocio/staff-select";
 import { parseMoneyToCents } from "@/lib/money";
 import { centsToInput } from "@/lib/salon/format";
-import { serviceInputSchema, type PriceMode } from "@/lib/salon/schemas";
+import { SERVICE_CATEGORY_MAX, serviceInputSchema, type PriceMode } from "@/lib/salon/schemas";
 import type { ServiceDto } from "@/lib/salon/types";
 
 /**
@@ -28,11 +29,17 @@ export function ServiceDialog({
   item,
   currency,
   staff,
+  categories = [],
+  extraOptions = [],
   onClose,
   onSaved,
 }: {
   item: ServiceDto | null;
   currency: string;
+  /** Las categorías que ya se usan en el catálogo (sugerencias; se puede escribir una nueva). */
+  categories?: string[];
+  /** Los servicios activos del catálogo: de ahí se eligen los «Extras disponibles» (el propio servicio no se ofrece). */
+  extraOptions?: { id: string; name: string }[];
   /** Todo el equipo, para elegir quién lo da. */
   staff: StaffOption[];
   onClose: () => void;
@@ -49,6 +56,9 @@ export function ServiceDialog({
   const [staffEnabled, setStaffEnabled] = useState((item?.staffIds.length ?? 0) > 0);
   const [staffSelected, setStaffSelected] = useState<string[]>(item?.staffIds ?? []);
   const [description, setDescription] = useState(item?.description ?? "");
+  const [category, setCategory] = useState(item?.category ?? "");
+  const [bookingAction, setBookingAction] = useState<"book" | "whatsapp">(item?.bookingAction ?? "book");
+  const [extraIds, setExtraIds] = useState<string[]>(item?.extraIds ?? []);
   const [priceMode, setPriceMode] = useState<PriceMode>(item?.priceMode ?? "fixed");
   // Con precio variable el precio es solo una referencia; en 0 (sin referencia) el campo queda vacío.
   const [price, setPrice] = useState(item && !(item.priceMode === "variable" && item.priceCents === 0) ? centsToInput(item.priceCents) : "");
@@ -71,9 +81,12 @@ export function ServiceDialog({
     const parsed = serviceInputSchema.safeParse({
       name,
       description,
+      category,
       // Variable: el precio es opcional (referencia); vacío = 0.
       priceCents: variable && price.trim() === "" ? 0 : (cents ?? Number.NaN),
       priceMode,
+      bookingAction,
+      extraIds,
       durationMinutes: duration.trim() === "" ? null : toInt(duration),
       defaultCommissionPercentage: withCommission && commission.trim() !== "" ? toInt(commission) : null,
       active,
@@ -140,6 +153,20 @@ export function ServiceDialog({
           />
         </Field>
 
+        <Field label="Categoría (opcional)" htmlFor="srv-category" error={errors.category} hint="Agrupa los servicios en tu Página de negocio (por ejemplo «Corte» o «Barba»). Elige una existente o escribe una nueva.">
+          <ComboboxInput
+            id="srv-category"
+            value={category}
+            onChange={setCategory}
+            options={categories.map((c) => ({ value: c }))}
+            maxLength={SERVICE_CATEGORY_MAX}
+            placeholder="Sin categoría"
+            disabled={busy}
+            invalid={!!errors.category}
+            newHint="Categoría nueva: se creará al guardar."
+          />
+        </Field>
+
         <StaffSelect
           staff={staff}
           enabled={staffEnabled}
@@ -161,6 +188,69 @@ export function ServiceDialog({
             disabled={busy}
           />
         </Field>
+
+        {extraOptions.some((o) => o.id !== item?.id) && (
+          <fieldset>
+            <legend className="mb-1.5 text-sm font-medium">Extras disponibles (opcional)</legend>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Extras disponibles">
+              {extraOptions
+                .filter((o) => o.id !== item?.id)
+                .map((o) => {
+                  const on = extraIds.includes(o.id);
+                  return (
+                    <button
+                      key={o.id}
+                      type="button"
+                      aria-pressed={on}
+                      disabled={busy}
+                      onClick={() => setExtraIds((cur) => (on ? cur.filter((x) => x !== o.id) : [...cur, o.id]))}
+                      className={cn(
+                        "rounded-full border px-3 py-1 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        on ? "border-brand bg-brand-tint font-medium text-brand-text" : "text-text-2 hover:bg-accent hover:text-foreground"
+                      )}
+                    >
+                      {o.name}
+                    </button>
+                  );
+                })}
+            </div>
+            <p className="mt-1.5 text-xs text-text-3">Servicios que el cliente puede sumar al reservar este (con su precio y duración). Sin elegir ninguno, no se ofrecen extras.</p>
+            {errors.extraIds && <p className="mt-1 text-xs text-danger-text">{errors.extraIds}</p>}
+          </fieldset>
+        )}
+
+        <fieldset>
+          <legend className="mb-1.5 text-sm font-medium">¿Cómo reservan este servicio?</legend>
+          <div role="radiogroup" aria-label="Modalidad de acción" className="grid grid-cols-2 gap-2">
+            {(
+              [
+                ["book", "Agendar cita"],
+                ["whatsapp", "Por WhatsApp"],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={bookingAction === mode}
+                disabled={busy}
+                onClick={() => setBookingAction(mode)}
+                className={cn(
+                  "rounded-md border px-2 py-2 text-sm font-medium transition-colors",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  bookingAction === mode ? "border-brand bg-brand-tint text-brand-text" : "text-text-2 hover:bg-accent hover:text-foreground"
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-xs text-text-3">
+            {bookingAction === "whatsapp"
+              ? "En tu Página de negocio, el botón abre WhatsApp con el nombre del servicio ya escrito."
+              : "En tu Página de negocio, el botón lleva a reservar una cita."}
+          </p>
+        </fieldset>
 
         <fieldset>
           <legend className="mb-1.5 text-sm font-medium">Tipo de precio</legend>

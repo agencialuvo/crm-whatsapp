@@ -1,4 +1,4 @@
-import type { SkipReason } from "@/lib/automation-reach";
+import { OPEN_CHAT_KEY, chatlessReadiness, decideBirthdayReach, type SkipReason } from "@/lib/automation-reach";
 import type { FlowTriggerType } from "@/lib/automation-schemas";
 import type { FlowRef, TriggerStore } from "@/server/automation/trigger-store";
 
@@ -33,6 +33,12 @@ export type AutomationEvent = {
   dedupeKeyFor?: (flow: FlowRef) => string;
   /** Otras llaves que cuentan como «ya lo recibió» para ese flujo (un anuncio y su campaña). */
   equivalentKeysFor?: (flow: FlowRef) => string[];
+  /**
+   * Paso 3 de enlaces de reserva: a quien reservó por el enlace (aún sin chat) se le puede ABRIR el chat con una plantilla
+   * aprobada: el flujo arranca solo si TODO lo que envía son plantillas aprobadas (misma regla que el cumpleaños); si no,
+   * queda «omitido» con su motivo y la reserva ya mostró su enlace en pantalla.
+   */
+  allowOpenChat?: boolean;
   /** Una última revisión por flujo (p. ej. la ventana de 24 h): si devuelve un motivo, el cliente queda omitido. */
   gate?: (flow: FlowRef) => Promise<{ reason: SkipReason; detail?: Record<string, unknown> } | null>;
 };
@@ -65,9 +71,21 @@ export async function emitAutomationEvent(
 
   let started = 0;
   for (const flow of flows) {
+    // Sin chat: puede arrancar un flujo que solo etiqueta, o —si el evento lo permite— uno de plantillas aprobadas, abriendo el chat.
+    let openChat = false;
     if (!hasChat && !(await runsWithoutChat(store, event.organizationId, flow.id, event.contactId))) {
-      await skip(flow, "no_chat_event");
-      continue;
+      if (!event.allowOpenChat || !store.chatCandidate || !store.sendPlan) {
+        await skip(flow, "no_chat_event");
+        continue;
+      }
+      const candidate = await store.chatCandidate(event.organizationId, event.contactId);
+      const readiness = chatlessReadiness(await store.sendPlan(event.organizationId, flow.id));
+      const decision = decideBirthdayReach({ candidate: { id: event.contactId, hasChat: false, ...candidate }, readiness });
+      if (decision.action === "skip") {
+        await skip(flow, decision.reason);
+        continue;
+      }
+      openChat = true;
     }
     const blocked = event.gate ? await event.gate(flow) : null;
     if (blocked) {
@@ -82,7 +100,7 @@ export async function emitAutomationEvent(
       scheduledFor: event.scheduledFor ?? now(),
       dedupeKey: keyOf(flow),
       ...(event.bookingId ? { bookingId: event.bookingId } : {}),
-      ...(event.context ? { context: event.context } : {}),
+      ...(event.context || openChat ? { context: { ...(event.context ?? {}), ...(openChat ? { [OPEN_CHAT_KEY]: true } : {}) } } : {}),
       ...(equivalentKeys && equivalentKeys.length > 0 ? { equivalentKeys } : {}),
     });
     if (inserted) started += 1;

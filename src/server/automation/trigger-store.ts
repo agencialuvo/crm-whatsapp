@@ -81,6 +81,11 @@ export type TriggerStore = {
   /** ¿Es un contacto del Laboratorio? Opcional: sin él nadie queda eximido de tener chat real. */
   isLabContact?(organizationId: string, contactId: string): Promise<boolean>;
   /**
+   * Paso 3 de enlaces de reserva: de un contacto SIN chat, si se dio de baja y si tiene un número al que abrirle el chat
+   * (nunca uno del Laboratorio). Opcional: sin él, un contacto sin chat sigue omitido.
+   */
+  chatCandidate?(organizationId: string, contactId: string): Promise<{ optedOut: boolean; canOpenChat: boolean }>;
+  /**
    * Encola el primer paso del flujo. `true` si insertó; `false` si ya estaba encolado, el flujo no tiene pasos o ya
    * hay una ejecución de ese flujo y contacto con alguna de las `equivalentKeys`.
    */
@@ -242,6 +247,19 @@ export const dbTriggerStore: TriggerStore = {
       .where(scoped(cv.organizationId, organizationId, eq(cv.contactId, contactId), eq(cv.isTest, true)))
       .limit(1);
     return !!row;
+  },
+
+  async chatCandidate(organizationId, contactId) {
+    const c = schema.contact;
+    const [contact] = await getDb()
+      .select({ phone: c.phone, waIdentity: c.waIdentity, optedOutAt: c.optedOutAt })
+      .from(c)
+      .where(scoped(c.organizationId, organizationId, eq(c.id, contactId)))
+      .limit(1);
+    if (!contact) return { optedOut: false, canOpenChat: false };
+    const reachable = !!contact.phone?.trim() || (!!contact.waIdentity && !contact.waIdentity.startsWith("bsuid:"));
+    const lab = await dbTriggerStore.isLabContact!(organizationId, contactId);
+    return { optedOut: !!contact.optedOutAt, canOpenChat: reachable && !lab };
   },
 
   async isTagOnlyFlow(organizationId, flowId) {

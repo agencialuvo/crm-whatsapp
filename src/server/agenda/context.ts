@@ -90,7 +90,7 @@ export type CitasEnContexto = {
 export type FilaCita = {
   id: string;
   kind: "session" | "block";
-  status: "agendada" | EstadoCerrada;
+  status: "agendada" | EstadoCerrada | "pendiente_pago";
   isTest: boolean;
   scheduledAt: Date;
   durationMinutes: number;
@@ -159,7 +159,10 @@ export function citasEnContexto(
   const lastClosed = reales
     .filter(
       (f) =>
-        f.status !== "agendada" && f.updatedAt.getTime() >= t - DIAS_CERRADA * DIA_MS
+        f.status !== "agendada" &&
+        // Paso 4: una reserva esperando su pago todavía no es una cita cerrada.
+        f.status !== "pendiente_pago" &&
+        f.updatedAt.getTime() >= t - DIAS_CERRADA * DIA_MS
     )
     .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
 

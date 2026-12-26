@@ -1,3 +1,4 @@
+import { BOOKING_LINK_VAR_KEYS, bookingLinkVar, type BookingLinkRunContext } from "@/lib/booking-manage";
 import { z } from "zod";
 import { type DateVarsContext, formatDateEs, isValidISODate, resolveDateVar } from "@/lib/automation-dates";
 import type { RepurchaseRunContext } from "@/lib/salon/repurchase-reminder";
@@ -935,6 +936,8 @@ export function renderVars(
     birthdayValidUntil?: string | null;
     /** «Hoy» en la zona del negocio: habilita `{{hoy}}`, `{{fin_de_mes}}` y `{{fecha_mas_N}}` (ver `automation-dates.ts`). */
     dates?: DateVarsContext | null;
+    /** `context.bookingLink` de una cita por enlace (ver `readBookingLinkContext`): `{{evento}}`, `{{enlace_gestion}}`…; sin él salen vacías. */
+    bookingLink?: BookingLinkRunContext | null;
   }
 ): string {
   return text
@@ -998,6 +1001,8 @@ export function renderVars(
         const n = vars.loyalty?.currentStamps ?? vars.loyalty?.milestoneStamps;
         return n == null ? "" : String(n);
       }
+      // Cita por enlace de reserva: el evento, el lugar, el enlace de la reunión y el de gestión (vacías en otra cita).
+      if ((BOOKING_LINK_VAR_KEYS as readonly string[]).includes(key)) return bookingLinkVar(vars.bookingLink, key)?.trim() ?? "";
       if (key.startsWith("vars.")) {
         const name = key.slice(5);
         const v = VAR_KEY_PATTERN.test(name) ? vars.vars?.[name] : undefined;

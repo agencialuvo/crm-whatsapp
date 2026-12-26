@@ -56,8 +56,19 @@ export function formatPhone9(digits: string): string {
   return digits.replace(/\D/g, "").slice(0, 9).replace(/(\d{3})(?=\d)/g, "$1 ");
 }
 
+/** Bandera de Perú en SVG (los emojis de bandera no se ven en Windows). */
+export function PeruFlag({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 3 2" aria-hidden="true" className={cn("h-4 w-6 shrink-0 rounded-[2px] border border-border", className)}>
+      <rect width="3" height="2" fill="#fff" />
+      <rect width="1" height="2" fill="#d91023" />
+      <rect x="2" width="1" height="2" fill="#d91023" />
+    </svg>
+  );
+}
+
 /**
- * Celular de 9 dígitos con +51 fijo, escrito como «999 999 999». El estado de
+ * Celular de 9 dígitos con bandera y +51 fijos, escrito como «999 999 999». El estado de
  * quien lo usa guarda solo los dígitos ("987654321").
  */
 export function PhoneInput({
@@ -80,8 +91,9 @@ export function PhoneInput({
     <div className="flex">
       <span
         aria-hidden
-        className="inline-flex items-center rounded-l-md border border-r-0 border-input bg-subtle px-2.5 text-sm text-text-2"
+        className="inline-flex items-center gap-1.5 rounded-l-md border border-r-0 border-input bg-subtle px-2.5 text-sm text-text-2"
       >
+        <PeruFlag />
         +51
       </span>
       <Input

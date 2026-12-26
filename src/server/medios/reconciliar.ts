@@ -3,7 +3,7 @@ import path from "node:path";
 import { eq, inArray, and, isNotNull } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { getEnv } from "@/lib/env";
-import { FAVICON_ASSET } from "@/lib/favicon";
+import { FAVICON_ASSET, LOGO_ASSET } from "@/lib/favicon";
 import { conArrendamiento } from "@/server/medios/optimizar/temporales";
 import { objectStore, type ObjectStore } from "@/server/storage";
 
@@ -231,7 +231,7 @@ export async function reconciliarMedios(opts: OpcionesDeReconciliacion = {}): Pr
         res.escaneados.r2++;
         const k = idDeClave(o.key);
         if (!k) continue;
-        if (k.id === FAVICON_ASSET) {
+        if (k.id === FAVICON_ASSET || k.id === LOGO_ASSET) {
           res.protegidos.favicon++;
           continue;
         }
@@ -338,7 +338,7 @@ async function escanearDisco(
         // En `medios-tmp` todo es temporal y el id es lo que va antes del primer punto (`<id>`, `<id>.src`, `<id>.wa.mp4`).
         const temporal = enTmp || TEMPORAL.test(nombre);
         const id = enTmp ? nombre.split(".")[0]! : temporal ? nombre.replace(TEMPORAL, "") : nombre;
-        if (id === FAVICON_ASSET) {
+        if (id === FAVICON_ASSET || id === LOGO_ASSET) {
           res.protegidos.favicon++;
           continue;
         }

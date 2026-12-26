@@ -43,6 +43,13 @@ const prefixes = {
   // 015 — motor de agenda
   calendarSettings: "cal",
   booking: "bk",
+  // 0121 — Historial de cambios de una cita por enlace
+  bookingChange: "bkc",
+  bookingPayment: "bpm",
+  // 0119 — Enlaces de reserva (tipo de evento, estilo Calendly)
+  eventType: "evt",
+  // 0125 — Página de negocio (escaparate público)
+  businessPage: "bpg",
   offeredSlot: "ofs",
   zoomCredentials: "zcred",
   googleCredentials: "gcred",

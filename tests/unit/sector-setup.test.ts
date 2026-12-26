@@ -65,7 +65,7 @@ describe("Ajustes → Tipo de negocio", () => {
   it("está oculta del menú de Ajustes (la pantalla sigue existiendo, solo no hay enlace)", () => {
     expect(SECTOR_SETTINGS_VISIBLE).toBe(false);
     expect(links(settingsSections({})).Negocio).not.toContain("Tipo de negocio");
-    expect(links(settingsSections({ sector: true })).Negocio).toEqual(["Marca", "Plantillas", "Equipo"]);
+    expect(links(settingsSections({ sector: true })).Negocio).toEqual(["Perfil", "Plantillas", "Equipo"]);
     expect(existsSync("src/app/(app)/ajustes/sector/page.tsx")).toBe(true);
   });
 

@@ -1,17 +1,20 @@
-import { asc, desc, eq, gte, lt } from "drizzle-orm";
+import { asc, desc, eq, gte, inArray, lt } from "drizzle-orm";
+import { parseStoredAnswers, type FormAnswerItem } from "@/lib/event-form";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import type { DateRange } from "@/lib/time/calendar";
 import { addDaysISO, partsInTz, zonedWallClockToUtc } from "@/lib/time/slots";
 import { getSettings, type CalendarSettings } from "@/server/agenda/settings";
+import type { TeamPayment } from "@/lib/booking-payment";
+import { paymentsByBooking } from "@/server/agenda/booking-payment";
 
 /** 015 — Listado de citas para la UI, con la hora en la zona del negocio. */
 
 export type BookingListItem = {
   id: string;
   kind: "session" | "block";
-  status: "agendada" | "realizada" | "no_show" | "cancelada";
-  source: "manual" | "ai";
+  status: "agendada" | "realizada" | "no_show" | "cancelada" | "pendiente_pago";
+  source: "manual" | "ai" | "booking_link";
   scheduledAtUtc: string;
   durationMinutes: number;
   date: string;
@@ -26,6 +29,14 @@ export type BookingListItem = {
   linkPending: boolean;
   isTest: boolean;
   notes: string | null;
+  /** Paso 2 de enlaces de reserva: las respuestas del formulario del evento (vacío si no hubo). */
+  formAnswers: FormAnswerItem[];
+  /** Paso 3 de enlaces de reserva: quién y cuándo la creó, movió o canceló (solo citas por enlace; vacío en las demás). */
+  changes: { kind: "created" | "rescheduled" | "cancelled"; actor: "client" | "team" | "system"; fromAt: string | null; toAt: string | null; createdAt: string }[];
+  /** Paso 4 (pagos): el cobro de una reserva por enlace de un evento que cobra (null = sin cobro). */
+  payment: TeamPayment | null;
+  /** Paso 4: hasta cuándo retiene el hueco una reserva `pendiente_pago`. */
+  holdExpiresAt: string | null;
   /** Paso 4: `google` = bloqueo traído de Google Calendar (se cambia allí, no aquí); null = propio. */
   busySource: "google" | null;
   /** Mejora 1: el tramo ocupado en Google Calendar que se pisa con esta cita (null = sin choque). */
@@ -89,7 +100,41 @@ export async function listBookings(
     .where(scoped(schema.booking.organizationId, organizationId))
     .orderBy(desc(schema.booking.scheduledAt))
     .limit(LIST_LIMIT);
-  return rows.map((r) => toListItem(r, resolved.timezone));
+  return withExtras(organizationId, rows.map((r) => toListItem(r, resolved.timezone)));
+}
+
+/** El historial de cambios (Paso 3) y el cobro (Paso 4) de las citas por enlace de una lista. */
+async function withExtras(organizationId: string, items: BookingListItem[]): Promise<BookingListItem[]> {
+  const withHistory = await withChanges(organizationId, items);
+  const linked = withHistory.filter((i) => i.source === "booking_link");
+  if (linked.length === 0) return withHistory;
+  const holds = new Map(linked.map((i) => [i.id, i.holdExpiresAt ? new Date(i.holdExpiresAt) : null] as const));
+  const payments = await paymentsByBooking(organizationId, [...holds.keys()], holds);
+  return withHistory.map((i) => (payments.has(i.id) ? { ...i, payment: payments.get(i.id)! } : i));
+}
+
+/** Paso 3: el historial de cambios de las citas por enlace de la lista (una sola consulta, por organización). */
+async function withChanges(organizationId: string, items: BookingListItem[]): Promise<BookingListItem[]> {
+  const ids = items.filter((i) => i.source === "booking_link").map((i) => i.id);
+  if (ids.length === 0) return items;
+  const rows = await getDb()
+    .select()
+    .from(schema.bookingChange)
+    .where(scoped(schema.bookingChange.organizationId, organizationId, inArray(schema.bookingChange.bookingId, ids)))
+    .orderBy(asc(schema.bookingChange.createdAt), asc(schema.bookingChange.id));
+  const byBooking = new Map<string, BookingListItem["changes"]>();
+  for (const r of rows) {
+    const list = byBooking.get(r.bookingId) ?? [];
+    list.push({
+      kind: r.kind,
+      actor: r.actor,
+      fromAt: r.fromAt ? r.fromAt.toISOString() : null,
+      toAt: r.toAt ? r.toAt.toISOString() : null,
+      createdAt: r.createdAt.toISOString(),
+    });
+    byBooking.set(r.bookingId, list);
+  }
+  return items.map((i) => (byBooking.has(i.id) ? { ...i, changes: byBooking.get(i.id)! } : i));
 }
 
 /**
@@ -129,7 +174,7 @@ export async function listBookingsInRange(
       start.getTime()
   );
   return {
-    bookings: inRange.map((r) => toListItem(r, tz)),
+    bookings: await withExtras(organizationId, inRange.map((r) => toListItem(r, tz))),
     truncated: rows.length === RANGE_LIMIT,
   };
 }
@@ -154,6 +199,10 @@ function toListItem(r: Row, timezone: string): BookingListItem {
     linkPending: r.booking.linkPending,
     isTest: r.booking.isTest,
     notes: r.booking.notes,
+    formAnswers: parseStoredAnswers(r.booking.formAnswers),
+    changes: [],
+    payment: null,
+    holdExpiresAt: r.booking.holdExpiresAt ? r.booking.holdExpiresAt.toISOString() : null,
     busySource: r.booking.busySource ?? null,
     googleConflict:
       r.booking.googleConflictStart && r.booking.googleConflictEnd

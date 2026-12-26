@@ -229,6 +229,7 @@ export async function importServices(organizationId: string, rows: SheetRow[]): 
         organizationId,
         name: data.input.name,
         description: data.input.description ?? null,
+        category: data.input.category ?? null,
         priceCents: data.input.priceCents,
         priceMode: data.input.priceMode ?? "fixed",
         durationMinutes: data.input.durationMinutes ?? null,

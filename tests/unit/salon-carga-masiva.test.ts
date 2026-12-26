@@ -53,6 +53,20 @@ describe("filas de servicios y ofertas", () => {
     expect(ok.ok && ok.data.input.priceCents).toBe(6050);
   });
 
+  it("la categoría es opcional en los servicios y se ordena; vacía = sin categoría", () => {
+    const base = { tipo: "servicio", nombre: "Corte clásico", precio: "25" };
+    const sin = parseServiceRow(3, base);
+    expect(sin.ok && sin.data.kind === "servicio" && sin.data.input.category).toBeNull();
+    const con = parseServiceRow(3, { ...base, categoria: "  Corte   y barba " });
+    expect(con.ok && con.data.kind === "servicio" && con.data.input.category).toBe("Corte y barba");
+    const larga = parseServiceRow(7, { ...base, categoria: "x".repeat(61) });
+    expect(!larga.ok && larga.errors[0]).toMatchObject({ row: 7, column: "categoria" });
+  });
+
+  it("la plantilla de servicios trae la columna «categoria»", () => {
+    expect(BULK_COLUMNS.servicios.map((c) => c.key)).toContain("categoria");
+  });
+
   it("reporta fila y columna de cada problema", () => {
     const r = parseServiceRow(7, { tipo: "otro", nombre: "x", precio: "abc", duracion_min: "2", activo: "quizá", imagen_url: "https://x.com/a.png" });
     expect(!r.ok && r.errors.every((e) => e.row === 7)).toBe(true);

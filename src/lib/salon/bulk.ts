@@ -60,6 +60,12 @@ export const BULK_COLUMNS: Record<BulkModule, BulkColumn[]> = {
       help: "Opcional: en las ofertas, qué incluye",
       examples: ["Corte con máquina y tijera", "Corte + barba + mascarilla"],
     },
+    {
+      key: "categoria",
+      required: false,
+      help: "Solo servicios: agrupa en tu Página de negocio (ej. Corte, Barba). Vacío: sin categoría",
+      examples: ["Corte", ""],
+    },
     { key: "precio", required: true, help: "En soles, ej. 25 o 25.50. Con precio variable puede ir vacío", examples: ["25", "60"] },
     {
       key: "precio_variable",
@@ -211,7 +217,7 @@ export function parseServiceRow(row: number, c: Cells): ParsedRow<ServiceRow> {
     return { ok: false, row, errors };
   }
 
-  const names = { name: "nombre", description: "descripcion", priceCents: "precio", priceMode: "precio_variable", durationMinutes: "duracion_min", defaultCommissionPercentage: "comision_pct", keywordTrigger: "palabra_clave" };
+  const names = { name: "nombre", description: "descripcion", category: "categoria", priceCents: "precio", priceMode: "precio_variable", durationMinutes: "duracion_min", defaultCommissionPercentage: "comision_pct", keywordTrigger: "palabra_clave" };
   if (kind === "servicio") {
     const pctRaw = (c.comision_pct ?? "").trim();
     const pct = pctRaw === "" ? undefined : parseInteger(pctRaw);
@@ -219,6 +225,7 @@ export function parseServiceRow(row: number, c: Cells): ParsedRow<ServiceRow> {
     const parsed = serviceInputSchema.safeParse({
       name: c.nombre ?? "",
       description: (c.descripcion ?? "").trim() || null,
+      category: c.categoria ?? "",
       priceCents,
       priceMode: variable ? "variable" : "fixed",
       durationMinutes: duration,

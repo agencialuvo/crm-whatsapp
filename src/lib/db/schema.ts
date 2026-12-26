@@ -17,6 +17,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { relations, sql } from "drizzle-orm";
+import type { EventQuestion, FormAnswerItem } from "@/lib/event-form";
 
 /**
  * Tiempo: todas las columnas son `timestamp without time zone` y el marco es
@@ -158,6 +159,8 @@ export const service = pgTable(
     priceMode: text("price_mode", { enum: ["fixed", "variable"] }).notNull().default("fixed"),
     /** Opcional: sin duración definida (`null`) la agenda usa su franja estándar (`slotMinutes`). */
     durationMinutes: integer("duration_minutes"),
+    /** 0127 — Categoría libre («Corte», «Barba»…) con la que la Página de negocio agrupa los servicios. `null` = sin categoría. */
+    category: text("category"),
     photoUrl: text("photo_url"), // Sin uso (queda por compatibilidad): la imagen vive en `imageMediaId`
     /** Imagen elegida de la biblioteca (Medios). Si el medio se borra, queda sin imagen. */
     imageMediaId: text("image_media_id").references(() => mediaLibraryItem.id, {
@@ -2375,6 +2378,213 @@ export const calendarSettings = pgTable(
 );
 
 /**
+ * 0119 — Tipo de evento (enlaces de reserva, estilo Calendly): lo que un visitante puede reservar desde un enlace
+ * público. Una organización tiene los que quiera (multi-rubro: una consulta, una clase, una llamada…). NO reemplaza
+ * al servicio del catálogo: puede apuntar a uno (`service_id`) para heredar quién lo da, o ir solo.
+ *
+ * Las reglas de tiempo (duración, respiro antes y después, aviso mínimo, ventana, tope diario) son del evento; el
+ * horario del negocio, los turnos, los bloqueos y los cupos siguen siendo los del motor de agenda. El cobro
+ * (`pricing_mode`/`price_cents`) solo se GUARDA aquí: el checkout y el bloqueo de cupo son del Paso 4.
+ */
+export const eventType = pgTable(
+  "event_type",
+  {
+    id: text("id").primaryKey(), // prefix: 'evt'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** Parte de la URL pública (`/reservar/<org>/<slug>`); único dentro de la organización. */
+    slug: text("slug").notNull(),
+    description: text("description"),
+    /** Etiqueta visual `#rrggbb` (opcional). */
+    color: text("color"),
+    status: text("status", { enum: ["active", "paused"] }).notNull().default("active"),
+    modality: text("modality", { enum: ["in_person", "video_call", "call_whatsapp"] }).notNull().default("in_person"),
+    /** Presencial: sede, dirección o referencia. */
+    locationText: text("location_text"),
+    /** Videollamada: sala fija. Sin ella se usa el conector de reuniones del negocio (Meet, Zoom…). */
+    meetingUrl: text("meeting_url"),
+    /** Llamada: el teléfono desde el que se llama o al que se llama (texto libre para mostrar). */
+    callPhone: text("call_phone"),
+    durationMinutes: integer("duration_minutes").notNull().default(30),
+    bufferBeforeMinutes: integer("buffer_before_minutes").notNull().default(0),
+    bufferAfterMinutes: integer("buffer_after_minutes").notNull().default(0),
+    minNoticeMinutes: integer("min_notice_minutes").notNull().default(120),
+    maxAdvanceDays: integer("max_advance_days").notNull().default(30),
+    /** Tope de reservas por día (del negocio) de ESTE evento; null = sin tope. */
+    dailyBookingLimit: integer("daily_booking_limit"),
+    /** `auto`: cualquiera habilitado y libre (con las reglas de cupos); `specific`: solo `staff_id`. */
+    assignmentMode: text("assignment_mode", { enum: ["auto", "specific"] }).notNull().default("auto"),
+    staffId: text("staff_id").references(() => staff.id, { onDelete: "set null" }),
+    /** Opcional: servicio del catálogo del que hereda quién lo da (y para qué se agenda). */
+    serviceId: text("service_id").references(() => service.id, { onDelete: "set null" }),
+    /** Paso 4: `free`, `deposit` (anticipo) o `full_payment`. En el Paso 1 solo se guarda. */
+    pricingMode: text("pricing_mode", { enum: ["free", "deposit", "full_payment"] }).notNull().default("free"),
+    priceCents: integer("price_cents").notNull().default(0),
+    currency: text("currency").notNull().default("PEN"),
+    /** Paso 2: el formulario dinámico (lista ordenada de preguntas con reglas condicionales); ver `lib/event-form.ts`. */
+    questions: jsonb("questions").$type<EventQuestion[]>().notNull().default(sql`'[]'::jsonb`),
+    /** Paso 3 — Autogestión: ¿el cliente puede cancelar / reprogramar desde su enlace? */
+    allowClientCancel: boolean("allow_client_cancel").notNull().default(true),
+    allowClientReschedule: boolean("allow_client_reschedule").notNull().default(true),
+    /** Paso 3 — Hasta cuántos minutos ANTES de la cita puede cancelar o reprogramar solo (0 = hasta que empiece). */
+    selfServiceCutoffMinutes: integer("self_service_cutoff_minutes").notNull().default(1440),
+    /** Paso 4 — Cómo pagar (texto libre que ve el cliente: Yape, transferencia, enlace de pago…). Obligatorio si el evento cobra. */
+    paymentInstructions: text("payment_instructions"),
+    /** Paso 4 — Cuántos minutos se le retiene el hueco mientras paga. */
+    paymentHoldMinutes: integer("payment_hold_minutes").notNull().default(15),
+    /** Paso B — portada opcional del evento: una imagen de la biblioteca de Medios. Si el medio se borra, queda sin portada. */
+    coverMediaId: text("cover_media_id").references(() => mediaLibraryItem.id, { onDelete: "set null" }),
+    /** Paso C — días y franjas propios del evento (se cruzan con el horario del negocio). null = usa el del negocio. */
+    customHours: jsonb("custom_hours").$type<Partial<Record<"mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun", { start: string; end: string }[]>>>(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("event_type_org_slug_uq").on(t.organizationId, t.slug),
+    index("event_type_org_idx").on(t.organizationId, t.status),
+    check("event_type_status_ck", sql`${t.status} in ('active', 'paused')`),
+    check("event_type_modality_ck", sql`${t.modality} in ('in_person', 'video_call', 'call_whatsapp')`),
+    check("event_type_assignment_ck", sql`${t.assignmentMode} in ('auto', 'specific')`),
+    check("event_type_pricing_ck", sql`${t.pricingMode} in ('free', 'deposit', 'full_payment')`),
+    check("event_type_duration_ck", sql`${t.durationMinutes} between 5 and 480`),
+    check(
+      "event_type_buffers_ck",
+      sql`${t.bufferBeforeMinutes} between 0 and 240 and ${t.bufferAfterMinutes} between 0 and 240`
+    ),
+    check("event_type_notice_ck", sql`${t.minNoticeMinutes} between 0 and 43200`),
+    check("event_type_advance_ck", sql`${t.maxAdvanceDays} between 1 and 365`),
+    check("event_type_selfservice_ck", sql`${t.selfServiceCutoffMinutes} between 0 and 43200`),
+    check("event_type_hold_ck", sql`${t.paymentHoldMinutes} between 5 and 120`),
+    check("event_type_daily_ck", sql`${t.dailyBookingLimit} is null or ${t.dailyBookingLimit} between 1 and 200`),
+    check(
+      "event_type_price_ck",
+      sql`${t.priceCents} >= 0 and (${t.pricingMode} = 'free' or ${t.priceCents} > 0) and (${t.pricingMode} <> 'free' or ${t.priceCents} = 0)`
+    ),
+  ]
+);
+
+/**
+ * 0125 — Página de negocio (Etapa 1): el escaparate público de la organización, UNA por negocio. Solo guarda lo que el
+ * negocio ELIGE mostrar (qué eventos y en qué orden, qué imágenes, qué personas, textos y enlaces); lo demás (nombre,
+ * horario, precios, duración) se lee en vivo de Lía al pintar, así nunca queda desactualizado ni inventado.
+ *
+ * Las listas de ids (`cover_media_ids`, `item_ids`, `staff_ids`) son jsonb ordenados SIN llave foránea: se validan
+ * contra la organización al guardar y se filtran al leer (lo borrado simplemente deja de aparecer).
+ */
+export const businessPage = pgTable(
+  "business_page",
+  {
+    id: text("id").primaryKey(), // prefix: 'bpg'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** Parte de la URL pública (`/negocio/<slug>`); único en toda la plataforma, siempre en minúsculas. */
+    slug: text("slug").notNull(),
+    /** Nace en pausa: nadie ve la página hasta que el negocio la activa. */
+    status: text("status", { enum: ["active", "paused"] }).notNull().default("paused"),
+    tagline: text("tagline"),
+    coverMediaIds: jsonb("cover_media_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** Eventos con calendario que se ofrecen, en el orden en que se muestran. */
+    itemIds: jsonb("item_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** Profesionales visibles, en orden. Vacío = no se muestra el equipo. */
+    staffIds: jsonb("staff_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    aboutText: text("about_text"),
+    policiesText: text("policies_text"),
+    addressText: text("address_text"),
+    mapUrl: text("map_url"),
+    phone: text("phone"),
+    whatsapp: text("whatsapp"),
+    email: text("email"),
+    socials: jsonb("socials").$type<Partial<Record<"instagram" | "facebook" | "tiktok" | "youtube" | "website", string>>>().notNull().default(sql`'{}'::jsonb`),
+    /** 0126 — Normas de salud y seguridad: ids de opciones rápidas + textos propios. */
+    healthRules: jsonb("health_rules").$type<{ keys: string[]; custom: string[] }>().notNull().default(sql`'{"keys":[],"custom":[]}'::jsonb`),
+    /** 0126 — Comodidades del local, con la misma forma. */
+    amenities: jsonb("amenities").$type<{ keys: string[]; custom: string[] }>().notNull().default(sql`'{"keys":[],"custom":[]}'::jsonb`),
+    /** 0126 — Galería de trabajos: imágenes de Medios, en orden (sin FK; se validan al guardar y se filtran al leer). */
+    workMediaIds: jsonb("work_media_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** Bloques apagados a propósito (aunque tengan datos). */
+    hiddenBlocks: jsonb("hidden_blocks").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("business_page_org_uq").on(t.organizationId),
+    uniqueIndex("business_page_slug_uq").on(t.slug),
+    check("business_page_status_ck", sql`${t.status} in ('active', 'paused')`),
+  ]
+);
+
+/**
+ * Paso 3 — Historial de cambios de una cita por enlace (quién y cuándo la creó, movió o canceló). Solo se agrega:
+ * nunca se edita ni se borra una fila (se va con la cita). Todo por `organization_id`.
+ */
+export const bookingChange = pgTable(
+  "booking_change",
+  {
+    id: text("id").primaryKey(), // prefix: 'bkc'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    bookingId: text("booking_id")
+      .notNull()
+      .references(() => booking.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["created", "rescheduled", "cancelled"] }).notNull(),
+    /** Quién lo hizo: el cliente desde su enlace, o el equipo. */
+    actor: text("actor", { enum: ["client", "team", "system"] }).notNull(),
+    /** Horario anterior y nuevo (instantes UTC); `created` solo lleva el nuevo, `cancelled` solo el anterior. */
+    fromAt: timestamp("from_at"),
+    toAt: timestamp("to_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("booking_change_booking_idx").on(t.organizationId, t.bookingId, t.createdAt),
+    check("booking_change_kind_ck", sql`${t.kind} in ('created', 'rescheduled', 'cancelled')`),
+    check("booking_change_actor_ck", sql`${t.actor} in ('client', 'team', 'system')`),
+  ]
+);
+
+/**
+ * Paso 4 — El cobro de una reserva por enlace (una fila por cita): monto, moneda, modalidad (`deposit` anticipo o
+ * `full_payment`), estado y referencia (comprobante). Hoy el único proveedor es `manual` (el negocio cobra por su
+ * cuenta y confirma el pago); el contrato (`confirmBookingPayment`) es el mismo que usaría una pasarela. Solo lo
+ * escribe `src/server/agenda/booking-payment.ts`. Todo por `organization_id`.
+ */
+export const bookingPayment = pgTable(
+  "booking_payment",
+  {
+    id: text("id").primaryKey(), // prefix: 'bpm'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    bookingId: text("booking_id")
+      .notNull()
+      .references(() => booking.id, { onDelete: "cascade" }),
+    provider: text("provider", { enum: ["manual"] }).notNull().default("manual"),
+    mode: text("mode", { enum: ["deposit", "full_payment"] }).notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    currency: text("currency").notNull(),
+    /** `pending` esperando el pago · `paid` confirmado · `failed` rechazado · `expired` venció el hold · `cancelled` la reserva se canceló. */
+    status: text("status", { enum: ["pending", "paid", "failed", "expired", "cancelled"] }).notNull().default("pending"),
+    /** Referencia del cobro (n.º de operación, comprobante…), la escribe quien confirma. */
+    reference: text("reference"),
+    /** Quién lo confirmó: `team` (a mano) o `system` (una pasarela). */
+    confirmedBy: text("confirmed_by", { enum: ["team", "system"] }),
+    paidAt: timestamp("paid_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("booking_payment_booking_uq").on(t.bookingId),
+    index("booking_payment_org_idx").on(t.organizationId, t.status),
+    check("booking_payment_mode_ck", sql`${t.mode} in ('deposit', 'full_payment')`),
+    check("booking_payment_status_ck", sql`${t.status} in ('pending', 'paid', 'failed', 'expired', 'cancelled')`),
+    check("booking_payment_amount_ck", sql`${t.amountCents} > 0`),
+  ]
+);
+
+/**
  * La cita. Una sola tabla para sesiones y bloqueos manuales: un bloqueo es
  * una cita sin contacto que ocupa agenda igual.
  */
@@ -2389,13 +2599,22 @@ export const booking = pgTable(
       .notNull()
       .default("session"),
     status: text("status", {
-      enum: ["agendada", "realizada", "no_show", "cancelada"],
+      enum: ["agendada", "realizada", "no_show", "cancelada", "pendiente_pago"],
     })
       .notNull()
       .default("agendada"),
-    source: text("source", { enum: ["manual", "ai"] })
+    /**
+     * Paso 4 — Hasta cuándo se le retiene el hueco a una reserva `pendiente_pago`. Vencido, el barrido la cancela y el hueco
+     * vuelve a estar libre (y mientras tanto la disponibilidad ya lo ignora). null = no está pendiente de pago.
+     */
+    holdExpiresAt: timestamp("hold_expires_at"),
+    source: text("source", { enum: ["manual", "ai", "booking_link"] })
       .notNull()
       .default("manual"),
+    /** 0119 — Enlaces de reserva: el tipo de evento con el que se reservó (null = cita de siempre). Si se borra, la cita se conserva. */
+    eventTypeId: text("event_type_id").references(() => eventType.id, { onDelete: "set null" }),
+    /** Paso 2: las respuestas del formulario del evento (foto legible de cada respuesta visible); null = sin formulario. */
+    formAnswers: jsonb("form_answers").$type<FormAnswerItem[]>(),
     contactId: text("contact_id").references(() => contact.id, {
       onDelete: "cascade",
     }),
@@ -2491,6 +2710,8 @@ export const booking = pgTable(
       .where(sql`${t.calendarSyncStatus} in ('pending', 'error') and ${t.calendarSyncNextAt} is not null`),
     index("booking_org_staff_idx").on(t.organizationId, t.staffId, t.scheduledAt),
     index("booking_org_status_idx").on(t.organizationId, t.status),
+    // Paso 4: el barrido de holds vencidos mira solo las pendientes de pago.
+    index("booking_hold_due_idx").on(t.holdExpiresAt).where(sql`${t.status} = 'pendiente_pago'`),
     /**
      * Anti doble-booking ATÓMICO. La re-validación al confirmar deja una
      * ventana entre leer y escribir; esto la cierra en la BASE: dos
@@ -2508,7 +2729,8 @@ export const booking = pgTable(
       .where(
         // Paso 4: lo ocupado en Google no entra en el índice. Es un reflejo, no una reserva: puede empezar a
         // la misma hora que una cita o un bloqueo propio y no debe impedirlo ni chocar con ellos.
-        sql`${t.status} in ('agendada','realizada') and ${t.isTest} = false and ${t.busySource} is null`
+        // Paso 4: una reserva `pendiente_pago` también retiene el hueco (hasta que vence o se cancela).
+        sql`${t.status} in ('agendada','realizada','pendiente_pago') and ${t.isTest} = false and ${t.busySource} is null`
       ),
   ]
 );

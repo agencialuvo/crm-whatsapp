@@ -2,6 +2,7 @@ import { sweepCalendarSync } from "@/server/agenda/calendar-sync/sync";
 import { sweepGoogleBusy } from "@/server/agenda/calendar-busy/sync";
 import { sweepStaffBusy } from "@/server/agenda/staff-calendar/busy";
 import { sweepWatchChannels } from "@/server/agenda/calendar-watch/reconcile";
+import { sweepPaymentHolds } from "@/server/agenda/booking-payment";
 
 /**
  * Paso 3 — El temporizador de la sincronización con Google Calendar: cada minuto publica lo pendiente y los
@@ -25,6 +26,8 @@ export async function tickCalendarSync(): Promise<void> {
   s.running = true;
   try {
     await sweepCalendarSync();
+    // Paso 4 (pagos): las reservas que esperaban un pago que no llegó sueltan su hueco.
+    await sweepPaymentHolds();
     await sweepGoogleBusy();
     // Mejora 3: el calendario de cada profesional (sin la bandera no hace nada).
     await sweepStaffBusy();

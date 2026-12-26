@@ -78,6 +78,7 @@ export default async function BookingsPage({
       timezone={settings.timezone}
       weeklyHours={settings.weeklyHours}
       embedded={salonEnabled()}
+      canManageEvents={canConfigure(session.role)}
       currency={currency}
     />
   );
@@ -102,7 +103,7 @@ export default async function BookingsPage({
       </header>
       {/* Sin línea debajo, como en Servicios: la barra ya es parte del contenido. */}
       <div className="px-4 pt-4 sm:px-6 sm:pt-6">
-        <CitasViewBar active={tab} />
+        <CitasViewBar active={tab} canManage={canConfigure(session.role)} />
       </div>
       {tab === "calendario" ? (
         // Mismo ancho y márgenes que el resto del sistema (ver `PAGE_CONTAINER_PADDED`).

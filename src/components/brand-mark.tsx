@@ -7,7 +7,7 @@ import {
   BRAND_MARK_TAIL,
   isVoceroName,
 } from "@/lib/brand";
-import { faviconHref, faviconInitial } from "@/lib/favicon";
+import { faviconHref, faviconInitial, logoHref } from "@/lib/favicon";
 import { DEFAULT_FAVICON_SRC, DEFAULT_LOGO_SRC } from "@/lib/favicon-default";
 import { cn } from "@/lib/utils";
 
@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
  * Lo que la marca necesita para dibujarse: el nombre, el acento y si hay
  * logo subido (el acento entra en la URL versionada del icono generado).
  */
-export type BrandingMark = Pick<Branding, "name" | "accent" | "favicon">;
+export type BrandingMark = Pick<Branding, "name" | "accent" | "favicon"> & Pick<Partial<Branding>, "logo">;
 
 /**
  * El trazo de la marca: la "v" caligráfica con remate cian de vocerocrm.com.
@@ -71,7 +71,11 @@ export function BrandTile({
       )}
       aria-hidden
     >
-      {branding.favicon ? (
+      {branding.logo ? (
+        // El logo propio (archivo aparte del icono de la pestaña), con su URL versionada.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={logoHref(branding.logo)} alt="" className="h-full w-full object-contain" />
+      ) : branding.favicon ? (
         // Sin next/image a propósito: es un archivo de una ruta propia, ya
         // pequeño; pasarlo por el optimizador sería trabajo para no ahorrar.
         // eslint-disable-next-line @next/next/no-img-element
@@ -128,7 +132,7 @@ export function BrandLogo({
   className?: string;
 }) {
   // Sin marca propia (ni nombre ni logo subido): el logo oficial de LIA.
-  if (branding.name === DEFAULT_BRANDING.name && !branding.favicon) {
+  if (branding.name === DEFAULT_BRANDING.name && !branding.favicon && !branding.logo) {
     return (
       <span className={cn("flex items-center", className)}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -136,7 +140,7 @@ export function BrandLogo({
       </span>
     );
   }
-  if (isVoceroName(branding.name) && !branding.favicon) {
+  if (isVoceroName(branding.name) && !branding.favicon && !branding.logo) {
     return (
       <span className={cn("flex items-center gap-2 text-foreground", className)}>
         <BrandMark className={cn("shrink-0 text-brand", MARK_SIZE[size])} />

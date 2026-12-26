@@ -346,3 +346,17 @@ describe("newBoardBookingSchema — agendar cita desde la agenda por sillas", ()
     expect(newBoardBookingSchema.safeParse({ ...ok, notes: "x".repeat(501) }).success).toBe(false);
   });
 });
+
+describe("categoría del servicio", () => {
+  const base = { name: "Corte", priceCents: 1000 };
+  it("es opcional, se ordena y vacía se guarda como sin categoría", () => {
+    expect(serviceInputSchema.parse(base).category).toBeUndefined();
+    expect(serviceInputSchema.parse({ ...base, category: "  Corte   y   barba " }).category).toBe("Corte y barba");
+    expect(serviceInputSchema.parse({ ...base, category: "   " }).category).toBeNull();
+    expect(serviceInputSchema.parse({ ...base, category: null }).category).toBeNull();
+  });
+  it("tiene un largo máximo", () => {
+    expect(serviceInputSchema.safeParse({ ...base, category: "x".repeat(61) }).success).toBe(false);
+    expect(servicePatchSchema.parse({ category: null }).category).toBeNull();
+  });
+});

@@ -1,3 +1,4 @@
+import type { FormAnswerItem } from "@/lib/event-form";
 import type { EstadoEnvio, EstadoVariante } from "@/lib/medios";
 import type { NoStampReason, SaleLoyaltyDto } from "@/lib/loyalty";
 import type { CommissionSource } from "@/lib/salon/commission";
@@ -26,6 +27,12 @@ export type ServiceDto = {
   id: string;
   name: string;
   description: string | null;
+  /** Categoría con la que la Página de negocio agrupa los servicios; `null` = sin categoría. */
+  category: string | null;
+  /** Modalidad del botón en la Página de negocio: «Agendar cita» (por defecto) o «Por WhatsApp». */
+  bookingAction: "book" | "whatsapp";
+  /** Otros servicios que el cliente puede sumar al reservar («Extras disponibles»). Vacío = ninguno. */
+  extraIds: string[];
   /** Con precio variable, solo una referencia (0 = ninguna). */
   priceCents: number;
   /** `fixed`: precio del catálogo. `variable`: el monto se escribe al vender. */
@@ -215,8 +222,8 @@ export type CashReportDto = SalesReportDto & {
 export type BoardBooking = {
   id: string;
   kind: "session" | "block";
-  status: "agendada" | "realizada" | "no_show" | "cancelada";
-  source: "manual" | "ai";
+  status: "agendada" | "realizada" | "no_show" | "cancelada" | "pendiente_pago";
+  source: "manual" | "ai" | "booking_link";
   startUtc: string;
   endUtc: string;
   /** Hora de pared del negocio, `HH:mm`. */
@@ -226,6 +233,8 @@ export type BoardBooking = {
   contact: { id: string; name: string; birthdayDay?: number | null; birthdayMonth?: number | null } | null;
   staffId: string | null;
   notes: string | null;
+  /** Enlaces de reserva (Paso 2): las respuestas del formulario del evento. */
+  formAnswers: FormAnswerItem[];
   /** El servicio u oferta para el que se agendó (si se indicó). */
   itemName: string | null;
   /** Ya se cobró: no se vuelve a cobrar. */

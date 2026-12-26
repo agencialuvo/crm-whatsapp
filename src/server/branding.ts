@@ -1,7 +1,8 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import {
   DEFAULT_BRANDING,
+  LEGACY_DEFAULT_NAME,
   normalizeBranding,
   type Branding,
 } from "@/lib/branding";
@@ -104,6 +105,21 @@ export async function saveBranding(
     .update(schema.organization)
     .set({ metadata: JSON.stringify(meta) })
     .where(eq(schema.organization.id, organizationId));
+}
+
+/**
+ * Deja el nombre de la organización igual al de la marca (Perfil → «Nombre del negocio»), para que todo el
+ * sistema —pantallas internas, Super Admin, invitaciones— hable del mismo negocio y no de «Negocio de …».
+ * El nombre por defecto («LIA») o el antiguo no cuentan como nombre elegido: no pisan nada. El slug no cambia
+ * (los enlaces públicos ya compartidos siguen funcionando).
+ */
+export async function syncOrganizationName(organizationId: string, brandName: string): Promise<void> {
+  const name = brandName.trim();
+  if (!name || name === DEFAULT_BRANDING.name || name === LEGACY_DEFAULT_NAME) return;
+  await getDb()
+    .update(schema.organization)
+    .set({ name })
+    .where(and(eq(schema.organization.id, organizationId), ne(schema.organization.name, name)));
 }
 
 /** La zona horaria elegida en Marca (null = no se ha elegido: manda la de la agenda o la de por defecto). */

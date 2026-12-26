@@ -423,7 +423,7 @@ export async function registerServiceSale(
       if (bk.isTest) {
         throw new SalonError("test_booking", 409, "Una cita de prueba no se cobra.");
       }
-      if (bk.kind !== "session" || bk.status === "cancelada" || bk.status === "no_show") {
+      if (bk.kind !== "session" || bk.status === "cancelada" || bk.status === "no_show" || bk.status === "pendiente_pago") {
         throw new SalonError("booking_not_chargeable", 409, "Esa cita no se puede cobrar.");
       }
       contactId = contactId ?? bk.contactId;

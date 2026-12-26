@@ -1,4 +1,5 @@
-import { asc, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, lt, or } from "drizzle-orm";
+import { parseStoredAnswers } from "@/lib/event-form";
 import { getDb, schema } from "@/lib/db";
 import { serviceNameSql } from "@/server/business/service-label-sql";
 import { scoped } from "@/lib/db/tenant";
@@ -240,7 +241,11 @@ export async function getBoard(
           schema.booking.organizationId,
           organizationId,
           // Canceladas y no-show liberan el hueco; las de prueba no existen para la agenda real.
-          inArray(schema.booking.status, ["agendada", "realizada"]),
+          // Paso 4: una reserva esperando su pago ocupa su silla mientras la retención siga vigente.
+          or(
+            inArray(schema.booking.status, ["agendada", "realizada"]),
+            and(eq(schema.booking.status, "pendiente_pago"), gt(schema.booking.holdExpiresAt, new Date()))
+          ),
           eq(schema.booking.isTest, false),
           gte(schema.booking.scheduledAt, new Date(dayStart.getTime() - LOOKBACK_MS)),
           lt(schema.booking.scheduledAt, dayEnd)
@@ -279,6 +284,7 @@ export async function getBoard(
             : null,
         staffId: r.booking.staffId,
         notes: r.booking.notes,
+        formAnswers: parseStoredAnswers(r.booking.formAnswers),
         itemName: r.comboName ?? r.serviceName ?? null,
         sold: r.saleId !== null,
         googleConflict: r.booking.status === "agendada" && r.booking.googleConflictStart !== null,

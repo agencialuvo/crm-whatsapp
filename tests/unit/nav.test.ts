@@ -34,7 +34,7 @@ describe("barra lateral agrupada (v1.0)", () => {
     const groups = appNavGroups({ salon: true, agenda: true, role: "owner" });
     expect(groups.map((g) => g.title)).toEqual(["Trabajo", "Gestión y equipo", "Sistema"]);
     expect(labels(groups)).toEqual([
-      ["Panel", "Caja", "Citas", "Clientes"],
+      ["Panel", "Caja", "Citas", "Artefactos", "Clientes"],
       ["Servicios", "Equipo", "Gastos", "Contactos", "Medios"],
       ["Notificaciones", "Ajustes"],
     ]);
@@ -106,7 +106,7 @@ describe("ajustes por secciones", () => {
     expect(sections.map((s) => s.title)).toEqual(["Canales", "Negocio", "Sistema", "Cuenta"]);
     expect(links(sections)).toEqual({
       Canales: ["WhatsApp"],
-      Negocio: ["Marca", "Plantillas", "Equipo"],
+      Negocio: ["Perfil", "Plantillas", "Equipo"],
       Sistema: ["IA"],
       Cuenta: ["Mi perfil", "Seguridad", "Cambiar contraseña"],
     });
@@ -116,7 +116,7 @@ describe("ajustes por secciones", () => {
     // 023: con un canal social, "Estado" abre la sección.
     expect(links(settingsSections({ messenger: true }))).toEqual({
       Canales: ["Estado", "WhatsApp", "Messenger"],
-      Negocio: ["Marca", "Plantillas", "Equipo"],
+      Negocio: ["Perfil", "Plantillas", "Equipo"],
       Sistema: ["IA"],
       Cuenta: ["Mi perfil", "Seguridad", "Cambiar contraseña"],
     });
@@ -130,13 +130,13 @@ describe("ajustes por secciones", () => {
     ).toEqual(["Estado", "WhatsApp", "Instagram", "Messenger", "TikTok"]);
     expect(links(settingsSections({ agenda: true }))).toEqual({
       Canales: ["WhatsApp"],
-      Negocio: ["Marca", "Plantillas", "Equipo", "Agenda"],
+      Negocio: ["Perfil", "Plantillas", "Equipo", "Agenda"],
       Sistema: ["IA"],
       Cuenta: ["Mi perfil", "Seguridad", "Cambiar contraseña"],
     });
     expect(links(settingsSections({ atribucion: true }))).toEqual({
       Canales: ["WhatsApp"],
-      Negocio: ["Marca", "Plantillas", "Equipo", "Anuncios"],
+      Negocio: ["Perfil", "Plantillas", "Equipo", "Anuncios"],
       Sistema: ["IA"],
       Cuenta: ["Mi perfil", "Seguridad", "Cambiar contraseña"],
     });
@@ -147,7 +147,7 @@ describe("ajustes por secciones", () => {
     const sections = settingsSections({ salon: true });
     expect(sections.map((s) => s.title)).toEqual(["Canales", "Negocio", "Fidelización", "Sistema", "Cuenta"]);
     expect(links(sections).Fidelización).toEqual(["Campaña de cumpleaños", "Tarjeta de sellos"]);
-    expect(links(sections).Negocio).toEqual(["Marca", "Plantillas", "Equipo"]);
+    expect(links(sections).Negocio).toEqual(["Perfil", "Plantillas", "Equipo"]);
   });
 
   it("«IA» sale del menú cuando el consumo lo gestionan las Monedas, y no deja secciones vacías", () => {
@@ -184,7 +184,7 @@ describe("ajustes por secciones", () => {
         "/ajustes/tiktok",
         "/ajustes/ia",
         "/ajustes/calendario",
-        "/ajustes/marca",
+        "/ajustes/negocio/perfil",
         "/ajustes/plantillas",
         "/ajustes/equipo",
         "/ajustes/anuncios",

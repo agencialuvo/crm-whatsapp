@@ -7,7 +7,7 @@ import { isValidTimeZone } from "@/lib/time/slots";
  */
 const LEGACY_DEFAULT_ACCENTS = ["#0328ba", "#10b981"];
 /** El nombre por defecto anterior; se guardaba igual, sin que nadie lo eligiera. */
-const LEGACY_DEFAULT_NAME = "AGENCIA LUVO";
+export const LEGACY_DEFAULT_NAME = "AGENCIA LUVO";
 
 /**
  * White-label: nombre del CRM, acento y moneda por organización.
@@ -48,6 +48,11 @@ export type Branding = {
   currency: Currency;
   /** `null` = se dibuja con la inicial sobre el acento (ver `lib/favicon`). */
   favicon: BrandingFavicon | null;
+  /**
+   * Logo propio del negocio (barra lateral e inicio de sesión), distinto del icono de la pestaña. Opcional: sin él se
+   * usa el icono subido (`favicon`), como siempre, así que quien ya tenía uno no ve cambio alguno.
+   */
+  logo?: BrandingFavicon | null;
   /**
    * Zona horaria del negocio (IANA). Opcional: sin ella manda la que ya tuviera la agenda
    * (`calendar_settings`), y sin ninguna, la de por defecto. Define qué día es «hoy» y cómo se
@@ -224,6 +229,15 @@ export function accentCssVariables(accentHex: string): string {
   return `:root:root{${Object.entries(vars).map(([k, v]) => `${k}:${v};`).join("")}}`;
 }
 
+/**
+ * Nombre con el que el negocio se presenta al público: el de la marca (Perfil → «Nombre del negocio») si ya lo
+ * escribió; si no, el de la organización (el que se creó al registrarse, p. ej. «Negocio de Nombre Apellido»).
+ */
+export function publicBusinessName(orgName: string, branding: Partial<Branding> | null | undefined): string {
+  const saved = branding?.name?.trim().slice(0, 30);
+  return saved && saved !== LEGACY_DEFAULT_NAME && saved !== DEFAULT_BRANDING.name ? saved : orgName;
+}
+
 export function normalizeBranding(input: Partial<Branding> | null): Branding {
   const savedName = input?.name?.trim().slice(0, 30);
   const name = savedName && savedName !== LEGACY_DEFAULT_NAME ? savedName : DEFAULT_BRANDING.name;
@@ -239,7 +253,12 @@ export function normalizeBranding(input: Partial<Branding> | null): Branding {
     f && typeof f.mime === "string" && Number.isFinite(f.version)
       ? { mime: f.mime, version: Math.max(1, Math.floor(f.version)) }
       : null;
+  const l = input?.logo;
+  const logo =
+    l && typeof l.mime === "string" && Number.isFinite(l.version)
+      ? { mime: l.mime, version: Math.max(1, Math.floor(l.version)) }
+      : null;
   const tz = input?.timezone;
   const timezone = typeof tz === "string" && tz.trim() && isValidTimeZone(tz.trim()) ? tz.trim() : null;
-  return { name, accent, currency, favicon, timezone };
+  return { name, accent, currency, favicon, logo, timezone };
 }

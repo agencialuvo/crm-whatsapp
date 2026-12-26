@@ -7,6 +7,9 @@ import type { CatalogGalleryItemDto, ComboDto, ServiceDto } from "@/lib/salon/ty
 import { catalogGalleryMap, galleryOf, setCatalogGallery } from "@/server/business/catalog-media";
 import { comboStaffMap, serviceStaffMap } from "@/server/business/catalog-staff";
 import { assertImageOwned } from "@/server/business/refs";
+import { loadServiceActions, setServiceAction } from "@/server/business/service-action";
+import { loadServiceExtras, setServiceExtras } from "@/server/business/service-extras";
+import type { ServiceAction } from "@/lib/business-page";
 import {
   FOREIGN_KEY_VIOLATION,
   isPgError,
@@ -36,11 +39,14 @@ function imageUrlOf(mediaId: string | null): string | null {
   return mediaId ? `/api/medios/${mediaId}/archivo` : null;
 }
 
-function toServiceDto(r: ServiceRow, staffIds: string[], gallery: CatalogGalleryItemDto[] = []): ServiceDto {
+function toServiceDto(r: ServiceRow, staffIds: string[], gallery: CatalogGalleryItemDto[] = [], bookingAction: ServiceAction = "book", extraIds: string[] = []): ServiceDto {
   return {
     id: r.id,
     name: r.name,
     description: r.description,
+    category: r.category ?? null,
+    bookingAction,
+    extraIds,
     priceCents: r.priceCents,
     priceMode: r.priceMode,
     durationMinutes: r.durationMinutes,
@@ -175,11 +181,13 @@ export async function listServices(organizationId: string): Promise<ServiceDto[]
       )
     )
     .orderBy(asc(schema.service.name));
-  const [staffBy, galleryBy] = await Promise.all([
+  const [staffBy, galleryBy, actions, extras] = await Promise.all([
     serviceStaffMap(organizationId),
     catalogGalleryMap(organizationId, "service"),
+    loadServiceActions(organizationId),
+    loadServiceExtras(organizationId),
   ]);
-  return rows.map((r) => toServiceDto(r, staffBy.get(r.id) ?? [], galleryBy.get(r.id) ?? []));
+  return rows.map((r) => toServiceDto(r, staffBy.get(r.id) ?? [], galleryBy.get(r.id) ?? [], actions[r.id] ?? "book", extras[r.id] ?? []));
 }
 
 export async function createService(
@@ -195,6 +203,7 @@ export async function createService(
         organizationId,
         name: input.name,
         description: input.description ?? null,
+        category: input.category ?? null,
         priceCents: input.priceCents,
         priceMode: input.priceMode ?? "fixed",
         durationMinutes: input.durationMinutes ?? null,
@@ -208,7 +217,11 @@ export async function createService(
     // 0106 — La galería del agente, en la MISMA transacción: si un medio no vale, el servicio tampoco se crea.
     const gallery = input.galleryMediaIds ?? [];
     if (gallery.length > 0) await setCatalogGallery(tx, organizationId, "service", row!.id, gallery, []);
-    return toServiceDto(row!, staffIds, await galleryOf(tx, organizationId, "service", row!.id));
+    return {
+      ...toServiceDto(row!, staffIds, await galleryOf(tx, organizationId, "service", row!.id)),
+      bookingAction: await saveAction(organizationId, row!.id, input.bookingAction),
+      extraIds: await saveExtras(organizationId, row!.id, input.extraIds),
+    };
   });
 }
 
@@ -224,6 +237,7 @@ export async function updateService(
       .set({
         ...(patch.name !== undefined && { name: patch.name }),
         ...(patch.description !== undefined && { description: patch.description }),
+        ...(patch.category !== undefined && { category: patch.category }),
         ...(patch.priceCents !== undefined && { priceCents: patch.priceCents }),
         ...(patch.priceMode !== undefined && { priceMode: patch.priceMode }),
         ...(patch.durationMinutes !== undefined && {
@@ -252,12 +266,24 @@ export async function updateService(
     if (patch.galleryMediaIds !== undefined) {
       await setCatalogGallery(tx, organizationId, "service", id, patch.galleryMediaIds);
     }
-    return toServiceDto(
-      row,
-      await serviceStaffIds(tx, organizationId, id),
-      await galleryOf(tx, organizationId, "service", id)
-    );
+    const dto = toServiceDto(row, await serviceStaffIds(tx, organizationId, id), await galleryOf(tx, organizationId, "service", id));
+    return { ...dto, bookingAction: await saveAction(organizationId, id, patch.bookingAction), extraIds: await saveExtras(organizationId, id, patch.extraIds) };
   });
+}
+
+/** Guarda los extras (si vinieron) y devuelve los vigentes; sin valor, no toca nada. */
+async function saveExtras(organizationId: string, serviceId: string, ids: string[] | undefined): Promise<string[]> {
+  if (ids) return setServiceExtras(organizationId, serviceId, ids);
+  return (await loadServiceExtras(organizationId))[serviceId] ?? [];
+}
+
+/** Guarda la modalidad (si vino) y devuelve la vigente; sin valor, no toca nada. */
+async function saveAction(organizationId: string, serviceId: string, action: ServiceAction | undefined): Promise<ServiceAction> {
+  if (action) {
+    await setServiceAction(organizationId, serviceId, action);
+    return action;
+  }
+  return (await loadServiceActions(organizationId))[serviceId] ?? "book";
 }
 
 /** Lo que tiene un servicio en su historial: decide si eliminar lo BORRA o lo ARCHIVA. */

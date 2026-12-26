@@ -834,6 +834,69 @@
       "when": 1797966968515,
       "tag": "0118_analysis_proposal_versions",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1798053606566,
+      "tag": "0119_event_types",
+      "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1798055300882,
+      "tag": "0120_event_forms",
+      "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1798057836731,
+      "tag": "0121_event_self_service",
+      "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1798059475773,
+      "tag": "0122_booking_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1798146404555,
+      "tag": "0123_event_cover",
+      "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1798147006772,
+      "tag": "0124_event_hours",
+      "breakpoints": true
+    },
+    {
+      "idx": 125,
+      "version": "7",
+      "when": 1798150443387,
+      "tag": "0125_business_page",
+      "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1798150928131,
+      "tag": "0126_business_page_extras",
+      "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "7",
+      "when": 1798151528131,
+      "tag": "0127_service_category",
+      "breakpoints": true
     }
   ]
 }

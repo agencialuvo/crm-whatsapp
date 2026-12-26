@@ -58,6 +58,12 @@ export function CatalogClient({ currency }: { currency: string }) {
   const [services, setServices] = useState<ServiceDto[] | null>(null);
   const [combos, setCombos] = useState<ComboDto[] | null>(null);
   const [staff, setStaff] = useState<StaffOption[]>([]);
+  // Las categorías ya usadas (sin repetir, sin distinguir mayúsculas), como sugerencias del formulario de servicio.
+  const serviceCategories = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const s of services ?? []) if (s.category) seen.set(s.category.toLowerCase(), s.category);
+    return [...seen.values()].sort((x, y) => x.localeCompare(y, "es"));
+  }, [services]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -557,6 +563,8 @@ export function CatalogClient({ currency }: { currency: string }) {
           item={dialog.item}
           currency={currency}
           staff={staff}
+          categories={serviceCategories}
+          extraOptions={(services ?? []).filter((s) => s.active).map((s) => ({ id: s.id, name: s.name }))}
           onClose={() => setDialog(null)}
           onSaved={(saved) => {
             setServices((prev) => {

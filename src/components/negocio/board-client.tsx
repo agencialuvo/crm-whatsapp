@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { CalendarOff, ChevronLeft, ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DatePicker } from "@/components/ui/date-picker";
 import { apiFetch, describeError } from "@/components/negocio/api";
@@ -25,7 +25,9 @@ import { addDaysISO, dayIsoInTz, format12h, timeInTz } from "@/lib/time/slots";
 import { cn } from "@/lib/utils";
 import { SearchSelect } from "@/components/ui/search-select";
 import { PAGE_CONTAINER } from "@/lib/page-container";
+import { CREATE_EVENT_HREF } from "@/lib/artifacts";
 import { bookingMatches, useCitasQuery } from "@/components/negocio/citas-tabs";
+import { BookingAnswers } from "@/components/bookings/booking-answers";
 
 /** La agenda se refresca sola cada minuto aunque no llegue ningún evento. */
 const POLL_MS = 60_000;
@@ -231,6 +233,12 @@ export function BoardClient({
             >
               <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} aria-hidden />
             </Button>
+            {canManage && (
+              <Link href={CREATE_EVENT_HREF} className={buttonVariants({ variant: "outline" })}>
+                <Plus className="h-4 w-4" aria-hidden />
+                Crear evento
+              </Link>
+            )}
             <Button onClick={() => setNewBooking({})} disabled={!board || !board.open}>
               <Plus className="h-4 w-4" aria-hidden />
               Agendar cita
@@ -565,7 +573,7 @@ function BookingPanel({
         </div>
         <div className="flex justify-between gap-3">
           <dt className="text-text-3">Origen</dt>
-          <dd>{booking.source === "ai" ? "Agente de IA" : "Manual"}</dd>
+          <dd>{booking.source === "ai" ? "Agente de IA" : booking.source === "booking_link" ? "Enlace de reserva" : "Manual"}</dd>
         </div>
         {booking.notes && (
           <div className="flex justify-between gap-3">
@@ -574,6 +582,12 @@ function BookingPanel({
           </div>
         )}
       </dl>
+
+      {booking.formAnswers.length > 0 && (
+        <div className="mt-3 border-t pt-3">
+          <BookingAnswers answers={booking.formAnswers} compact />
+        </div>
+      )}
 
       <div className="mt-4 space-y-1.5">
         <label htmlFor="bk-staff" className="text-sm font-medium">

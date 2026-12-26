@@ -1,9 +1,12 @@
-import { and, asc, eq, gte, isNull, lte, sql } from "drizzle-orm";
+import { intersectHours, type EventHours } from "@/lib/event-hours";
+import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
 import { parseMeetingLink } from "@/lib/meeting-link";
-import { dayIsoInTz, labelInTz } from "@/lib/time/slots";
+import { addDaysISO, dayIsoInTz, labelInTz, zonedWallClockToUtc } from "@/lib/time/slots";
+import { withinAdvanceWindow } from "@/lib/event-types";
+import type { FormAnswerItem } from "@/lib/event-form";
 import { fullDayBlock } from "@/lib/time/calendar";
 import { CONNECTOR_META, type ConnectorId } from "@/lib/agenda-connectors";
 import {
@@ -44,6 +47,9 @@ import { requestCalendarSync } from "@/server/agenda/calendar-sync/sync";
 import { shortClientName } from "@/server/agenda/calendar-sync/event";
 import { getGoogleConnectionInfo } from "@/server/agenda/connectors/google-credentials";
 import { citasDelContacto } from "@/server/agenda/citas-contacto";
+import { bookingLinkContextFor, logBookingChange, type ChangeActor } from "@/server/agenda/booking-link";
+import { releaseExpiredHolds } from "@/server/agenda/payment-holds";
+import { holdExpiry } from "@/lib/booking-payment";
 import {
   decidirDuplicado,
   decidirReprogramar,
@@ -81,7 +87,9 @@ export type BookingErrorCode =
   /** D3 — El agente ya movió esta cita el máximo de veces: lo decide una persona (handoff). */
   | "reschedule_limit"
   /** El estado de la cita no admite esa acción (cancelar una cobrada, mover una realizada). */
-  | "not_allowed";
+  | "not_allowed"
+  /** Enlaces de reserva — el tipo de evento ya llegó a su tope de reservas de ese día. */
+  | "day_full";
 
 /** La cita que ya tiene el contacto (en `already_booked`). */
 export type ExistingBooking = { bookingId: string; startUtc: string; label: string };
@@ -118,15 +126,56 @@ export type BookingResult = {
   meetingLink: string | null;
   linkPending: boolean;
   label: string;
+  /** Paso 4: la reserva quedó `pendiente_pago` (retiene el hueco hasta `booking.holdExpiresAt`; aún no se confirma). */
+  paymentPending?: boolean;
 };
 
 /** Cuántas alternativas se devuelven cuando el hueco se ocupó. */
 const FRESH_ALTERNATIVES = 3;
 
+/**
+ * Enlaces de reserva — las reglas PROPIAS del tipo de evento con el que se reserva (`source: "booking_link"`). El
+ * motor sigue siendo el mismo (horario, turnos, bloqueos, cupos, índice único); esto solo cambia el respiro, el
+ * aviso mínimo, la ventana, el tope diario y cómo se entrega la reunión.
+ */
+export type EventBookingRules = {
+  eventTypeId: string;
+  bufferBeforeMinutes: number;
+  bufferAfterMinutes: number;
+  minNoticeMinutes: number;
+  maxAdvanceDays: number;
+  dailyBookingLimit: number | null;
+  /** Paso C: días y franjas propios (null = el horario del negocio). Se cruzan con el horario general. */
+  customHours?: EventHours | null;
+  /**
+   * `skip`: el evento no usa el conector de reuniones (presencial, llamada o sala fija): no se crea ninguna reunión y
+   * `meetingLink` es el enlace fijo (o null). `connector`: videollamada con el conector del negocio (Meet, Zoom…).
+   */
+  delivery: { kind: "skip"; meetingLink: string | null } | { kind: "connector" };
+};
+
+/** Las reglas del evento sobre los ajustes del negocio: aviso mínimo y, si las hay, sus días/horas propios. */
+function withEventRules<T extends { weeklyHours: EventHours; minNoticeHours: number }>(settings: T, rules: EventBookingRules): T {
+  return {
+    ...settings,
+    minNoticeHours: rules.minNoticeMinutes / 60,
+    weeklyHours: intersectHours(settings.weeklyHours, rules.customHours),
+  };
+}
+
 export async function createSessionBooking(input: {
   organizationId: string;
   startUtc: string;
-  source: "manual" | "ai";
+  source: "manual" | "ai" | "booking_link";
+  /** Solo con `source: "booking_link"`: las reglas del tipo de evento. */
+  eventRules?: EventBookingRules;
+  /** Paso 2: las respuestas del formulario del evento ya validadas (foto legible); null/ausente = sin formulario. */
+  formAnswers?: FormAnswerItem[] | null;
+  /**
+   * Paso 4 — El evento cobra: la reserva nace `pendiente_pago` y retiene el hueco `holdMinutes`; se confirma con
+   * `confirmBookingPayment` (booking-payment.ts). Solo con `source: "booking_link"`.
+   */
+  payment?: { mode: "deposit" | "full_payment"; amountCents: number; currency: string; holdMinutes: number };
   /** Obligatoria en el camino conversacional; de ella sale el contacto. */
   conversationId?: string | null;
   /** Camino manual del operador. */
@@ -152,10 +201,24 @@ export async function createSessionBooking(input: {
   const db = getDb();
   const loaded = await getSettings(input.organizationId);
   // El aviso mínimo es para el cliente: quien agenda a mano puede saltárselo (el respiro no).
-  const settings = input.source === "manual" ? { ...loaded, minNoticeHours: 0 } : loaded;
+  const rules = input.source === "booking_link" ? input.eventRules : undefined;
+  if (input.source === "booking_link" && !rules) {
+    throw new BookingError("invalid", "Falta el tipo de evento de la reserva");
+  }
+  // Un evento fija su propio aviso mínimo (en minutos); el resto de los orígenes, como siempre.
+  const settings =
+    input.source === "manual"
+      ? { ...loaded, minNoticeHours: 0 }
+      : rules
+        ? withEventRules(loaded, rules)
+        : loaded;
 
   if (Number.isNaN(Date.parse(input.startUtc))) {
     throw new BookingError("invalid", "Instante inválido");
+  }
+  // Ventana máxima a futuro del evento, por día del negocio.
+  if (rules && !withinAdvanceWindow(new Date(input.startUtc), input.now ?? new Date(), settings.timezone, rules.maxAdvanceDays)) {
+    throw new BookingError("invalid", "Ese día queda fuera de los días que se pueden reservar");
   }
 
   // Contexto de la conversación: contacto y si es del Laboratorio.
@@ -261,14 +324,20 @@ export async function createSessionBooking(input: {
     staffId: input.staffId ?? null,
     // Solo el operador puede asignar a alguien que no recibe citas (cubrir una ausencia, por ejemplo).
     allowExcludedStaff: input.source === "manual" && !!input.staffId,
+    // El respiro propio del tipo de evento (el del negocio siempre se respeta como mínimo).
+    ...(rules && { bufferBeforeMinutes: rules.bufferBeforeMinutes, bufferAfterMinutes: rules.bufferAfterMinutes }),
   };
 
   // REGLA 2: bajo el candado de la agenda de este negocio, el hueco se re-valida y se elige profesional. Dos
   // reservas simultáneas pasan una detrás de otra, así la segunda ya ve a la primera (también las que se
   // cruzan sin empezar a la misma hora, que el índice único no ve). Si aun así la base rechaza la fila
   // (23505: alguien que no pasa por aquí ocupó ese instante), se prueba con el siguiente libre.
+  // Paso 4: solo una reserva por enlace de un evento que cobra retiene el hueco a la espera del pago.
+  const charge = rules && !isTest ? (input.payment ?? null) : null;
   const outcome = await db.transaction(async (tx) => {
     await lockAgenda(tx, input.organizationId);
+    // Paso 4: las retenciones de pago vencidas sueltan su hueco (el índice único todavía las contaría).
+    await releaseExpiredHolds(tx, input.organizationId, ahora);
     // D6 — Otra vez, ya con el candado: dos «book_slot» simultáneos del mismo contacto pasan uno tras otro y el
     // segundo ve la cita del primero.
     if (input.source === "ai") {
@@ -283,6 +352,11 @@ export async function createSessionBooking(input: {
       db: tx,
     });
     if (!slot) return { slot: null, booking: null };
+    // Tope diario del evento: se cuenta con el candado puesto, así dos reservas simultáneas no lo pasan.
+    if (rules?.dailyBookingLimit != null) {
+      const taken = await countEventBookingsOnDay(tx, input.organizationId, rules.eventTypeId, slot.startUtc, settings.timezone, undefined, ahora);
+      if (taken >= rules.dailyBookingLimit) return { slot, booking: null, dayFull: true };
+    }
     const candidates: (string | null)[] = slot.staffIds.length > 0 ? slot.staffIds : [null];
     for (const staffId of candidates) {
       try {
@@ -293,7 +367,10 @@ export async function createSessionBooking(input: {
               id: newId("booking"),
               organizationId: input.organizationId,
               kind: "session",
-              source: input.source === "ai" ? "ai" : "manual",
+              source: input.source,
+              eventTypeId: rules?.eventTypeId ?? null,
+              formAnswers: input.formAnswers && input.formAnswers.length > 0 ? input.formAnswers : null,
+              ...(charge && { status: "pendiente_pago" as const, holdExpiresAt: holdExpiry(ahora, charge.holdMinutes) }),
               contactId,
               conversationId: input.conversationId ?? null,
               leadId: leadRows[0]?.id ?? null,
@@ -309,6 +386,16 @@ export async function createSessionBooking(input: {
               notes: input.notes ?? null,
             })
             .returning();
+          if (charge) {
+            await sp.insert(schema.bookingPayment).values({
+              id: newId("bookingPayment"),
+              organizationId: input.organizationId,
+              bookingId: inserted[0]!.id,
+              mode: charge.mode,
+              amountCents: charge.amountCents,
+              currency: charge.currency,
+            });
+          }
           return inserted[0]!;
         });
         return { slot, booking: row };
@@ -322,6 +409,9 @@ export async function createSessionBooking(input: {
   if (outcome.duplicado) {
     const { veredicto, previas } = outcome.duplicado;
     return await resolverDuplicado(veredicto, previas, settings, input.organizationId, input.conversationId);
+  }
+  if ("dayFull" in outcome && outcome.dayFull) {
+    throw new BookingError("day_full", "Ese día ya no tiene lugares disponibles");
   }
   if (!outcome.slot) {
     throw new BookingError(
@@ -356,47 +446,116 @@ export async function createSessionBooking(input: {
     );
   }
 
-  // Efectos secundarios: ninguno puede revertir la cita.
-  const delivered = await deliverMeeting(booking, settings, contactName);
+  // Paso 4: con cobro, la reserva solo retiene el hueco. Sin reunión, sin Google Calendar, sin confirmación ni
+  // recordatorios y sin aviso al equipo: todo eso sale al confirmarse el pago (`completeNewBooking`).
+  if (booking.status === "pendiente_pago") {
+    await logBookingChange({ organizationId: input.organizationId, bookingId: booking.id, kind: "created", actor: "client", toAt: booking.scheduledAt });
+    publish(input.organizationId, { type: "booking.updated", data: { bookingId: booking.id } });
+    return {
+      booking,
+      meetingLink: null,
+      linkPending: false,
+      label: labelInTz(slot.startUtc, settings.timezone),
+      paymentPending: true,
+    };
+  }
+
+  return await completeNewBooking({
+    booking,
+    rules,
+    settings,
+    contactName,
+    contactId,
+    isTest,
+    source: input.source,
+    startUtc: slot.startUtc,
+    logCreated: true,
+  });
+}
+
+/**
+ * Todo lo que pasa cuando una cita NUEVA queda confirmada: la reunión, Google Calendar, el avance del lead, el historial,
+ * la confirmación y los recordatorios (automatizaciones) y el aviso al equipo. Lo usa `createSessionBooking` (cita sin
+ * cobro) y la confirmación del pago (Paso 4: `confirmBookingPayment`), así una cita pagada sale igual que una gratis.
+ * Ninguno de estos efectos puede revertir la cita.
+ */
+export async function completeNewBooking(input: {
+  booking: BookingRow;
+  rules: EventBookingRules | undefined;
+  settings: CalendarSettings;
+  contactName: string;
+  contactId: string;
+  isTest: boolean;
+  source: "manual" | "ai" | "booking_link";
+  startUtc: string;
+  /** false cuando el historial ya tiene «creada» (la cita nació pendiente de pago). */
+  logCreated: boolean;
+}): Promise<BookingResult> {
+  const { booking, rules, settings, contactName, contactId, isTest, source, startUtc } = input;
+  const organizationId = booking.organizationId;
+  // Un evento presencial, de llamada o con sala fija no pide reunión al conector: solo se guarda su enlace fijo.
+  const delivered =
+    rules?.delivery.kind === "skip"
+      ? await persistDelivery(booking.id, {
+          externalRef: null,
+          meetingLink: parseMeetingLink(rules.delivery.meetingLink),
+          linkPending: false,
+        })
+      : await deliverMeeting(booking, settings, contactName);
   // Paso 3: publicarla en Google Calendar (si está encendido). En segundo plano: nunca la retrasa.
-  await requestCalendarSync(input.organizationId, delivered.id);
+  await requestCalendarSync(organizationId, delivered.id);
   // 044: agendar una cita lleva al lead a «Interesado» (solo desde Nuevo / En conversación, nunca hacia atrás;
   // una cita de prueba no mueve nada). Reemplaza al antiguo «avanza una etapa» sin mirar cuál era.
   if (!isTest) {
-    await advanceLeadForContact({ organizationId: input.organizationId, contactId, rule: "booking" });
+    await advanceLeadForContact({ organizationId, contactId, rule: "booking" });
   }
 
-  publish(input.organizationId, {
+  publish(organizationId, {
     type: "booking.updated",
     data: { bookingId: delivered.id },
   });
 
   // Automatizaciones: una cita nueva puede arrancar un flujo (recordatorios). Nunca lanza, y una cita de
   // prueba jamás dispara nada.
+  // Paso 3: la cita por enlace queda en su historial y presta sus datos (evento, lugar, enlace de gestión…) a la
+  // confirmación y a los recordatorios.
+  if (rules && input.logCreated) {
+    await logBookingChange({ organizationId, bookingId: delivered.id, kind: "created", actor: "client", toAt: delivered.scheduledAt });
+  }
   await onBookingCreated({
-    organizationId: input.organizationId,
+    organizationId,
     bookingId: delivered.id,
     contactId,
     scheduledAt: delivered.scheduledAt,
     isTest,
+    linkContext: rules ? await bookingLinkContextFor(delivered) : null,
   });
 
   // Aviso al equipo solo cuando la agenda el agente de IA: la cita que agenda una
   // persona del equipo ya la conoce quien la agendó (y las de prueba no cuentan).
-  if (input.source === "ai" && !isTest) {
-    await notify(input.organizationId, {
+  if (source === "ai" && !isTest) {
+    await notify(organizationId, {
       title: "Cita agendada por el agente",
-      message: `${contactName} · ${labelInTz(slot.startUtc, settings.timezone)}`,
+      message: `${contactName} · ${labelInTz(startUtc, settings.timezone)}`,
       category: "cita",
-      link: bookingLink(slot.startUtc, settings.timezone, delivered.id),
+      link: bookingLink(startUtc, settings.timezone, delivered.id),
     });
+  }
+  // Una reserva por enlace nadie del equipo la agendó: se avisa siempre (las de prueba no cuentan).
+  if (source === "booking_link" && !isTest) {
+    await notify(organizationId, {
+      title: "Nueva reserva por enlace",
+      message: `${contactName} · ${labelInTz(startUtc, settings.timezone)}`,
+      category: "cita",
+      link: bookingLink(startUtc, settings.timezone, delivered.id),
+    }).catch((err) => console.warn(`[agenda] no pude avisar la reserva por enlace: ${err}`));
   }
 
   return {
     booking: delivered,
     meetingLink: delivered.meetingLink,
     linkPending: delivered.linkPending,
-    label: labelInTz(slot.startUtc, settings.timezone),
+    label: labelInTz(startUtc, settings.timezone),
   };
 }
 
@@ -434,7 +593,13 @@ function bookingLink(startUtc: string | Date, timezone: string, bookingId: strin
  * Cuántas citas vigentes caen dentro de un tramo: al bloquear un día completo no se cancela nada a escondidas, pero
  * quien bloquea tiene que saber que esas citas siguen en pie.
  */
-async function countActiveSessionsIn(organizationId: string, startMs: number, endMs: number): Promise<number> {
+async function countActiveSessionsIn(
+  organizationId: string,
+  startMs: number,
+  endMs: number,
+  /** Solo las de este profesional (un día libre de una persona no afecta las citas de las demás). */
+  staffId?: string | null
+): Promise<number> {
   const rows = await getDb()
     .select({ scheduledAt: schema.booking.scheduledAt, durationMinutes: schema.booking.durationMinutes })
     .from(schema.booking)
@@ -446,6 +611,7 @@ async function countActiveSessionsIn(organizationId: string, startMs: number, en
           eq(schema.booking.kind, "session"),
           eq(schema.booking.status, "agendada"),
           eq(schema.booking.isTest, false),
+          ...(staffId ? [eq(schema.booking.staffId, staffId)] : []),
           gte(schema.booking.scheduledAt, new Date(startMs - 24 * 3_600_000)),
           lte(schema.booking.scheduledAt, new Date(endMs))
         )
@@ -469,7 +635,15 @@ export async function createBlock(input: {
   /** Día completo del negocio; ignora `startUtc` y `durationMinutes`. */
   day?: string;
   notes?: string | null;
+  /**
+   * Un día libre o bloqueo de UNA persona: el motor solo le quita los cupos a ella (`staffBusy`); el resto del equipo
+   * sigue atendiendo. Sin él, el bloqueo es de todo el negocio. Debe ser un profesional activo de la organización.
+   */
+  staffId?: string | null;
 }): Promise<BookingRow & { affectedSessions: number }> {
+  if (input.staffId && !(await isActiveStaff(getDb(), input.organizationId, input.staffId))) {
+    throw new BookingError("invalid", "Ese profesional no existe o está inactivo");
+  }
   let startUtc = input.startUtc;
   let durationMinutes = input.durationMinutes;
   if (input.day) {
@@ -492,6 +666,7 @@ export async function createBlock(input: {
         organizationId: input.organizationId,
         kind: "block",
         source: "manual",
+        staffId: input.staffId ?? null,
         scheduledAt: new Date(startMs),
         durationMinutes,
         notes: input.notes ?? null,
@@ -503,7 +678,7 @@ export async function createBlock(input: {
       data: { bookingId: block.id },
     });
     const affectedSessions = input.day
-      ? await countActiveSessionsIn(input.organizationId, startMs, startMs + durationMinutes * 60_000)
+      ? await countActiveSessionsIn(input.organizationId, startMs, startMs + durationMinutes * 60_000, input.staffId)
       : 0;
     return { ...block, affectedSessions };
   } catch (err) {
@@ -531,6 +706,13 @@ export async function rescheduleBooking(input: {
    * tiene no puede a esa hora, se rechaza) y explicando el motivo del rechazo.
    */
   manual?: boolean;
+  /**
+   * Paso 3 — Una cita por enlace movida con las reglas de SU tipo de evento (aviso mínimo, ventana, respiro y tope
+   * diario del evento), como lo hace el cliente desde su enlace de gestión.
+   */
+  eventRules?: EventBookingRules;
+  /** Quién la mueve, para el historial (por defecto: el equipo, o el sistema si la mueve el agente). */
+  actor?: ChangeActor;
 }): Promise<BookingResult> {
   const db = getDb();
   const booking = await getOwnBooking(input.organizationId, input.bookingId);
@@ -538,12 +720,26 @@ export async function rescheduleBooking(input: {
   if (booking.status === "cancelada") {
     throw new BookingError("invalid", "La cita está cancelada");
   }
+  if (booking.status === "pendiente_pago") {
+    throw new BookingError("not_allowed", "La reserva espera su pago: confirma el pago antes de moverla.");
+  }
   if (booking.kind === "session" && (booking.status === "realizada" || booking.status === "no_show")) {
     throw new BookingError("not_allowed", "Solo se puede reprogramar una cita agendada.");
   }
 
   const loaded = await getSettings(input.organizationId);
-  const settings = input.manual ? { ...loaded, minNoticeHours: 0 } : loaded;
+  const rules = input.eventRules;
+  if (rules && booking.eventTypeId !== rules.eventTypeId) {
+    throw new BookingError("invalid", "La cita no pertenece a ese tipo de evento");
+  }
+  if (rules && !withinAdvanceWindow(new Date(input.startUtc), input.now ?? new Date(), loaded.timezone, rules.maxAdvanceDays)) {
+    throw new BookingError("invalid", "Ese día queda fuera de los días que se pueden reservar");
+  }
+  const settings = input.manual
+    ? { ...loaded, minNoticeHours: 0 }
+    : rules
+      ? withEventRules(loaded, rules)
+      : loaded;
   const keepStaff =
     input.manual && !input.staffId && booking.kind === "session" && booking.staffId
       ? (await isActiveStaff(db, input.organizationId, booking.staffId))
@@ -559,7 +755,10 @@ export async function rescheduleBooking(input: {
     durationMinutes: booking.durationMinutes,
     serviceId: booking.serviceId,
     comboId: booking.comboId,
+    // El respiro propio del tipo de evento (el del negocio siempre se respeta como mínimo).
+    ...(rules && { bufferBeforeMinutes: rules.bufferBeforeMinutes, bufferAfterMinutes: rules.bufferAfterMinutes }),
   };
+  let dayFull = false;
 
   const outcome = await db.transaction(async (tx) => {
     await lockAgenda(tx, input.organizationId);
@@ -613,6 +812,14 @@ export async function rescheduleBooking(input: {
     }
 
     timeChanged = !input.manual || Date.parse(slot.startUtc) !== booking.scheduledAt.getTime();
+    // Tope diario del evento, con el candado puesto y sin contar a la propia cita (moverla dentro del mismo día no suma).
+    if (rules?.dailyBookingLimit != null) {
+      const taken = await countEventBookingsOnDay(tx, input.organizationId, rules.eventTypeId, slot.startUtc, settings.timezone, booking.id, input.now ?? new Date());
+      if (taken >= rules.dailyBookingLimit) {
+        dayFull = true;
+        return { slot: null, next: null };
+      }
+    }
     for (const staffId of candidates) {
       try {
         const next = await tx.transaction(async (sp) => {
@@ -641,6 +848,9 @@ export async function rescheduleBooking(input: {
     return { slot, next: null };
   });
 
+  if (dayFull) {
+    throw new BookingError("day_full", "Ese día ya no tiene lugares disponibles");
+  }
   if (!outcome.slot) {
     throw new BookingError("slot_taken", rejection ?? "Ese horario ya no está disponible");
   }
@@ -672,12 +882,24 @@ export async function rescheduleBooking(input: {
   // Automatizaciones: lo pendiente estaba anclado a la hora vieja; se cancela y el flujo se rearma con la
   // hora nueva. Nunca lanza.
   if (next.kind === "session" && timeChanged) {
+    // Paso 3: una cita por enlace deja constancia del cambio y rearma sus mensajes con la hora nueva.
+    if (next.eventTypeId) {
+      await logBookingChange({
+        organizationId: input.organizationId,
+        bookingId: next.id,
+        kind: "rescheduled",
+        actor: input.actor ?? (input.byAgent ? "system" : "team"),
+        fromAt: booking.scheduledAt,
+        toAt: next.scheduledAt,
+      });
+    }
     await onBookingRescheduled({
       organizationId: input.organizationId,
       bookingId: next.id,
       contactId: next.contactId,
       scheduledAt: next.scheduledAt,
       isTest: next.isTest,
+      linkContext: next.eventTypeId ? await bookingLinkContextFor(next) : null,
     });
   }
   return {
@@ -855,6 +1077,8 @@ export async function rescheduleForAgent(input: {
 export async function cancelBooking(input: {
   organizationId: string;
   bookingId: string;
+  /** Quién cancela, para el historial de una cita por enlace (por defecto: el equipo). */
+  actor?: ChangeActor;
 }): Promise<void> {
   const db = getDb();
   const booking = await getOwnBooking(input.organizationId, input.bookingId);
@@ -875,16 +1099,39 @@ export async function cancelBooking(input: {
     if (sale) throw new BookingError("not_allowed", "Esta cita ya está cobrada: no se puede cancelar.");
   }
 
+  const wasAwaitingPayment = booking.status === "pendiente_pago";
   await db
     .update(schema.booking)
-    .set({ status: "cancelada", updatedAt: new Date() })
+    .set({ status: "cancelada", holdExpiresAt: null, updatedAt: new Date() })
     .where(eq(schema.booking.id, booking.id));
+  // Paso 4: cancelar una reserva que esperaba su pago cierra también su cobro (el hueco ya quedó libre).
+  if (wasAwaitingPayment) {
+    await db
+      .update(schema.bookingPayment)
+      .set({ status: "cancelled", updatedAt: new Date() })
+      .where(
+        scoped(
+          schema.bookingPayment.organizationId,
+          input.organizationId,
+          and(eq(schema.bookingPayment.bookingId, booking.id), eq(schema.bookingPayment.status, "pending"))
+        )
+      );
+  }
 
   const settings = await getSettings(input.organizationId);
   await withConnector(booking, settings, async (conn, externalRef) => {
     await conn.deleteMeeting(externalRef);
   });
   await requestCalendarSync(input.organizationId, booking.id);
+  if (booking.eventTypeId) {
+    await logBookingChange({
+      organizationId: input.organizationId,
+      bookingId: booking.id,
+      kind: "cancelled",
+      actor: input.actor ?? "team",
+      fromAt: booking.scheduledAt,
+    });
+  }
 
   publish(input.organizationId, {
     type: "booking.updated",
@@ -903,6 +1150,9 @@ export async function markBookingStatus(input: {
   const db = getDb();
   const booking = await getOwnBooking(input.organizationId, input.bookingId);
   assertNotExternal(booking);
+  if (booking.status === "pendiente_pago") {
+    throw new BookingError("not_allowed", "La reserva espera su pago: confírmalo (o libera el hueco) antes de marcarla.");
+  }
   try {
     await db
       .update(schema.booking)
@@ -1242,7 +1492,7 @@ async function getOwnBooking(
   return rows[0];
 }
 
-async function getContactName(
+export async function getContactName(
   organizationId: string,
   contactId: string
 ): Promise<string> {
@@ -1259,6 +1509,50 @@ async function getContactName(
     )
     .limit(1);
   return rows[0]?.name ?? "";
+}
+
+/**
+ * Enlaces de reserva — cuántas citas vigentes de UN tipo de evento caen en el DÍA (del negocio) del instante dado.
+ * Las canceladas y las no asistidas liberan su lugar; las de prueba no cuentan. Se llama con el candado de la agenda.
+ */
+export async function countEventBookingsOnDay(
+  db: Pick<ReturnType<typeof getDb>, "select">,
+  organizationId: string,
+  eventTypeId: string,
+  instantUtc: string,
+  timezone: string,
+  /** Una cita que no se cuenta (la que se está moviendo). */
+  excludeBookingId?: string,
+  /** «Ahora», para saber si una retención de pago sigue vigente. */
+  now: Date = new Date()
+): Promise<number> {
+  const day = dayIsoInTz(new Date(instantUtc), timezone);
+  const from = zonedWallClockToUtc(day, "00:00", timezone);
+  const to = zonedWallClockToUtc(addDaysISO(day, 1), "00:00", timezone);
+  if (!from || !to) return 0;
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(schema.booking)
+    .where(
+      scoped(
+        schema.booking.organizationId,
+        organizationId,
+        and(
+          eq(schema.booking.eventTypeId, eventTypeId),
+          eq(schema.booking.kind, "session"),
+          eq(schema.booking.isTest, false),
+          // Paso 4: una reserva esperando su pago (con la retención vigente) también cuenta contra el tope.
+          or(
+            inArray(schema.booking.status, ["agendada", "realizada"]),
+            and(eq(schema.booking.status, "pendiente_pago"), gt(schema.booking.holdExpiresAt, now))
+          ),
+          gte(schema.booking.scheduledAt, from),
+          lt(schema.booking.scheduledAt, to),
+          excludeBookingId ? ne(schema.booking.id, excludeBookingId) : undefined
+        )
+      )
+    );
+  return row?.n ?? 0;
 }
 
 /**

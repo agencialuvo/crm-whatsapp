@@ -1,0 +1,2 @@
+ALTER TABLE "event_type" ADD COLUMN "cover_media_id" text;--> statement-breakpoint
+ALTER TABLE "event_type" ADD CONSTRAINT "event_type_cover_media_id_media_library_item_id_fk" FOREIGN KEY ("cover_media_id") REFERENCES "public"."media_library_item"("id") ON DELETE set null ON UPDATE no action;

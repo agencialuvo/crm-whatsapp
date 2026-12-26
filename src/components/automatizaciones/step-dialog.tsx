@@ -1483,7 +1483,7 @@ export function StepDialog({
             <Field
               label="Hora de envío"
               htmlFor="step-window-mode"
-              hint="En la hora del negocio (Ajustes → Marca). Si cae fuera, el envío se retrasa a la próxima hora permitida: nunca se adelanta."
+              hint="En la hora del negocio (Ajustes → Perfil). Si cae fuera, el envío se retrasa a la próxima hora permitida: nunca se adelanta."
             >
               <SearchSelect
                 id="step-window-mode"

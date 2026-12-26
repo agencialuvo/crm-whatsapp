@@ -117,9 +117,18 @@ const optionalDuration = z
   .nullish()
   .transform((v) => (v === undefined ? undefined : (v ?? null)));
 
+/** Largo máximo de la categoría de un servicio. */
+export const SERVICE_CATEGORY_MAX = 60;
+
 export const serviceInputSchema = z.object({
   name,
   description: optionalText(500),
+  /** Categoría libre para agrupar en la Página de negocio. Vacío = sin categoría (en un PATCH, la quita). */
+  category: optionalText(SERVICE_CATEGORY_MAX).transform((v) => (typeof v === "string" ? v.replace(/\s+/g, " ") : v)),
+  /** Modalidad de acción: ausente = no se toca (al crear, «Agendar cita»). */
+  bookingAction: z.enum(["book", "whatsapp"]).optional(),
+  /** Extras disponibles al reservar: ids de otros servicios (`[]` los quita; ausente = no se toca). */
+  extraIds: z.array(z.string().min(1).max(64)).max(20, "Máximo 20 extras").optional(),
   /** Con precio variable es una referencia opcional (0 = sin referencia). */
   priceCents: cents,
   /** Ausente = `fixed` al crear; en un PATCH, no se toca. */

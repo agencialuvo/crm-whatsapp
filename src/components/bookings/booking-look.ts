@@ -9,6 +9,7 @@ export const STATUS_LABEL: Record<Booking["status"], string> = {
   realizada: "Realizada",
   no_show: "No asistió",
   cancelada: "Cancelada",
+  pendiente_pago: "Pendiente de pago",
 };
 
 /** Una cita agendada cuya asistencia ya se confirmó (a mano o por el cliente). */

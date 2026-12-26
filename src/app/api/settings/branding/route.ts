@@ -4,7 +4,7 @@ import { getSessionOrNull } from "@/lib/auth/session";
 import { DEFAULT_BRANDING, isValidHex, resolveAccentSet } from "@/lib/branding";
 import { CURRENCIES } from "@/lib/money";
 import { isValidTimeZone } from "@/lib/time/slots";
-import { getBranding, saveBranding } from "@/server/branding";
+import { getBranding, saveBranding, syncOrganizationName } from "@/server/branding";
 
 export const dynamic = "force-dynamic";
 
@@ -45,8 +45,11 @@ export const PUT = withAuth(async (session, req: Request) => {
   await saveBranding(session.organizationId, {
     ...body.data,
     favicon: actual.favicon,
+    logo: actual.logo ?? null,
     // Sin zona en el cuerpo se conserva la que ya había.
     timezone: body.data.timezone ?? actual.timezone ?? null,
   });
+  // El nombre de la organización sigue al de la marca (un solo nombre en todo el sistema).
+  await syncOrganizationName(session.organizationId, body.data.name);
   return Response.json({ ok: true });
 });

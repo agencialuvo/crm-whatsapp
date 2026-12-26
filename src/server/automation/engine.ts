@@ -1,3 +1,4 @@
+import { readBookingLinkContext } from "@/lib/booking-manage";
 import {
   OUT_OF_WINDOW_ERROR,
   OUT_OF_WINDOW_MEDIA_ERROR,
@@ -623,6 +624,7 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
         birthday: readBirthdayContext(ctx),
         birthdayValidUntil: readBirthdayValidUntil(ctx),
         repurchase: readRepurchaseContext(ctx),
+        bookingLink: readBookingLinkContext(ctx),
       });
       const merged = mergeVars(current, { [cfg.data.key]: value });
       if (!merged.ok) return await fail(merged.code, { detail: merged.message, key: cfg.data.key });
@@ -825,6 +827,8 @@ export async function processRow(row: Row, deps: Deps): Promise<Outcome> {
       birthdayValidUntil: readBirthdayValidUntil(ctx),
       // Recordatorio de recompra: `{{dias_sin_venir}}`, `{{ciclo}}`, `{{ultima_visita}}`.
       repurchase: readRepurchaseContext(ctx),
+      // Cita por enlace de reserva: `{{evento}}`, `{{lugar}}`, `{{enlace_reunion}}`, `{{enlace_gestion}}`…
+      bookingLink: readBookingLinkContext(ctx),
       name: target.contactName,
       dates: { today: todayInTz(now, tz) },
       fecha: bookingIso && tz ? dayLabelInTz(bookingIso, tz, now) : null,

@@ -21,6 +21,8 @@ import {
 import { ConnectorCredentials } from "@/components/settings/connector-credentials";
 import { GoogleCalendarCard } from "@/components/settings/google-calendar-card";
 import { TimeInput } from "@/components/ui/time-input";
+import { DaysOffCard } from "@/components/settings/days-off-card";
+import { MODALITY_LABELS, attendsOnline, type AttentionModality } from "@/lib/business-profile";
 
 /**
  * 015 — Ajustes → Agenda: cuándo atiende el negocio y cómo se entrega la
@@ -63,13 +65,21 @@ export function AgendaClient() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // Cómo atiende el negocio (Perfil del negocio): decide cuánto espacio ocupa la entrega de reuniones virtuales.
+  const [modality, setModality] = useState<AttentionModality>("ambas");
+  const [showVirtual, setShowVirtual] = useState(false);
 
   useEffect(() => {
     void (async () => {
-      const [cfg, avail] = await Promise.all([
+      const [cfg, avail, prof] = await Promise.all([
         fetch("/api/calendar/settings").catch(() => null),
         fetch("/api/calendar/availability").catch(() => null),
+        fetch("/api/settings/business-profile").catch(() => null),
       ]);
+      if (prof?.ok) {
+        const data = (await prof.json()) as { profile: { modality: AttentionModality } };
+        setModality(data.profile.modality);
+      }
       if (cfg?.ok) {
         const data = (await cfg.json()) as { settings: Settings };
         setSettings(data.settings);
@@ -167,6 +177,10 @@ export function AgendaClient() {
   }
 
   if (!settings) return <p className="text-sm text-text-3">Cargando…</p>;
+
+  // Presencial: la entrega virtual se pliega, salvo que ya haya algo configurado (nunca se esconde una config en uso).
+  const virtualOpen =
+    attendsOnline(modality) || showVirtual || settings.connector !== "enlace-fijo" || !!settings.meetingLink?.trim();
 
   return (
     <div className="max-w-2xl space-y-4">
@@ -296,13 +310,13 @@ export function AgendaClient() {
             />
             <p className="text-xs text-text-3">Para citas sin servicio u oferta, o cuyo servicio no tiene duración.</p>
           </div>
-          <div className="col-span-2 space-y-1.5">
-            <Label htmlFor="tz">Zona horaria</Label>
-            <Input id="tz" value={settings.timezone} readOnly disabled />
+          <div className="col-span-2 space-y-1">
+            <p className="text-sm font-medium">Zona horaria activa</p>
+            <p className="text-sm">{settings.timezone}</p>
             <p className="text-xs text-text-3">
-              Es la del negocio: se cambia en{" "}
-              <Link href="/ajustes/marca" className="underline underline-offset-2">
-                Ajustes → Negocio → Marca
+              Es la del negocio y se cambia en un solo lugar:{" "}
+              <Link href="/ajustes/negocio/perfil" className="underline underline-offset-2">
+                Ajustes → Negocio → Perfil
               </Link>
               .
             </p>
@@ -310,69 +324,116 @@ export function AgendaClient() {
         </CardContent>
       </Card>
 
+      <DaysOffCard onChanged={() => void refreshPreview()} />
+
       <Card>
         <CardHeader>
-          <CardTitle>Cómo se entrega la reunión</CardTitle>
+          <CardTitle>Próximos huecos</CardTitle>
           <CardDescription>
-            El enlace fijo no depende de nadie. Los demás conectan con tu propia
-            cuenta del proveedor y, si alguna vez falla, la cita se agenda igual
-            y el enlace queda pendiente de reintentar.
+            Lo que se le ofrecería a un cliente ahora mismo. Se actualiza al guardar y al cerrar o reabrir días libres.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-2">
-          {CONNECTOR_ORDER.map((id) => {
-            const meta = CONNECTOR_META[id];
-            const active = settings.connector === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => patch({ connector: id })}
-                className={cn(
-                  "block w-full rounded-sm border px-3 py-2.5 text-left transition-colors",
-                  active
-                    ? "border-brand bg-brand-tint"
-                    : "border-border hover:bg-accent"
-                )}
-              >
-                <span
-                  className={cn(
-                    "block text-sm font-semibold",
-                    active && "text-brand-text"
-                  )}
-                >
-                  {meta.label}
-                  {!meta.external && (
-                    <span className="ml-2 text-[11px] font-normal text-text-3">
-                      sin dependencias
-                    </span>
-                  )}
-                </span>
-                <span className="mt-0.5 block text-xs text-text-2">
-                  {meta.description}
-                </span>
-              </button>
-            );
-          })}
+        <CardContent>
+          {slots === null && <p className="text-sm text-text-3">Calculando…</p>}
+          {slots?.length === 0 && (
+            <p className="text-sm text-text-3">
+              Sin huecos: revisa el horario, el aviso mínimo o si ya está todo
+              ocupado.
+            </p>
+          )}
+          {slots && slots.length > 0 && (
+            <ul className="space-y-1 text-sm">
+              {slots.map((s, i) => (
+                <li key={i}>{s.label}</li>
+              ))}
+            </ul>
+          )}
         </CardContent>
       </Card>
 
-      {settings.connector === "enlace-fijo" && (
+      {virtualOpen ? (
+        <>
         <Card>
           <CardHeader>
-            <CardTitle>Tu sala de siempre</CardTitle>
+            <CardTitle>Cómo se entrega la reunión</CardTitle>
             <CardDescription>
-              Se comparte tal cual al confirmar una cita. Si lo dejas vacío, las
-              citas se agendan igual y sin enlace — nadie promete un enlace que
-              no existe.
+              El enlace fijo no depende de nadie. Los demás conectan con tu propia
+              cuenta del proveedor y, si alguna vez falla, la cita se agenda igual
+              y el enlace queda pendiente de reintentar.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {CONNECTOR_ORDER.map((id) => {
+              const meta = CONNECTOR_META[id];
+              const active = settings.connector === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => patch({ connector: id })}
+                  className={cn(
+                    "block w-full rounded-sm border px-3 py-2.5 text-left transition-colors",
+                    active
+                      ? "border-brand bg-brand-tint"
+                      : "border-border hover:bg-accent"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "block text-sm font-semibold",
+                      active && "text-brand-text"
+                    )}
+                  >
+                    {meta.label}
+                    {!meta.external && (
+                      <span className="ml-2 text-[11px] font-normal text-text-3">
+                        sin dependencias
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-text-2">
+                    {meta.description}
+                  </span>
+                </button>
+              );
+            })}
+          </CardContent>
+        </Card>
+
+        {settings.connector === "enlace-fijo" && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Tu sala de siempre</CardTitle>
+              <CardDescription>
+                Se comparte tal cual al confirmar una cita. Si lo dejas vacío, las
+                citas se agendan igual y sin enlace — nadie promete un enlace que
+                no existe.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Input
+                value={settings.meetingLink ?? ""}
+                onChange={(e) => patch({ meetingLink: e.target.value })}
+                placeholder="https://…  (opcional)"
+              />
+            </CardContent>
+          </Card>
+        )}
+        </>
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle>Cómo se entrega la reunión</CardTitle>
+            <CardDescription>
+              Tu negocio atiende de forma {MODALITY_LABELS[modality].toLowerCase()}, así que las reuniones por enlace no
+              hacen falta y las citas se agendan sin enlace. Si alguna vez ofreces una llamada o videollamada, actívalo
+              aquí.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Input
-              value={settings.meetingLink ?? ""}
-              onChange={(e) => patch({ meetingLink: e.target.value })}
-              placeholder="https://…  (opcional)"
-            />
+            <Button type="button" variant="outline" onClick={() => setShowVirtual(true)}>
+              Configurar reuniones virtuales
+            </Button>
           </CardContent>
         </Card>
       )}
@@ -400,31 +461,6 @@ export function AgendaClient() {
         meetSelected={settings.connector === "google"}
         onSyncSaved={(next) => setSettings((s) => (s ? { ...s, ...next } : s))}
       />
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Próximos huecos</CardTitle>
-          <CardDescription>
-            Lo que se le ofrecería a un cliente ahora mismo.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {slots === null && <p className="text-sm text-text-3">Calculando…</p>}
-          {slots?.length === 0 && (
-            <p className="text-sm text-text-3">
-              Sin huecos: revisa el horario, el aviso mínimo o si ya está todo
-              ocupado.
-            </p>
-          )}
-          {slots && slots.length > 0 && (
-            <ul className="space-y-1 text-sm">
-              {slots.map((s, i) => (
-                <li key={i}>{s.label}</li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
     </div>
   );
 }

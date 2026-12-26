@@ -1,3 +1,4 @@
+import type { BookingLinkRunContext } from "@/lib/booking-manage";
 import {
   bookingCompletedDedupeKey,
   saleCompletedDedupeKey,
@@ -457,6 +458,8 @@ export type BookingEvent = {
   scheduledAt: Date;
   /** Una cita del Laboratorio (sandbox) jamás dispara nada. */
   isTest?: boolean;
+  /** Paso 3: los datos de una cita por enlace (`{{evento}}`, `{{enlace_gestion}}`…); ver `bookingLinkContextFor`. */
+  linkContext?: BookingLinkRunContext | null;
 };
 
 /** Emite el evento de cita: arranca cada flujo de ese disparador, anclado a la cita. */
@@ -475,9 +478,14 @@ async function enqueueBookingFlows(
       contactId: input.contactId,
       dedupeKey,
       bookingId: input.bookingId,
+      // Paso 3: quien reservó por el enlace aún no tiene chat; si el flujo es de plantillas aprobadas se le abre.
+      allowOpenChat: !!input.linkContext,
       // Bloque 3 — La hora a la que queda anclada la ejecución: el motor la compara antes de cada paso
       // (`bookingAnchorGuard`) y cancela si la cita se movió y la cancelación inmediata no alcanzó.
-      context: { [BOOKING_ANCHOR_KEY]: input.scheduledAt.toISOString() },
+      context: {
+        [BOOKING_ANCHOR_KEY]: input.scheduledAt.toISOString(),
+        ...(input.linkContext ? { bookingLink: input.linkContext } : {}),
+      },
     },
     store,
     now

@@ -61,7 +61,7 @@ export function shortClientName(fullName: string | null | undefined): string {
 export type CalendarEventInput = {
   bookingId: string;
   organizationId: string;
-  status: "agendada" | "realizada" | "no_show" | "cancelada";
+  status: "agendada" | "realizada" | "no_show" | "cancelada" | "pendiente_pago";
   confirmed: boolean;
   startUtc: string;
   durationMinutes: number;
@@ -75,7 +75,7 @@ export type CalendarEventInput = {
   staffName: string | null;
   notes: string | null;
   meetingLink: string | null;
-  source: "manual" | "ai";
+  source: "manual" | "ai" | "booking_link";
   /** Enlace a la cita en Vocero (absoluto). */
   crmLink: string | null;
 };
@@ -95,6 +95,7 @@ const PREFIX: Record<CalendarEventInput["status"], string> = {
   realizada: "[Realizada] ",
   no_show: "[No asistió] ",
   cancelada: "",
+  pendiente_pago: "[Pendiente de pago] ",
 };
 
 /** El cuerpo del evento (lo que se manda en `insert` y en `patch`). Sin invitados ni recordatorios propios. */
@@ -112,7 +113,7 @@ export function buildCalendarEvent(input: CalendarEventInput): GoogleEventBody {
     input.confirmed ? "Asistencia confirmada" : null,
     input.notes?.trim() ? `Notas: ${input.notes.trim()}` : null,
     input.meetingLink ? `Enlace de la reunión: ${input.meetingLink}` : null,
-    `Agendada por: ${input.source === "ai" ? "la IA" : "el equipo"}`,
+    `Agendada por: ${input.source === "ai" ? "la IA" : input.source === "booking_link" ? "un enlace de reserva" : "el equipo"}`,
     input.crmLink ? `Ver en Vocero: ${input.crmLink}` : null,
   ].filter((l): l is string => l !== null);
 

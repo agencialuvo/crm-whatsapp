@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, lte, max } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, lte, max, or } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import {
@@ -64,7 +64,25 @@ export type SlotTarget = {
   staffId?: string | null;
   /** El operador asigna a mano: vale aunque la persona tenga «Recibe citas» apagado. */
   allowExcludedStaff?: boolean;
+  /**
+   * Enlaces de reserva — respiro PROPIO del tipo de evento: aire que esta cita exige respecto a la que va ANTES y a la
+   * que va DESPUÉS. Se combina con el del negocio como el mayor de los dos (nunca menos que `bufferMinutes`). Sin
+   * ellos, el respiro del negocio en los dos lados, como siempre.
+   */
+  bufferBeforeMinutes?: number;
+  bufferAfterMinutes?: number;
 };
+
+/** El respiro (en ms) que esta cita exige antes y después, y el hueco que separa dos citas iguales encadenadas. */
+export function targetBuffersMs(
+  businessBufferMinutes: number,
+  target: Pick<SlotTarget, "bufferBeforeMinutes" | "bufferAfterMinutes">
+): { before: number; after: number; chain: number } {
+  const base = Math.max(0, businessBufferMinutes);
+  const before = Math.max(base, target.bufferBeforeMinutes ?? 0) * 60_000;
+  const after = Math.max(base, target.bufferAfterMinutes ?? 0) * 60_000;
+  return { before, after, chain: Math.max(before, after) };
+}
 
 /** Un hueco reservable con los profesionales que lo pueden tomar, en el orden en que se intentan. */
 export type BookableSlot = AvailableSlot & {
@@ -109,7 +127,7 @@ export type AgendaSnapshot = {
 async function loadSnapshot(
   db: Reader,
   organizationId: string,
-  input: { fromUtc: Date; toUtc: Date; target: SlotTarget }
+  input: { fromUtc: Date; toUtc: Date; target: SlotTarget; now?: Date }
 ): Promise<AgendaSnapshot> {
   const { target } = input;
   const [members, schedules, rows, providerRows] = await Promise.all([
@@ -145,8 +163,12 @@ async function loadSnapshot(
           schema.booking.organizationId,
           organizationId,
           and(
-            // Canceladas y no-show liberan el hueco.
-            inArray(schema.booking.status, ["agendada", "realizada"]),
+            // Canceladas y no-show liberan el hueco. Paso 4: una reserva esperando su pago lo retiene mientras su plazo siga
+            // vigente (vencido, el hueco ya está libre aunque el barrido no haya pasado).
+            or(
+              inArray(schema.booking.status, ["agendada", "realizada"]),
+              and(eq(schema.booking.status, "pendiente_pago"), gt(schema.booking.holdExpiresAt, input.now ?? new Date()))
+            ),
             // Sandbox: una cita de prueba no consume la agenda real.
             eq(schema.booking.isTest, false),
             gte(schema.booking.scheduledAt, new Date(input.fromUtc.getTime() - LOOKBACK_MS)),
@@ -317,16 +339,17 @@ export function offerCandidates(input: {
   toISO: string;
   snapshot: AgendaSnapshot;
   durationMinutes: number;
-  target: Pick<SlotTarget, "staffId" | "allowExcludedStaff">;
+  target: Pick<SlotTarget, "staffId" | "allowExcludedStaff" | "bufferBeforeMinutes" | "bufferAfterMinutes">;
   excludeBookingId?: string | null;
 }): SlotUtc[] {
   const { settings, snapshot, target } = input;
   const tz = settings.timezone;
-  const buffer = Math.max(0, settings.bufferMinutes) * 60_000;
+  const { before, after, chain: buffer } = targetBuffersMs(settings.bufferMinutes, target);
   const duration = input.durationMinutes * 60_000;
   const sessions = snapshot.sessions.filter((s) => s.id !== input.excludeBookingId);
+  // La cita nueva exige `before` de aire respecto a la que la precede y `after` respecto a la que la sigue.
   const padded = (list: CapacitySession[]): Span[] =>
-    list.map((s) => ({ startMs: s.startMs - buffer, endMs: s.endMs + buffer }));
+    list.map((s) => ({ startMs: s.startMs - after, endMs: s.endMs + before }));
   const unassigned = padded(sessions.filter((s) => s.staffId === null));
 
   const members =
@@ -463,6 +486,7 @@ async function bookable(organizationId: string, opts?: AvailabilityOpts): Promis
       zonedWallClockToUtc(addDaysISO(to, 1), "00:00", tz) ??
       new Date(now.getTime() + 86_400_000 * 61),
     target,
+    now,
   });
 
   const durationMinutes = durationOf(target, settings);
@@ -482,10 +506,13 @@ async function bookable(organizationId: string, opts?: AvailabilityOpts): Promis
 
   // Respiro REAL: cada cita ya agendada ocupa también `bufferMinutes` antes y después, así una cita nueva
   // nunca queda pegada a otra. Los bloqueos y el cierre no lo llevan.
-  const pad = Math.max(0, settings.bufferMinutes) * 60_000;
+  const gap = targetBuffersMs(settings.bufferMinutes, target);
   const padded: AgendaSnapshot =
-    pad > 0
-      ? { ...snapshot, sessions: snapshot.sessions.map((s) => ({ ...s, startMs: s.startMs - pad, endMs: s.endMs + pad })) }
+    gap.before > 0 || gap.after > 0
+      ? {
+          ...snapshot,
+          sessions: snapshot.sessions.map((s) => ({ ...s, startMs: s.startMs - gap.after, endMs: s.endMs + gap.before })),
+        }
       : snapshot;
 
   return bookableSlots({
@@ -542,6 +569,7 @@ export async function findSlot(
     fromUtc: new Date(dayStart),
     toUtc: new Date(dayEnd),
     target: {},
+    now: opts?.now,
   });
   const last = await db
     .select({ staffId: schema.booking.staffId, at: max(schema.booking.createdAt) })
@@ -814,6 +842,7 @@ export async function explainSlot(
     fromUtc: zonedWallClockToUtc(from, "00:00", tz) ?? new Date(0),
     toUtc: zonedWallClockToUtc(addDaysISO(to, 1), "00:00", tz) ?? new Date(startMs + 86_400_000 * 2),
     target,
+    now,
   });
   const names = await db
     .select({ id: schema.staff.id, name: schema.staff.name })
