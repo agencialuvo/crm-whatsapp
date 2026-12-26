@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Mail, MapPin, MessageCircle, Navigation, Phone, Search, Share2, Star, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Mail, MapPin, Navigation, Phone, Search, Share2, Star, X } from "lucide-react";
 import { BookingDialog, bookingTarget, type BookingTarget } from "@/components/negocio-publico/booking-dialog";
 import { iconForOption } from "@/components/negocio-publico/page-icons";
 import { SocialIcon } from "@/components/settings/social-links-editor";
@@ -10,6 +10,7 @@ import { PRICING_LABEL } from "@/lib/event-types";
 import { durationLabel, groupServices, hasServiceCategories, searchItems, serviceWhatsappHref, visibleBlocks, type PublicBusinessPage } from "@/lib/business-page";
 import { money } from "@/lib/salon/format";
 import { cn } from "@/lib/utils";
+import { WhatsappIcon } from "./whatsapp-icon";
 
 /** El buscador aparece cuando ya cuesta recorrer la lista a ojo. */
 const SEARCH_FROM = 4;
@@ -228,7 +229,7 @@ function ServiceRows({ services, fallbackHref, whatsappBase, onBook }: { service
                 aria-label={`${isWa ? "Escribir por WhatsApp sobre" : isCall ? "Llamar para agendar" : "Agendar"} ${s.name}`}
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                {isWa && <MessageCircle className="h-4 w-4" aria-hidden />}
+                {isWa && <WhatsappIcon className="h-4 w-4" />}
                 {isWa ? "WhatsApp" : "Agendar"}
               </a>
             ) : (
@@ -409,7 +410,8 @@ export function BusinessPageView({ page }: { page: PublicBusinessPage }) {
                 {...(mainAction.href.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
                 className={cn("inline-flex h-10 shrink-0 items-center justify-center rounded-lg bg-primary px-4 text-sm sm:h-11 sm:px-6 sm:text-base font-bold text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", hasSide && "lg:hidden")}
               >
-                {mainAction.label}
+                {mainAction.label === "WhatsApp" && <WhatsappIcon className="mr-1.5 h-4 w-4" />}
+              {mainAction.label}
               </a>
             )}
           </div>
@@ -420,6 +422,7 @@ export function BusinessPageView({ page }: { page: PublicBusinessPage }) {
               {...(mainAction.href.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
               className="hidden h-12 items-center justify-center rounded-lg bg-primary text-base font-bold text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:inline-flex"
             >
+              {mainAction.label === "WhatsApp" && <WhatsappIcon className="mr-1.5 h-4 w-4" />}
               {mainAction.label}
             </a>
           )}
@@ -670,7 +673,7 @@ export function BusinessPageView({ page }: { page: PublicBusinessPage }) {
                   {page.contact.whatsappHref && (
                     <li>
                       <a href={page.contact.whatsappHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 font-semibold underline underline-offset-2">
-                        <MessageCircle className="h-4 w-4" aria-hidden /> Escribir por WhatsApp
+                        <WhatsappIcon className="h-4 w-4" /> Escribir por WhatsApp
                       </a>
                     </li>
                   )}

@@ -20,7 +20,8 @@ import {
 } from "@/lib/agenda-connectors";
 import { ConnectorCredentials } from "@/components/settings/connector-credentials";
 import { GoogleCalendarCard } from "@/components/settings/google-calendar-card";
-import { TimeInput } from "@/components/ui/time-input";
+import { Repeat } from "lucide-react";
+import { WeeklyHoursEditor } from "@/components/settings/weekly-hours-editor";
 import { DaysOffCard } from "@/components/settings/days-off-card";
 import { MODALITY_LABELS, attendsOnline, type AttentionModality } from "@/lib/business-profile";
 
@@ -46,18 +47,6 @@ type Settings = {
   googleSyncPhone: boolean;
   googleBusy: boolean;
 };
-
-const DAYS: { key: DayKey; label: string }[] = [
-  { key: "mon", label: "Lunes" },
-  { key: "tue", label: "Martes" },
-  { key: "wed", label: "Miércoles" },
-  { key: "thu", label: "Jueves" },
-  { key: "fri", label: "Viernes" },
-  { key: "sat", label: "Sábado" },
-  { key: "sun", label: "Domingo" },
-];
-
-const DEFAULT_INTERVAL: Interval = { start: "09:00", end: "18:00" };
 
 export function AgendaClient() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -105,42 +94,6 @@ export function AgendaClient() {
     setSaved(false);
   }
 
-  function toggleDay(day: DayKey) {
-    if (!settings) return;
-    const current = settings.weeklyHours[day];
-    const weeklyHours = { ...settings.weeklyHours };
-    if (current && current.length > 0) delete weeklyHours[day];
-    else weeklyHours[day] = [{ ...DEFAULT_INTERVAL }];
-    patch({ weeklyHours });
-  }
-
-  function setIntervalAt(day: DayKey, index: number, next: Partial<Interval>) {
-    if (!settings) return;
-    const intervals = [...(settings.weeklyHours[day] ?? [])];
-    const current = intervals[index];
-    if (!current) return;
-    intervals[index] = { ...current, ...next };
-    patch({ weeklyHours: { ...settings.weeklyHours, [day]: intervals } });
-  }
-
-  function addInterval(day: DayKey) {
-    if (!settings) return;
-    const intervals = [...(settings.weeklyHours[day] ?? [])];
-    intervals.push({ start: "16:00", end: "18:00" });
-    patch({ weeklyHours: { ...settings.weeklyHours, [day]: intervals } });
-  }
-
-  function removeInterval(day: DayKey, index: number) {
-    if (!settings) return;
-    const intervals = (settings.weeklyHours[day] ?? []).filter(
-      (_, i) => i !== index
-    );
-    const weeklyHours = { ...settings.weeklyHours };
-    if (intervals.length === 0) delete weeklyHours[day];
-    else weeklyHours[day] = intervals;
-    patch({ weeklyHours });
-  }
-
   async function save() {
     if (!settings) return;
     setSaving(true);
@@ -186,70 +139,15 @@ export function AgendaClient() {
     <div className="max-w-2xl space-y-4">
       <Card>
         <CardHeader>
-          <CardTitle>Horario de atención</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            <Repeat className="h-5 w-5" aria-hidden /> Horario semanal
+          </CardTitle>
           <CardDescription>
-            En qué franjas puede agendarte un cliente. Las horas son las de tu
-            zona; un día sin franjas está cerrado.
+            Define cuándo atiendes normalmente. Las horas son las de tu zona; un día «No disponible» está cerrado.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
-          {DAYS.map((day) => {
-            const intervals = settings.weeklyHours[day.key] ?? [];
-            const open = intervals.length > 0;
-            return (
-              <div key={day.key} className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:gap-3">
-                <button
-                  type="button"
-                  onClick={() => toggleDay(day.key)}
-                  className={cn(
-                    "w-24 shrink-0 rounded-sm px-2 py-1 text-left text-sm font-medium transition-colors sm:mt-1",
-                    open
-                      ? "bg-brand-tint text-brand-text"
-                      : "text-text-3 hover:bg-accent"
-                  )}
-                >
-                  {day.label}
-                </button>
-                <div className="flex-1 space-y-1.5">
-                  {!open && <span className="text-sm text-text-3">Cerrado</span>}
-                  {intervals.map((iv, i) => (
-                    <div key={i} className="flex items-center gap-2">
-                      <TimeInput
-                        aria-label={`${day.label}: desde`}
-                        value={iv.start}
-                        onChange={(v) => setIntervalAt(day.key, i, { start: v })}
-                        className="min-w-0 flex-1 sm:w-36 sm:flex-none"
-                      />
-                      <span className="text-text-3">a</span>
-                      <TimeInput
-                        aria-label={`${day.label}: hasta`}
-                        value={iv.end}
-                        onChange={(v) => setIntervalAt(day.key, i, { end: v })}
-                        className="min-w-0 flex-1 sm:w-36 sm:flex-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => removeInterval(day.key, i)}
-                        className="text-sm text-text-3 hover:text-foreground"
-                        aria-label="Quitar franja"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
-                  {open && (
-                    <button
-                      type="button"
-                      onClick={() => addInterval(day.key)}
-                      className="text-xs text-brand-text hover:underline"
-                    >
-                      + otra franja
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+        <CardContent>
+          <WeeklyHoursEditor value={settings.weeklyHours} onChange={(weeklyHours) => patch({ weeklyHours })} />
         </CardContent>
       </Card>
 
