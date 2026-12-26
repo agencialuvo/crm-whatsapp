@@ -471,6 +471,7 @@ export async function getPublicBusinessPage(slugRaw: string): Promise<PublicPage
         deletedAt: schema.service.deletedAt,
         isOther: schema.service.isOther,
         category: schema.service.category,
+        imageMediaId: schema.service.imageMediaId,
       })
       .from(schema.service)
       .where(scoped(schema.service.organizationId, orgId)),
@@ -550,6 +551,29 @@ export async function getPublicBusinessPage(slugRaw: string): Promise<PublicPage
   // Los más reservados (con reservas de verdad) también salen en «Servicios más populares».
   const popularIds = new Set(ranked.items.filter((s) => (counts.get(s.id) ?? 0) > 0).slice(0, POPULAR_MAX).map((s) => s.id));
   const serviceActions = await loadServiceActions(orgId);
+  // Imágenes propias de cada servicio: la portada y luego su galería, solo imágenes LISTAS de ESTE negocio, sin repetir.
+  const galleryRows = await db
+    .select({ serviceId: schema.serviceMedia.serviceId, mediaId: schema.serviceMedia.mediaId })
+    .from(schema.serviceMedia)
+    .innerJoin(
+      schema.mediaLibraryItem,
+      and(
+        eq(schema.mediaLibraryItem.id, schema.serviceMedia.mediaId),
+        eq(schema.mediaLibraryItem.organizationId, schema.serviceMedia.organizationId),
+        eq(schema.mediaLibraryItem.kind, "image"),
+        eq(schema.mediaLibraryItem.status, "ready")
+      )
+    )
+    .where(scoped(schema.serviceMedia.organizationId, orgId))
+    .orderBy(asc(schema.serviceMedia.serviceId), asc(schema.serviceMedia.sortOrder));
+  const coverIds = services_.flatMap((s) => (s.imageMediaId ? [s.imageMediaId] : []));
+  const readyCovers = new Set((await resolveCovers(orgId, coverIds)).map((c) => c.id));
+  const galleryOfService = new Map<string, string[]>();
+  for (const r of galleryRows) galleryOfService.set(r.serviceId, [...(galleryOfService.get(r.serviceId) ?? []), r.mediaId]);
+  const imagesOf = (s: { id: string; imageMediaId: string | null }): string[] => {
+    const ids = [...(s.imageMediaId && readyCovers.has(s.imageMediaId) ? [s.imageMediaId] : []), ...(galleryOfService.get(s.id) ?? [])];
+    return [...new Set(ids)].map(mediaUrl);
+  };
   const pageExtra = normalizeExtra(parseOrgMetadata(org.metadata)[EXTRA_KEY]);
   const services: PublicPageService[] = ranked.items
     .map((s) => ({
@@ -563,8 +587,9 @@ export async function getPublicBusinessPage(slugRaw: string): Promise<PublicPage
       popular: popularIds.has(s.id),
       // Con un evento propio, su reserva; si no, la reserva interna del servicio (se crea sola al abrirla).
       href: eventOfService.get(s.id) ?? publicEventPath(orgSlug, implicitEventSlug(s.id)),
-      // Sin personas elegidas para el servicio lo da todo el equipo que recibe citas.
-      staff: staffOfService.get(s.id) ?? wholeTeam,
+      // Solo las personas elegidas para este servicio; sin elegidas no se muestra ninguna (nada de relleno con el equipo).
+      staff: staffOfService.get(s.id) ?? [],
+      images: imagesOf(s),
     }));
 
   const staffById = new Map(staffRows.map((s) => [s.id, s]));

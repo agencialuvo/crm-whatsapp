@@ -159,18 +159,17 @@ function Lightbox({ images, start, onClose }: { images: string[]; start: number;
 }
 
 /** Los rostros de quienes dan el servicio: cuadrados redondeados, con «···» si son más de los que caben. */
-function StaffFaces({ staff }: { staff: { name: string; photoUrl: string | null }[] }) {
+function StaffFaces({ staff: all }: { staff: { name: string; photoUrl: string | null }[] }) {
+  // Solo quienes tienen foto: sin foto no se pinta nada (ni iniciales). Sin ninguna foto, tampoco la fila.
+  const staff = all.filter((p) => !!p.photoUrl);
+  if (staff.length === 0) return null;
   const shown = staff.slice(0, 4);
   const extra = staff.length - shown.length;
   return (
     <ul className="mt-3 flex items-center gap-1.5" aria-label={`Lo dan: ${staff.map((p) => p.name).join(", ")}`}>
       {shown.map((p) => (
         <li key={p.name} title={p.name} className="h-10 w-10 overflow-hidden rounded-lg bg-secondary">
-          {p.photoUrl ? (
-            <Photo src={p.photoUrl} className="h-full w-full object-cover" />
-          ) : (
-            <span aria-hidden className="flex h-full w-full items-center justify-center text-xs font-bold text-text-2">{initialsOf(p.name)}</span>
-          )}
+          <Photo src={p.photoUrl!} className="h-full w-full object-cover" />
         </li>
       ))}
       {extra > 0 && (
@@ -205,6 +204,15 @@ function ServiceRows({ services, fallbackHref, whatsappBase, onBook }: { service
           <div className="min-w-0 flex-1">
             <p className="break-words text-lg leading-snug">{s.name}</p>
             {s.description && <p className="mt-1.5 line-clamp-2 max-w-prose text-[15px] leading-snug text-text-3">{s.description}</p>}
+            {s.images.length > 0 && (
+              <ul className="mt-3 flex flex-wrap gap-2" aria-label={`Fotos de ${s.name}`}>
+                {s.images.slice(0, 4).map((src) => (
+                  <li key={src} className="h-16 w-16 overflow-hidden rounded-lg bg-secondary">
+                    <Photo src={src} className="h-full w-full object-cover" />
+                  </li>
+                ))}
+              </ul>
+            )}
             {s.staff.length > 0 && <StaffFaces staff={s.staff} />}
           </div>
           <div className="flex shrink-0 items-start gap-4">
@@ -286,7 +294,7 @@ const savedKey = (slug: string) => `vocero:negocio-guardado:${slug}`;
  * Compartir (el menú nativo si existe; si no, copia el enlace) y Guardar. Guardar es un favorito de ESTE navegador
  * (almacenamiento local): no pide cuenta y, si el navegador no lo permite, solo se avisa sin romper nada.
  */
-function QuickActions({ slug, name, tagline }: { slug: string; name: string; tagline: string | null }) {
+function QuickActions({ slug, name, tagline, compact = false }: { slug: string; name: string; tagline: string | null; compact?: boolean }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -332,6 +340,21 @@ function QuickActions({ slug, name, tagline }: { slug: string; name: string; tag
     }
   }
   const btn = "inline-flex h-9 items-center gap-1.5 rounded-md border bg-background px-3 text-sm font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  if (compact) {
+    // Barra al hacer scroll: solo los iconos, sin recuadro (como la referencia).
+    const ico = "inline-flex h-10 w-10 items-center justify-center rounded-full text-text-3 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+    return (
+      <div className="flex items-center gap-1">
+        <button type="button" onClick={() => void share()} aria-label="Compartir" title="Compartir" className={ico}>
+          <Share2 className="h-6 w-6" aria-hidden />
+        </button>
+        <button type="button" onClick={toggleSaved} aria-pressed={saved} aria-label={saved ? "Quitar de guardados" : "Guardar"} title={saved ? "Guardado" : "Guardar"} className={ico}>
+          <Heart className={cn("h-6 w-6", saved && "fill-current text-danger-text")} aria-hidden />
+        </button>
+        <span role="status" aria-live="polite" className="sr-only">{notice}</span>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" onClick={() => void share()} className={btn}>
@@ -391,22 +414,37 @@ export function BusinessPageView({ page }: { page: PublicBusinessPage }) {
       <div
         aria-hidden={!stuck}
         className={cn(
-          "fixed inset-x-0 top-0 z-30 border-b bg-background/95 backdrop-blur transition-all duration-200",
+          "fixed inset-x-0 top-0 z-30 bg-card shadow-[0_2px_10px_rgba(0,0,0,0.12)] transition-all duration-200",
           stuck ? "translate-y-0 opacity-100" : "pointer-events-none -translate-y-full opacity-0"
         )}
       >
-        <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-3 px-4">
-          <Logo src={page.logoUrl} name={page.name} className="h-9 w-9 text-sm" />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-bold leading-tight">{page.name}</p>
-            {(page.addressText || page.tagline) && <p className="truncate text-xs text-text-3">{show.location && page.addressText ? page.addressText : page.tagline}</p>}
+        <div className={cn("mx-auto grid h-[72px] w-full max-w-6xl items-center gap-5 px-4", hasSide ? "lg:grid-cols-[minmax(0,1fr)_21rem]" : "grid-cols-1")}>
+          <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+            <Logo src={page.logoUrl} name={page.name} className="h-10 w-10 rounded-full text-base sm:h-12 sm:w-12 sm:text-lg" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-base font-bold leading-tight tracking-tight sm:text-xl">{page.name}</p>
+              {(page.addressText || page.tagline) && <p className="truncate text-sm text-text-3">{show.location && page.addressText ? page.addressText : page.tagline}</p>}
+            </div>
+            <div className="hidden shrink-0 sm:block">
+              <QuickActions compact slug={page.slug} name={page.name} tagline={page.tagline} />
+            </div>
+            {mainAction && (
+              <a
+                href={mainAction.href}
+                tabIndex={stuck ? 0 : -1}
+                {...(mainAction.href.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                className={cn("inline-flex h-10 shrink-0 items-center justify-center rounded-lg bg-primary px-4 text-sm sm:h-11 sm:px-6 sm:text-base font-bold text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", hasSide && "lg:hidden")}
+              >
+                {mainAction.label}
+              </a>
+            )}
           </div>
-          {mainAction && (
+          {mainAction && hasSide && (
             <a
               href={mainAction.href}
               tabIndex={stuck ? 0 : -1}
               {...(mainAction.href.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-              className="inline-flex h-9 shrink-0 items-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="hidden h-12 items-center justify-center rounded-lg bg-primary text-base font-bold text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:inline-flex"
             >
               {mainAction.label}
             </a>
@@ -577,7 +615,7 @@ export function BusinessPageView({ page }: { page: PublicBusinessPage }) {
         </div>
 
         {hasSide && (
-          <aside className="min-w-0 divide-y overflow-hidden rounded-xl border bg-muted/40 shadow-sm" aria-label="Información del negocio">
+          <aside className="min-w-0 divide-y overflow-hidden rounded-xl border bg-card shadow-sm" aria-label="Información del negocio">
             {(show.location || show.about || show.team) && (
               <>
                 {show.location && (
@@ -684,8 +722,8 @@ export function BusinessPageView({ page }: { page: PublicBusinessPage }) {
                 <ul className="flex flex-wrap gap-5">
                   {page.contact.socials.map((s) => (
                     <li key={s.key}>
-                      <a href={s.url} target="_blank" rel="noopener noreferrer" className="flex w-16 flex-col items-center gap-1.5 text-center text-xs text-text-3 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                        <span className="flex h-14 w-14 items-center justify-center rounded-full bg-secondary text-text-2">
+                      <a href={s.url} target="_blank" rel="noopener noreferrer" className="group flex w-16 flex-col items-center gap-1.5 text-center text-xs text-text-3 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        <span className="flex h-14 w-14 items-center justify-center rounded-full bg-secondary text-text-2 transition-all duration-150 group-hover:-translate-y-0.5 group-hover:bg-primary group-hover:text-primary-foreground group-hover:shadow-md group-focus-visible:bg-primary group-focus-visible:text-primary-foreground">
                           <SocialIcon network={s.key} className="h-6 w-6" />
                         </span>
                         {s.label}

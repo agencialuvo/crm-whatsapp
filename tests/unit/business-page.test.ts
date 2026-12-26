@@ -232,7 +232,7 @@ describe("Etapa 2 — normas, comodidades, trabajos y reseñas", () => {
 });
 
 describe("Página de negocio — servicios y eventos por separado", () => {
-  const svc = { name: "Corte", action: "book" as const, description: null, durationMinutes: 30, priceText: "S/ 25.00", href: null, staff: [], category: null, popular: false };
+  const svc = { name: "Corte", action: "book" as const, description: null, durationMinutes: 30, priceText: "S/ 25.00", href: null, staff: [], images: [], category: null, popular: false };
   const ev = { slug: "corte", name: "Corte", description: null, color: null, durationMinutes: 30, modalityLabel: "Presencial", pricing: { mode: "free" as const, priceCents: 0, currency: "PEN" }, staffName: null, href: "/reservar/x/corte" };
 
   it("cada bloque aparece con sus propios datos y se oculta por separado", () => {
@@ -295,7 +295,7 @@ describe("servicios más populares", () => {
 });
 
 describe("servicios por categoría", () => {
-  const sv = (name: string, category: string | null, popular = false) => ({ name, action: "book" as const, description: null, durationMinutes: 30, priceText: "S/ 10.00", href: null, staff: [], category, popular });
+  const sv = (name: string, category: string | null, popular = false) => ({ name, action: "book" as const, description: null, durationMinutes: 30, priceText: "S/ 10.00", href: null, staff: [], images: [], category, popular });
   it("sin categorías la lista es plana", () => {
     expect(hasServiceCategories([sv("A", null), sv("B", "  ")])).toBe(false);
     expect(hasServiceCategories([sv("A", null), sv("B", "Barba")])).toBe(true);

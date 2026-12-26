@@ -322,8 +322,10 @@ export type PublicPageService = {
   popular: boolean;
   /** Si el negocio ofrece un evento reservable para este servicio, su ruta de reserva. */
   href: string | null;
-  /** Quiénes lo dan: las personas elegidas para ese servicio o, si no se limitó, todo el equipo que recibe citas. */
+  /** Quiénes lo dan: SOLO las personas elegidas para ese servicio (sin elegidas = vacío; nunca se rellena con el equipo). */
   staff: PublicPageStaff[];
+  /** Imágenes PROPIAS del servicio (portada y galería, listas y de este negocio), en orden. Sin imágenes = `[]`: no se pinta nada. */
+  images: string[];
 };
 
 /** Cuánto atrás se mira para saber qué servicio es «popular» (reservas vigentes de los últimos N días). */
