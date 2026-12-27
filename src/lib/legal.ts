@@ -38,6 +38,13 @@ export function missingLegalKeys(env: EnvLike = process.env): LegalKey[] {
 export const LEGAL_PATHS = ["/privacidad", "/terminos", "/eliminacion-de-datos"] as const;
 export type LegalPath = (typeof LEGAL_PATHS)[number];
 
+/** Cómo se llama cada página en el dominio principal (sistemalia.com), distinto de la ruta de la app. */
+export const LEGAL_REMOTE_PATHS: Record<LegalPath, string> = {
+  "/privacidad": "/politica-de-privacidad",
+  "/terminos": "/condiciones-del-servicio",
+  "/eliminacion-de-datos": "/eliminacion-de-datos-de-usuario",
+};
+
 /**
  * Si `LEGAL_BASE_URL` apunta al dominio principal (p. ej. `https://sistemalia.com`), las páginas legales de la app
  * redirigen allí: una sola versión de cada texto. Solo http/https, sin usuario ni contraseña; si no es válida o no
@@ -50,7 +57,7 @@ export function legalRedirectUrl(path: LegalPath, env: EnvLike = process.env): s
     const u = new URL(raw);
     if (u.protocol !== "https:" && u.protocol !== "http:") return null;
     if (u.username || u.password) return null;
-    return `${u.origin}${path}`;
+    return `${u.origin}${LEGAL_REMOTE_PATHS[path]}`;
   } catch {
     return null;
   }

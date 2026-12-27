@@ -32,9 +32,14 @@ describe("páginas públicas legales y render.yaml", () => {
 import { legalRedirectUrl } from "@/lib/legal";
 
 describe("redirección al dominio principal (LEGAL_BASE_URL)", () => {
+  it("mapea cada ruta al nombre real del dominio principal", () => {
+    const env = { LEGAL_BASE_URL: "https://sistemalia.com" };
+    expect(legalRedirectUrl("/privacidad", env)).toBe("https://sistemalia.com/politica-de-privacidad");
+    expect(legalRedirectUrl("/eliminacion-de-datos", env)).toBe("https://sistemalia.com/eliminacion-de-datos-de-usuario");
+  });
   it("sin variable no redirige", () => expect(legalRedirectUrl("/privacidad", {})).toBeNull());
   it("redirige conservando la ruta y descartando rutas extra", () => {
-    expect(legalRedirectUrl("/terminos", { LEGAL_BASE_URL: "https://sistemalia.com/algo?x=1" })).toBe("https://sistemalia.com/terminos");
+    expect(legalRedirectUrl("/terminos", { LEGAL_BASE_URL: "https://sistemalia.com/algo?x=1" })).toBe("https://sistemalia.com/condiciones-del-servicio");
   });
   it("rechaza esquemas peligrosos y credenciales", () => {
     for (const v of ["javascript:alert(1)", "ftp://x.com", "https://u:p@x.com", "no es url"]) {
