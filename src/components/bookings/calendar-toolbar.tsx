@@ -59,7 +59,7 @@ export function CalendarToolbar({
   showTitle?: boolean;
   /** «Agendar cita»: lleva a la vista por sillas, donde se elige profesional. */
   onNew?: () => void;
-  /** «Crear evento»: lleva a Artefactos, donde se crean y editan los eventos con calendario. Solo quien administra. */
+  /** «Crear evento»: lleva a Recursos, donde se crean y editan los eventos con calendario. Solo quien administra. */
   eventsHref?: string;
 }) {
 

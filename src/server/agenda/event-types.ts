@@ -868,9 +868,9 @@ export type EventServiceRef = { id: string; name: string; durationMinutes: numbe
 /** Las personas y los servicios que el panel ofrece al configurar un evento (solo vigentes, solo de este negocio). */
 export async function listEventRefs(
   organizationId: string
-): Promise<{ staff: { id: string; name: string }[]; services: EventServiceRef[]; profile: { address: string; phone: string } }> {
+): Promise<{ staff: { id: string; name: string }[]; services: EventServiceRef[]; profile: { address: string; phone: string }; slotMinutes: number }> {
   const db = getDb();
-  const [staff, services, profile] = await Promise.all([
+  const [staff, services, profile, settings] = await Promise.all([
     db
       .select({ id: schema.staff.id, name: schema.staff.name })
       .from(schema.staff)
@@ -890,10 +890,17 @@ export async function listEventRefs(
       )
       .orderBy(asc(schema.service.name)),
     getBusinessProfile(organizationId),
+    getSettings(organizationId),
   ]);
   const defaults = profileDefaults(profile);
   // Lo que el Perfil aporta a un evento NUEVO (sede y teléfono); editarlo en el evento no cambia el Perfil.
-  return { staff, services, profile: { address: defaults.address.slice(0, EVENT_LIMITS.location), phone: defaults.phone.slice(0, EVENT_LIMITS.callPhone) } };
+  // `slotMinutes`: lo que dura un servicio que no trae duración propia (Ajustes → Agenda).
+  return {
+    staff,
+    services,
+    profile: { address: defaults.address.slice(0, EVENT_LIMITS.location), phone: defaults.phone.slice(0, EVENT_LIMITS.callPhone) },
+    slotMinutes: settings.slotMinutes,
+  };
 }
 
 /**

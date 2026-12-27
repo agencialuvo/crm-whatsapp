@@ -102,7 +102,7 @@ export function BookingsClient({
    * elige el profesional.
    */
   embedded?: boolean;
-  /** Dueño o administrador: ve el acceso directo «Crear evento» (lleva a Artefactos). */
+  /** Dueño o administrador: ve el acceso directo «Crear evento» (lleva a Recursos). */
   canManageEvents?: boolean;
   /** La moneda de los precios al agendar desde un hueco (solo con `embedded`). */
   currency?: string;

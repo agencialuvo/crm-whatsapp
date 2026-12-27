@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { SearchSelect } from "@/components/ui/search-select";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { CopyLink, EventEditor, type Refs } from "@/components/citas/event-types-client";
+import { EventWizard } from "@/components/recursos/event-wizard";
 import type { BusinessPageRefs, BusinessPageView } from "@/server/business-page/page";
 import { MODALITY_LABEL, PRICING_LABEL, minutesLabel, publicEventPath, type EventTypeView } from "@/lib/event-types";
 import { hoursSummary } from "@/lib/event-hours";
@@ -27,7 +28,7 @@ import { cn } from "@/lib/utils";
 type Selection = { kind: "event"; id: string } | { kind: "new-event" } | null;
 
 /** La Página de negocio es una pantalla propia (con pestañas); el listado solo lleva hasta ella. */
-const PAGE_HREF = "/artefactos/pagina-negocio";
+const PAGE_HREF = "/recursos/pagina-negocio";
 
 /** La selección vive en la URL (`?evento=<id>` o `?nuevo=evento`) para que recargar o compartir el enlace abra en el mismo sitio. */
 function writeUrl(sel: Selection) {
@@ -72,8 +73,18 @@ function LinkChip({ url }: { url: string }) {
 const openLinkClass =
   "inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong px-3 text-xs font-semibold hover:border-foreground";
 
-/** El menú «+ Crear»: lo que ya existe (Evento con calendario) y lo que viene, a la vista pero apagado. */
-function CreateMenu({ onCreateEvent, onOpenPage }: { onCreateEvent: () => void; onOpenPage: () => void }) {
+/** El menú «Crear»: lo que ya existe (Evento, Página de negocio) y lo que viene, a la vista pero apagado. Lo usan el botón de arriba y el del estado vacío. */
+function CreateMenu({
+  onCreateEvent,
+  onOpenPage,
+  withIcon = true,
+  align = "right",
+}: {
+  onCreateEvent: () => void;
+  onOpenPage: () => void;
+  withIcon?: boolean;
+  align?: "right" | "center";
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -94,12 +105,15 @@ function CreateMenu({ onCreateEvent, onOpenPage }: { onCreateEvent: () => void; 
   }, [open]);
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className={cn("relative", align === "center" && "inline-block")}>
       <Button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <Plus className="h-4 w-4" aria-hidden /> Crear
+        {withIcon && <Plus className="h-4 w-4" aria-hidden />} Crear recurso
       </Button>
       {open && (
-        <div role="menu" aria-label="Qué quieres crear" className="absolute right-0 z-20 mt-2 w-72 rounded-lg border bg-background p-1 shadow-lg">
+        <div role="menu" aria-label="Qué quieres crear" className={cn(
+            "absolute z-20 mt-2 w-72 rounded-lg border bg-background p-1 text-left shadow-lg",
+            align === "center" ? "left-1/2 -translate-x-1/2" : "right-0"
+          )}>
           <button
             type="button"
             role="menuitem"
@@ -111,7 +125,7 @@ function CreateMenu({ onCreateEvent, onOpenPage }: { onCreateEvent: () => void; 
           >
             <CalendarClock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
             <span>
-              <span className="block text-sm font-semibold">{ARTIFACT_KINDS.event.label}</span>
+              <span className="block text-sm font-semibold">{ARTIFACT_KINDS.event.label} con calendario</span>
               <span className="block text-xs text-text-3">{ARTIFACT_KINDS.event.hint}</span>
             </span>
           </button>
@@ -150,11 +164,14 @@ function CreateMenu({ onCreateEvent, onOpenPage }: { onCreateEvent: () => void; 
 export function ArtifactsClient({
   orgSlug,
   currency,
+  hostName,
   initialEventId,
   startNew,
 }: {
   orgSlug: string;
   currency: string;
+  /** Quien inició sesión: es el «Host» por defecto de un evento nuevo cuando no hay equipo. */
+  hostName: string;
   initialEventId: string | null;
   startNew: boolean;
 }) {
@@ -186,7 +203,7 @@ export function ArtifactsClient({
     try {
       const data = await apiFetch<{ eventTypes: EventTypeView[] } & Refs>("/api/event-types");
       setItems(data.eventTypes);
-      setRefs({ staff: data.staff, services: data.services, profile: data.profile });
+      setRefs({ staff: data.staff, services: data.services, profile: data.profile, slotMinutes: data.slotMinutes });
       setError(null);
       return data.eventTypes;
     } catch (err) {
@@ -329,17 +346,26 @@ export function ArtifactsClient({
     dirtyRef.current = false;
     setDirty(false);
     setVersion((v) => v + 1);
+    if (creating) {
+      // Un evento NUEVO no abre otra pantalla: el panel se cierra y la tarjeta ya está en el listado.
+      setSelection(null);
+      writeUrl(null);
+      setListNotice(`«${saved.name}» creado. Ya aparece en tu lista y puedes compartir su enlace.`);
+      return;
+    }
     const next: Selection = { kind: "event", id: saved.id };
     setSelection(next);
     writeUrl(next);
-    setNotice(creating ? "Evento creado. Ya puedes compartir su enlace." : "Cambios guardados.");
+    setNotice("Cambios guardados.");
   }
 
   const panelOpen = selection !== null;
   const q = query.trim().toLowerCase();
   const pageStatus = bizPage?.page.status ?? "paused";
+  // La Página de negocio solo se muestra cuando ya existe; para crearla se usa «Crear».
   const showPageCard =
     bizPage !== null &&
+    bizPage.page.exists &&
     matchesArtifactFilters("page", pageStatus, typeFilter, statusFilter) &&
     (!q || `página de negocio ${bizPage.page.path}`.toLowerCase().includes(q));
   const visibleEvents = useMemo(
@@ -373,7 +399,7 @@ export function ArtifactsClient({
     <div className="mx-auto w-full max-w-7xl space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-xl">
-          <h3 className="text-base font-bold">Artefactos</h3>
+          <h3 className="text-base font-bold">Recursos</h3>
           <p className="mt-1 text-sm text-text-3">
             Calendarios de reserva y páginas que compartes con tus clientes. Elige uno para editarlo o crea uno nuevo.
           </p>
@@ -389,7 +415,7 @@ export function ArtifactsClient({
 
       <div className="min-w-0">
         {/* Listado. En pantallas angostas, con algo abierto, el panel ocupa su lugar (con «Volver al listado»). */}
-        <section aria-label="Listado de artefactos" className="min-w-0 space-y-4">
+        <section aria-label="Listado de recursos" className="min-w-0 space-y-4">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b pb-2">
             <div className="flex items-center gap-2">
               <label htmlFor="art-type" className="text-sm font-medium text-text-2">
@@ -427,7 +453,7 @@ export function ArtifactsClient({
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3" aria-hidden />
               <Input
                 type="search"
-                aria-label="Buscar artefactos por nombre o enlace"
+                aria-label="Buscar recursos por nombre o enlace"
                 placeholder="Buscar por nombre o enlace"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -446,20 +472,20 @@ export function ArtifactsClient({
 
           {items !== null && bizPage !== null && !hasAnything && (
             <div className="rounded-lg border border-dashed p-8 text-center">
-              <CalendarClock className="mx-auto h-8 w-8 text-text-3" aria-hidden />
-              <p className="mt-2 font-semibold">Aún no tienes artefactos</p>
+              <LayoutTemplate className="mx-auto h-8 w-8 text-text-3" aria-hidden />
+              <p className="mt-2 font-semibold">Aún no tienes recursos</p>
               <p className="mx-auto mt-1 max-w-sm text-sm text-text-3">
-                Empieza con un evento con calendario (por ejemplo «Consulta inicial» de 30 minutos) y comparte su enlace por WhatsApp.
+                Empieza creando lo que necesites: un evento, una página de negocio, un formulario o una landing page.
               </p>
-              <Button className="mt-4" onClick={() => select({ kind: "new-event" })}>
-                Crear mi primer evento
-              </Button>
+              <div className="mt-4">
+                <CreateMenu align="center" onCreateEvent={() => select({ kind: "new-event" })} onOpenPage={openPage} />
+              </div>
             </div>
           )}
 
           {items !== null && hasAnything && nothingToShow && (
             <div className="rounded-lg border border-dashed p-6 text-center text-sm text-text-3">
-              Ningún artefacto coincide con estos filtros.
+              Ningún recurso coincide con estos filtros.
               {filtersActive && (
                 <div className="mt-2">
                   <Button
@@ -493,14 +519,12 @@ export function ArtifactsClient({
                     <span className="block text-[10.5px] font-semibold uppercase tracking-wide text-text-3">{ARTIFACT_KINDS.page.label}</span>
                     <span className="mt-0.5 flex min-w-0 items-center gap-2">
                       <span className="truncate font-semibold">Mi página</span>
-                      <Badge variant={bizPage.page.exists && pageStatus === "active" ? "default" : "secondary"}>
-                        {!bizPage.page.exists ? "Sin crear" : pageStatus === "active" ? "Activa" : "En pausa"}
+                      <Badge variant={pageStatus === "active" ? "default" : "secondary"}>
+                        {pageStatus === "active" ? "Activa" : "En pausa"}
                       </Badge>
                     </span>
                     <span className="mt-1 block text-xs text-text-3">
-                      {bizPage.page.exists
-                        ? `${bizPage.page.itemIds.length} ${bizPage.page.itemIds.length === 1 ? "evento" : "eventos"} · ${bizPage.page.cover.length} ${bizPage.page.cover.length === 1 ? "imagen" : "imágenes"}`
-                        : ARTIFACT_KINDS.page.hint}
+                      {`${bizPage.page.itemIds.length} ${bizPage.page.itemIds.length === 1 ? "evento" : "eventos"} · ${bizPage.page.cover.length} ${bizPage.page.cover.length === 1 ? "imagen" : "imágenes"}`}
                     </span>
                   </span>
                 </button>
@@ -533,7 +557,7 @@ export function ArtifactsClient({
                       </Button>
                     )}
                     <Button size="sm" variant="outline" onClick={openPage}>
-                      <Pencil className="h-3.5 w-3.5" aria-hidden /> {bizPage.page.exists ? "Editar" : "Crear"}
+                      <Pencil className="h-3.5 w-3.5" aria-hidden /> Editar
                     </Button>
                     {bizPage.page.exists && (
                       <Button size="sm" variant="outline" onClick={() => setConfirm({ key: "page", from: "card" })}>
@@ -629,10 +653,16 @@ export function ArtifactsClient({
               <aside
                 role="dialog"
                 aria-modal="true"
-                aria-label="Edición del artefacto"
-                className="relative h-full w-full overflow-y-auto border-l bg-background p-4 shadow-2xl sm:max-w-2xl sm:p-6 lg:max-w-3xl"
+                aria-label="Edición del recurso"
+                className={cn(
+                  "relative h-full w-full overflow-y-auto border-l bg-background p-4 shadow-2xl sm:p-6",
+                  // El creador de eventos es una columna angosta (como Calendly): el cajón mide lo que el contenido necesita
+                  // y sus botones quedan fijos abajo.
+                  selection?.kind === "new-event" ? "flex flex-col pb-0 sm:max-w-[30rem] sm:pb-0" : "sm:max-w-2xl lg:max-w-3xl"
+                )}
               >
-            <div className="space-y-4">
+            <div className={cn("space-y-4", selection?.kind === "new-event" && "flex min-h-0 flex-1 flex-col space-y-0")}>
+              {selection?.kind !== "new-event" && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <button
@@ -643,7 +673,7 @@ export function ArtifactsClient({
                     <ArrowLeft className="h-4 w-4" aria-hidden /> Volver al listado
                   </button>
                   <h3 className="text-base font-bold">
-                    {selection?.kind === "new-event" ? "Nuevo evento con calendario" : (selectedEvent?.name ?? "Evento")}
+                    {selectedEvent?.name ?? "Evento"}
                   </h3>
                   <p className="text-sm text-text-3">
                     Lo que tus clientes reservan desde un enlace. Usa el horario, el equipo y los bloqueos de tu agenda.
@@ -660,6 +690,7 @@ export function ArtifactsClient({
                   </Button>
                 </div>
               </div>
+              )}
 
               {confirm?.from === "panel" && (
                 <ConfirmBar
@@ -679,11 +710,13 @@ export function ArtifactsClient({
               {missing && <p className="text-sm text-text-3">Ese evento ya no existe. Elige otro del listado.</p>}
 
               {selection?.kind === "new-event" && (
-                <EventEditor
+                <EventWizard
                   key="new"
-                  event={null}
                   refs={refs}
                   currency={currency}
+                  orgSlug={orgSlug}
+                  hostName={hostName}
+                  takenSlugs={events.map((e) => e.slug)}
                   onClose={() => select(null)}
                   onSaved={(s) => void onSaved(s)}
                   onDirtyChange={onDirtyChange}

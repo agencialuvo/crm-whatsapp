@@ -13,7 +13,7 @@ import { SocialLinksEditor } from "@/components/settings/social-links-editor";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { ModalFooter } from "@/components/negocio/modal";
 import { CopyLink } from "@/components/citas/event-types-client";
-import { BusinessPageSeoTab, type SeoDraft } from "@/components/artefactos/business-page-seo-tab";
+import { BusinessPageSeoTab, type SeoDraft } from "@/components/recursos/business-page-seo-tab";
 import { AMENITY_OPTIONS, CHECKLIST_LIMITS, HEALTH_OPTIONS, type Checklist } from "@/lib/business-page-catalog";
 import { iconForOption } from "@/components/negocio-publico/page-icons";
 import {
@@ -301,7 +301,7 @@ function Section({ title, block, d, onToggle, children }: { title: string; block
 }
 
 /**
- * El editor de la Página de negocio, SIN marco: vive en el panel de «Artefactos» (misma página que el listado). Cada bloque
+ * El editor de la Página de negocio, SIN marco: vive en el panel de «Recursos» (misma página que el listado). Cada bloque
  * tiene su interruptor «Visible»; aun visible, un bloque sin datos no aparece en la página pública. Avisa si hay cambios
  * sin guardar.
  */
@@ -518,7 +518,7 @@ export function BusinessPageEditor({
             </div>
             {bookMissing && (
               <p role="alert" className="rounded-md border border-warning-soft bg-warning-tint px-3 py-2 text-xs text-warning-text">
-                «Agendar» aún no tiene a dónde llevar: crea un <a href="/artefactos" className="font-semibold underline underline-offset-2">evento con calendario</a> o completa el celular de tu{" "}
+                «Agendar» aún no tiene a dónde llevar: crea un <a href="/recursos" className="font-semibold underline underline-offset-2">evento</a> o completa el celular de tu{" "}
                 <a href="/ajustes/negocio/perfil" className="font-semibold underline underline-offset-2">Perfil</a>.
               </p>
             )}
@@ -611,7 +611,7 @@ export function BusinessPageEditor({
             </div>
           </div>
         ) : (
-          refs.events.length === 0 && <p className="text-xs text-text-3">Primero crea un evento con calendario: aparece aquí para elegirlo.</p>
+          refs.events.length === 0 && <p className="text-xs text-text-3">Primero crea un evento: aparece aquí para elegirlo.</p>
         )}
         <p className="text-xs text-text-3">Cada uno lleva a su página de reserva. Los pausados no se muestran al público.</p>
       </Section>

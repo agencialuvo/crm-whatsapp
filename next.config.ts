@@ -29,6 +29,8 @@ const REDIRECCIONES_DE_PAGINAS: ReadonlyArray<readonly [string, string]> = [
   ["/contacts", "/contactos"],
   ["/inbox", "/bandeja"],
   ["/lab", "/laboratorio"],
+  ["/artefactos/:path*", "/recursos/:path*"],
+  ["/artefactos", "/recursos"],
   ["/onboarding", "/guia-de-inicio"],
   ["/results", "/resultados"],
   ["/login", "/iniciar-sesion"],

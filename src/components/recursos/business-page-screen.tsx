@@ -6,15 +6,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { CopyLink } from "@/components/citas/event-types-client";
-import { BusinessPageEditor, type EditorTab } from "@/components/artefactos/business-page-editor";
-import { ConfirmBar } from "@/components/artefactos/artifacts-client";
+import { BusinessPageEditor, type EditorTab } from "@/components/recursos/business-page-editor";
+import { ConfirmBar } from "@/components/recursos/artifacts-client";
 import { ARTIFACT_KINDS } from "@/lib/artifacts";
 import type { BusinessPageRefs, BusinessPageView } from "@/server/business-page/page";
 
-const BACK_HREF = "/artefactos";
+const BACK_HREF = "/recursos";
 
 /**
- * La Página de negocio como pantalla propia dentro de Artefactos (antes era un panel lateral angosto): encabezado con
+ * La Página de negocio como pantalla propia dentro de Recursos (antes era un panel lateral angosto): encabezado con
  * regreso al listado, enlace público y dos pestañas — «Página» (contenido) y «SEO». La pestaña vive en la URL
  * (`?tab=seo`) y, con cambios sin guardar, salir (regresar, cerrar o recargar) pregunta antes.
  */
@@ -71,7 +71,7 @@ export function BusinessPageScreen({ initialTab }: { initialTab: EditorTab }) {
   }
 
   function goBack(e: React.MouseEvent) {
-    if (dirtyRef.current && !window.confirm("Tienes cambios sin guardar. ¿Descartarlos y volver a Artefactos?")) e.preventDefault();
+    if (dirtyRef.current && !window.confirm("Tienes cambios sin guardar. ¿Descartarlos y volver a Recursos?")) e.preventDefault();
   }
 
   async function remove() {
@@ -93,7 +93,7 @@ export function BusinessPageScreen({ initialTab }: { initialTab: EditorTab }) {
   return (
     <div className="mx-auto w-full max-w-4xl space-y-4">
       <a href={BACK_HREF} onClick={goBack} className="inline-flex items-center gap-1 text-sm font-semibold text-text-2 hover:text-foreground">
-        <ArrowLeft className="h-4 w-4" aria-hidden /> Volver a Artefactos
+        <ArrowLeft className="h-4 w-4" aria-hidden /> Volver a Recursos
       </a>
 
       <div className="flex flex-wrap items-start justify-between gap-3">

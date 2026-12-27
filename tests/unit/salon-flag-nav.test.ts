@@ -74,7 +74,7 @@ describe("menú", () => {
         "/gastos",
         "/contactos",
         "/medios",
-        "/artefactos",
+        "/recursos",
         "/notificaciones",
         "/ajustes",
       ]);

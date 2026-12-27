@@ -74,7 +74,7 @@ export const NAV_ITEM_CATALOG: Record<NavItemKey, CatalogEntry> = {
   caja: { href: "/caja", label: "Caja", iconKey: "wallet", module: "finances" },
   citas: { href: "/citas", label: "Citas", iconKey: "calendarDays", module: "agenda" },
   // Artefactos: lo que el negocio comparte con sus clientes (hoy, eventos con calendario de reserva). Misma agenda y mismo plan que Citas.
-  artefactos: { href: "/artefactos", label: "Artefactos", iconKey: "layoutTemplate", module: "agenda" },
+  artefactos: { href: "/recursos", label: "Recursos", iconKey: "layoutTemplate", module: "agenda" },
   clientes: { href: "/clientes", label: "Clientes", iconKey: "userCheck", module: "salon" },
   servicios: { href: "/servicios", label: "Servicios", iconKey: "briefcase", module: "salon" },
   equipo: { href: "/equipo", label: "Equipo", iconKey: "usersRound", module: "salon" },

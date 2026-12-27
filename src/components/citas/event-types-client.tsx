@@ -37,12 +37,14 @@ export type Refs = {
   services: EventServiceRef[];
   /** Del Perfil del negocio: valor inicial de un evento NUEVO (editarlo aquí no cambia el Perfil). */
   profile?: { address: string; phone: string };
+  /** Duración estándar de la agenda: la de un servicio que no trae la suya. */
+  slotMinutes?: number;
 };
 
-const COLORS = ["#0d5bff", "#16a34a", "#f59e0b", "#e11d48", "#9333ea", "#0891b2", "#64748b"];
+export const COLORS = ["#0d5bff", "#16a34a", "#f59e0b", "#e11d48", "#9333ea", "#0891b2", "#64748b"];
 
 /** El formulario trabaja con texto (lo que se teclea); `toPayload` lo convierte a lo que acepta la API. */
-type Draft = {
+export type Draft = {
   name: string;
   slug: string;
   slugTouched: boolean;
@@ -78,7 +80,7 @@ type Draft = {
   hours: EventHours;
 };
 
-function draftOf(e: EventTypeView | null, profile?: Refs["profile"]): Draft {
+export function draftOf(e: EventTypeView | null, profile?: Refs["profile"]): Draft {
   return {
     name: e?.name ?? "",
     slug: e?.slug ?? "",
@@ -114,9 +116,9 @@ function draftOf(e: EventTypeView | null, profile?: Refs["profile"]): Draft {
   };
 }
 
-const num = (t: string): number => (t.trim() === "" ? Number.NaN : Number(t.trim()));
+export const num = (t: string): number => (t.trim() === "" ? Number.NaN : Number(t.trim()));
 
-function toPayload(d: Draft, currency: string): Record<string, unknown> {
+export function toPayload(d: Draft, currency: string): Record<string, unknown> {
   const cents = Math.round(Number(d.price || 0) * 100);
   return {
     name: d.name,
@@ -152,7 +154,7 @@ function toPayload(d: Draft, currency: string): Record<string, unknown> {
 }
 
 /** Atajos del tiempo que se le guarda el horario a quien está pagando. */
-const HOLD_PRESETS: readonly { minutes: number; label: string }[] = [
+export const HOLD_PRESETS: readonly { minutes: number; label: string }[] = [
   { minutes: 10, label: "10 min" },
   { minutes: 15, label: "15 min" },
   { minutes: 30, label: "30 min" },
@@ -160,7 +162,7 @@ const HOLD_PRESETS: readonly { minutes: number; label: string }[] = [
 ];
 
 /** Atajos del plazo para que el cliente cambie su cita (el servidor acepta cualquier valor dentro del rango). */
-const CUTOFF_PRESETS: readonly { minutes: number; label: string }[] = [
+export const CUTOFF_PRESETS: readonly { minutes: number; label: string }[] = [
   { minutes: 0, label: "Hasta que empiece" },
   { minutes: 120, label: "2 horas" },
   { minutes: 720, label: "12 horas" },
@@ -169,7 +171,7 @@ const CUTOFF_PRESETS: readonly { minutes: number; label: string }[] = [
 ];
 
 /** Chips de selección única (el sistema no usa el desplegable nativo: ver la regla de desplegables). */
-function Chips<T extends string | number>({
+export function Chips<T extends string | number>({
   label,
   value,
   options,
@@ -211,7 +213,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 /**
- * El formulario de un evento, SIN marco: vive dentro del panel de «Artefactos» (misma página que el listado), no en una
+ * El formulario de un evento, SIN marco: vive dentro del panel de «Recursos» (misma página que el listado), no en una
  * ventana. Conserva todo lo de los Pasos 1–4 (qué es, cómo se atiende, tiempos, quién atiende, cobro, preguntas y
  * cambios del cliente). Avisa si hay cambios sin guardar para que el listado no los pierda sin preguntar.
  */

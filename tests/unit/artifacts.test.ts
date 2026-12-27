@@ -14,10 +14,10 @@ import { ICON_KEYS } from "@/lib/icon-catalog";
 
 const ev = (id: string, status: "active" | "paused") => ({ id, status });
 
-describe("Artefactos — listado", () => {
+describe("Recursos — listado", () => {
   const items = [ev("a", "active"), ev("b", "paused"), ev("c", "active")];
 
-  it("Todos y Calendarios muestran todo (hoy todo artefacto es un calendario)", () => {
+  it("Todos y Calendarios muestran todo (hoy todo recurso es un calendario)", () => {
     expect(filterArtifacts(items, "all").map((i) => i.id)).toEqual(["a", "b", "c"]);
     expect(filterArtifacts(items, "calendars").map((i) => i.id)).toEqual(["a", "b", "c"]);
   });
@@ -49,18 +49,18 @@ describe("Artefactos — listado", () => {
     expect(matchesArtifactFilters("event", "paused", "event", "paused")).toBe(true);
   });
 
-  it("el acceso directo desde Citas abre un evento nuevo en Artefactos", () => {
-    expect(CREATE_EVENT_HREF).toBe("/artefactos?nuevo=evento");
+  it("el acceso directo desde Citas abre un evento nuevo en Recursos", () => {
+    expect(CREATE_EVENT_HREF).toBe("/recursos?nuevo=evento");
   });
 });
 
-describe("Artefactos — menú lateral", () => {
+describe("Recursos — menú lateral", () => {
   const hrefs = (role: string | null, agenda: boolean) =>
     appNavGroups({ agenda, salon: true, role, automations: false }).flatMap((g) => g.items.map((i) => i.href));
 
   it("existe en el catálogo, en «Agente y herramientas», con icono válido y el módulo de la agenda", () => {
     const e = NAV_ITEM_CATALOG.artefactos;
-    expect(e.href).toBe("/artefactos");
+    expect(e.href).toBe("/recursos");
     expect(e.module).toBe("agenda");
     expect(NAV_ITEM_GROUP.artefactos).toBe("agente");
     expect(ICON_KEYS).toContain(e.iconKey);
@@ -68,13 +68,13 @@ describe("Artefactos — menú lateral", () => {
 
   it("lo ve quien administra, en «Agente y herramientas», y solo con la agenda de la instancia", () => {
     const owner = hrefs("owner", true);
-    expect(owner).toContain("/artefactos");
-    expect(owner.indexOf("/artefactos")).toBeGreaterThan(owner.indexOf("/medios"));
-    expect(hrefs("admin", true)).toContain("/artefactos");
-    expect(hrefs("owner", false)).not.toContain("/artefactos");
+    expect(owner).toContain("/recursos");
+    expect(owner.indexOf("/recursos")).toBeGreaterThan(owner.indexOf("/medios"));
+    expect(hrefs("admin", true)).toContain("/recursos");
+    expect(hrefs("owner", false)).not.toContain("/recursos");
   });
 
   it("un miembro del equipo no lo ve", () => {
-    expect(hrefs("member", true)).not.toContain("/artefactos");
+    expect(hrefs("member", true)).not.toContain("/recursos");
   });
 });

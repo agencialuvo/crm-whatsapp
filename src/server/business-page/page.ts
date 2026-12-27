@@ -47,7 +47,7 @@ import { loadServiceActions } from "@/server/business/service-action";
 import { subscriptionInactive } from "@/server/saas/enforcement";
 
 /**
- * Página de negocio (Etapa 1) — gestión desde Artefactos y lectura pública.
+ * Página de negocio (Etapa 1) — gestión desde Recursos y lectura pública.
  *
  * La tabla solo guarda lo que el negocio ELIGE mostrar; el nombre, el horario, los precios y la duración se leen en vivo
  * de Lía al pintar, así que nunca quedan desactualizados. Todo por `scoped()`. La lectura pública solo devuelve datos

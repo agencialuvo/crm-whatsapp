@@ -1,5 +1,5 @@
 /**
- * Artefactos — lo que el negocio comparte con sus clientes. Hoy existe UNO: el «Evento con calendario» (los tipos de
+ * Recursos — lo que el negocio comparte con sus clientes. Hoy existe UNO: el «Evento» (los tipos de
  * evento de `/api/event-types`); Formulario y Landing page están a la vista como «Próximamente», sin backend.
  *
  * Reglas puras (sin React ni base) para que una prueba afirme el filtrado sin dibujar nada.
@@ -7,14 +7,14 @@
 import type { EventTypeView } from "@/lib/event-types";
 
 export const ARTIFACT_KINDS = {
-  event: { label: "Evento con calendario", hint: "Tus clientes reservan un horario libre desde un enlace." },
+  event: { label: "Evento", hint: "Tus clientes reservan un horario libre desde un enlace." },
   page: { label: "Página de negocio", hint: "Un escaparate público con tus servicios, equipo, horarios y contacto." },
   form: { label: "Formulario", hint: "Recoge datos de tus clientes con preguntas a tu medida." },
   landing: { label: "Landing page", hint: "Una página propia para compartir tu oferta." },
 } as const;
 
-/** Desde «Citas»: abre Artefactos con el formulario de un evento nuevo ya listo. */
-export const CREATE_EVENT_HREF = "/artefactos?nuevo=evento";
+/** Desde «Citas»: abre Recursos con el formulario de un evento nuevo ya listo. */
+export const CREATE_EVENT_HREF = "/recursos?nuevo=evento";
 
 export type ArtifactKind = keyof typeof ARTIFACT_KINDS;
 
