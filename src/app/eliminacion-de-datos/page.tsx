@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { LegalPage, LegalValue } from "@/components/legal/legal-page";
-import { legalValue } from "@/lib/legal";
+import { legalRedirectUrl, legalValue } from "@/lib/legal";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Eliminación de datos" };
@@ -10,6 +11,8 @@ export const metadata: Metadata = { title: "Eliminación de datos" };
  * manual: lo atiende una persona del negocio por el correo legal.
  */
 export default function EliminacionDatosPage() {
+  const externa = legalRedirectUrl("/eliminacion-de-datos");
+  if (externa) redirect(externa);
   return (
     <LegalPage title="Eliminación de datos">
       <p>Para que eliminemos tus datos personales (contacto, mensajes, citas y compras):</p>

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { LegalPage, LegalValue } from "@/components/legal/legal-page";
-import { legalValue } from "@/lib/legal";
+import { legalRedirectUrl, legalValue } from "@/lib/legal";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Política de privacidad" };
@@ -11,6 +12,8 @@ export const metadata: Metadata = { title: "Política de privacidad" };
  * asesoría legal antes de publicarse.
  */
 export default function PrivacidadPage() {
+  const externa = legalRedirectUrl("/privacidad");
+  if (externa) redirect(externa);
   return (
     <LegalPage title="Política de privacidad">
       <p>

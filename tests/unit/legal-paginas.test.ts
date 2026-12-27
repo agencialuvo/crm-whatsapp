@@ -28,3 +28,20 @@ describe("páginas públicas legales y render.yaml", () => {
     expect(y).toMatch(/- key: META_APP_SECRET\s*\r?\n(?:\s*#.*\r?\n)*\s*sync: false/);
   });
 });
+
+import { legalRedirectUrl } from "@/lib/legal";
+
+describe("redirección al dominio principal (LEGAL_BASE_URL)", () => {
+  it("sin variable no redirige", () => expect(legalRedirectUrl("/privacidad", {})).toBeNull());
+  it("redirige conservando la ruta y descartando rutas extra", () => {
+    expect(legalRedirectUrl("/terminos", { LEGAL_BASE_URL: "https://sistemalia.com/algo?x=1" })).toBe("https://sistemalia.com/terminos");
+  });
+  it("rechaza esquemas peligrosos y credenciales", () => {
+    for (const v of ["javascript:alert(1)", "ftp://x.com", "https://u:p@x.com", "no es url"]) {
+      expect(legalRedirectUrl("/privacidad", { LEGAL_BASE_URL: v })).toBeNull();
+    }
+  });
+  it.each(["privacidad", "terminos", "eliminacion-de-datos"])("%s redirige si hay dominio", (dir) => {
+    expect(readFileSync(`src/app/${dir}/page.tsx`, "utf8")).toContain("redirect(externa)");
+  });
+});

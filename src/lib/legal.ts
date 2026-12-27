@@ -34,3 +34,24 @@ export function isPlaceholder(value: string): boolean {
 export function missingLegalKeys(env: EnvLike = process.env): LegalKey[] {
   return LEGAL_FIELDS.filter((f) => !env[f.key]?.trim()).map((f) => f.key);
 }
+
+export const LEGAL_PATHS = ["/privacidad", "/terminos", "/eliminacion-de-datos"] as const;
+export type LegalPath = (typeof LEGAL_PATHS)[number];
+
+/**
+ * Si `LEGAL_BASE_URL` apunta al dominio principal (p. ej. `https://sistemalia.com`), las páginas legales de la app
+ * redirigen allí: una sola versión de cada texto. Solo http/https, sin usuario ni contraseña; si no es válida o no
+ * está, `null` y la app muestra su versión base.
+ */
+export function legalRedirectUrl(path: LegalPath, env: EnvLike = process.env): string | null {
+  const raw = env.LEGAL_BASE_URL?.trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    if (u.username || u.password) return null;
+    return `${u.origin}${path}`;
+  } catch {
+    return null;
+  }
+}

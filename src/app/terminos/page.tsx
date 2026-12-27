@@ -1,12 +1,15 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { LegalPage, LegalValue } from "@/components/legal/legal-page";
-import { legalValue } from "@/lib/legal";
+import { legalRedirectUrl, legalValue } from "@/lib/legal";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Términos y condiciones" };
 
 /** Página pública base: borrador técnico con marcadores `[COMPLETAR: …]`; debe revisarlo asesoría legal. */
 export default function TerminosPage() {
+  const externa = legalRedirectUrl("/terminos");
+  if (externa) redirect(externa);
   return (
     <LegalPage title="Términos y condiciones">
       <p>
