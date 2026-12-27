@@ -78,8 +78,12 @@ services:
       #   sync: false
       # - key: OPENROUTER_MODEL
       #   value: anthropic/claude-sonnet-4.5
-      # - key: META_APP_SECRET
-      #   sync: false
+      - key: META_APP_SECRET
+        # Firma de los webhooks de Meta (x-hub-signature-256). Sin él, el webhook
+        # solo lo protege el token de la URL. Se pega en el panel de Render (nunca
+        # en el repo): Meta → tu app → Configuración → Básica → Secreto de la app.
+        # Varias apps de Meta (p. ej. Instagram Login): sus secretos separados por comas.
+        sync: false
       # - key: AGENDA
       #   value: "on"
 
