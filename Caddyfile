@@ -16,6 +16,10 @@
 	reverse_proxy app:3000 {
 		# SSE: sin buffering ni timeouts cortos en el proxy
 		flush_interval -1
+		# La app limita por IP fiándose de CF-Connecting-IP. Sin Cloudflare delante la
+		# escribiría el propio visitante, así que se borra. Con Cloudflare delante de
+		# este Caddy: quita esta línea y deja entrar solo a las IP de Cloudflare.
+		header_up -CF-Connecting-IP
 	}
 	encode gzip
 }

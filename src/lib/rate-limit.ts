@@ -4,6 +4,8 @@
  * (Constitución II).
  */
 
+import { isIP } from "node:net";
+
 type Bucket = {
   /** timestamps (ms) de los intentos */
   hits: number[];
@@ -62,12 +64,15 @@ export function checkRateLimit(
 }
 
 /**
- * La IP del cliente para LIMITAR, jamás para autorizar: el primer salto de
- * `x-forwarded-for` (detrás de Traefik/Coolify o Caddy es el cliente real),
- * luego `x-real-ip`, y "local" sin proxy. Sin proxy delante, el cliente
- * puede falsearla: por eso solo decide a quién frenar.
+ * La IP del cliente para LIMITAR, jamás para autorizar: `CF-Connecting-IP` si
+ * trae UNA IP válida (la escribe Cloudflare y el visitante no puede cambiarla);
+ * si no, el primer salto de `x-forwarded-for`, luego `x-real-ip`, y "local".
+ * Solo es fiable si todo el tráfico pasa por Cloudflare: un proxy sin él delante
+ * debe BORRAR esa cabecera (ver `Caddyfile`).
  */
 export function clientIp(headers: Headers | null | undefined): string {
+  const cloudflare = headers?.get("cf-connecting-ip")?.trim();
+  if (cloudflare && isIP(cloudflare)) return cloudflare;
   return (
     headers?.get("x-forwarded-for")?.split(",")[0]?.trim() ||
     headers?.get("x-real-ip") ||
