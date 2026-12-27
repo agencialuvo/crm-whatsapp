@@ -191,9 +191,10 @@ async function main() {
   await bad("una espera en cero", stepsUrl, { method: "POST", body: { stepType: "delay", config: { amount: 0, unit: "hours" } } });
   await bad("una unidad inventada", stepsUrl, { method: "POST", body: { stepType: "delay", config: { amount: 1, unit: "weeks" } } });
   await bad("la config de un tipo en otro", stepsUrl, { method: "POST", body: { stepType: "delay", config: { content: "Hola" } } });
-  const cond = await bad("condition aún no tiene ejecutor", stepsUrl, { method: "POST", body: { stepType: "condition", config: {} } });
-  ok("…y el mensaje lo explica", /aún no tienen ejecutor/.test(cond.json?.error?.message ?? ""));
-  await bad("add_tag aún no tiene ejecutor", stepsUrl, { method: "POST", body: { stepType: "add_tag", config: {} } });
+  // condition y add_tag ya tienen ejecutor: con la config vacía se rechazan por validación (exigen su regla / su etiqueta).
+  const cond = await bad("condition con la config vacía se rechaza", stepsUrl, { method: "POST", body: { stepType: "condition", config: {} } });
+  ok("…y el mensaje trae un motivo", typeof cond.json?.error?.message === "string" && cond.json.error.message.length > 0);
+  await bad("add_tag con la config vacía se rechaza", stepsUrl, { method: "POST", body: { stepType: "add_tag", config: {} } });
   await bad("posición fuera de rango", stepsUrl, { method: "POST", body: { stepType: "delay", config: { amount: 1, unit: "days" }, positionX: 9_999_999 } });
   const noTpl = await A(stepsUrl, { method: "POST", body: { stepType: "send_whatsapp", config: { templateId: "tpl_no_existe" } } });
   ok("una plantilla que no existe → 422 template_not_found", noTpl.status === 422 && errCode(noTpl) === "template_not_found");

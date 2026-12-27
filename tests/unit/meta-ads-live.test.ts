@@ -667,7 +667,10 @@ describe.skipIf(!live)("Marketing API de Meta contra Postgres", () => {
   /* ─── Resultados ─── */
 
   describe("Resultados con jerarquía y gasto", () => {
-    const rango = () => period.resolvePeriod({ from: addDaysISO(hoy(), -1), to: addDaysISO(hoy(), 1), timezone: "UTC", now: T0 });
+    // Las conversaciones y citas de estas pruebas se crean con la hora REAL: el periodo y el gasto se miden contra el día real,
+    // no contra la fecha fija T0 (con ella solo pasaban el día en que se escribieron).
+    const diaReal = () => new Date().toISOString().slice(0, 10);
+    const rango = () => period.resolvePeriod({ from: addDaysISO(diaReal(), -1), to: addDaysISO(diaReal(), 1), timezone: "UTC", now: new Date() });
 
     /** a1 y a2 de la campaña 1; a3 de la campaña 2; a4 sin catálogo. Gasto de hoy. */
     async function montar() {
@@ -684,7 +687,7 @@ describe.skipIf(!live)("Marketing API de Meta contra Postgres", () => {
         });
       }
       const gasto = async (id: string, amount: string, currency = "MXN") =>
-        db.insert(schema.metaAdSpend).values({ id: newId("metaAdSpend"), organizationId: org, adId: id, day: hoy(), spend: amount, currency });
+        db.insert(schema.metaAdSpend).values({ id: newId("metaAdSpend"), organizationId: org, adId: id, day: diaReal(), spend: amount, currency });
       await gasto(ad("a1"), "100.00");
       await gasto(ad("a2"), "50.00");
       await gasto(ad("a3"), "70.00");
@@ -764,7 +767,7 @@ describe.skipIf(!live)("Marketing API de Meta contra Postgres", () => {
 
     it("el gasto se corta por las fechas del periodo", async () => {
       await montar();
-      const fuera = period.resolvePeriod({ from: addDaysISO(hoy(), -20), to: addDaysISO(hoy(), -10), timezone: "UTC", now: T0 });
+      const fuera = period.resolvePeriod({ from: addDaysISO(diaReal(), -20), to: addDaysISO(diaReal(), -10), timezone: "UTC", now: new Date() });
       const b = await analytics.adsBlock(org, fuera, q());
       expect(b.ads.find((a) => a.key === ad("a1"))).toBeUndefined();
       expect(b.ads.find((a) => a.key === ad("solo-gasto"))).toBeUndefined();
@@ -772,7 +775,7 @@ describe.skipIf(!live)("Marketing API de Meta contra Postgres", () => {
 
     it("monedas mezcladas en el rango: no se suma y se avisa", async () => {
       await montar();
-      await db.insert(schema.metaAdSpend).values({ id: newId("metaAdSpend"), organizationId: org, adId: ad("a2"), day: addDaysISO(hoy(), 1), spend: "9.00", currency: "USD" });
+      await db.insert(schema.metaAdSpend).values({ id: newId("metaAdSpend"), organizationId: org, adId: ad("a2"), day: addDaysISO(diaReal(), 1), spend: "9.00", currency: "USD" });
       const b = await analytics.adsBlock(org, rango(), q());
       expect(b.hierarchy!.mixedCurrency).toBe(true);
       expect(b.ads.every((a) => a.spend === null)).toBe(true);

@@ -447,7 +447,7 @@ describe.skipIf(!live)("Google Calendar: lo ocupado como bloqueos, contra Postgr
     const nuevos = (await avisos(title)).filter((n) => n.link?.includes(cita.booking.id));
     expect(nuevos).toHaveLength(1);
     expect(nuevos[0]!.message).toMatch(/Ana Pérez/);
-    expect(nuevos[0]!.message).toMatch(/09:30–10:15/);
+    expect(nuevos[0]!.message).toMatch(/9:30 a\.m\.–10:15 a\.m\./);
     expect(nuevos[0]!.link).toContain(`cita=${cita.booking.id}`);
     expect(nuevos[0]!.category).toBe("cita");
 

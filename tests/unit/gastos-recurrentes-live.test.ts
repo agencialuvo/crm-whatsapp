@@ -170,10 +170,12 @@ describe.skipIf(!live)("gastos fijos recurrentes (Postgres real)", () => {
     const shiftOpened = new Date("2026-12-27T00:00:00Z");
     const shiftUntil = new Date("2026-12-27T23:59:59Z");
     const inShift = await db
-      .select({ id: schema.expenseItem.id })
+      .select({ id: schema.expenseItem.id, createdAt: schema.expenseItem.createdAt, expenseDate: schema.expenseItem.expenseDate })
       .from(schema.expenseItem)
       .where(and(eq(schema.expenseItem.organizationId, C), gte(schema.expenseItem.createdAt, shiftOpened), lte(schema.expenseItem.createdAt, shiftUntil)));
-    expect(inShift).toHaveLength(0);
+    // Solo cuentan los GENERADOS por la repetición (su created_at es su fecha). Los gastos que la prueba crea a mano llevan la
+    // hora real y, si hoy cae dentro de esta ventana fija, también estarían en ella sin que eso signifique nada.
+    expect(inShift.filter((i) => i.createdAt.getTime() === i.expenseDate.getTime())).toHaveLength(0);
     // Y es exactamente la hora del gasto, como el filtro de Caja (created_at).
     expect(rows[0]!.createdAt.getTime()).toBe(rows[0]!.expenseDate.getTime());
   });

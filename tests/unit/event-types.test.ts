@@ -81,13 +81,15 @@ describe("el visitante", () => {
     expect(normalizeVisitorPhone("123")).toBeNull();
   });
   it("valida nombre, correo opcional y notas", () => {
-    const ok = visitorSchema.parse({ name: "Ana", phone: "51999888777", email: "", notes: "" });
-    expect(ok).toMatchObject({ name: "Ana", phone: "51999888777", email: null, notes: null });
+    const ok = visitorSchema.parse({ name: "Ana Pérez", phone: "51999888777", email: "", notes: "" });
+    expect(ok).toMatchObject({ name: "Ana Pérez", phone: "51999888777", email: null, notes: null });
     expect(visitorSchema.safeParse({ name: "A", phone: "51999888777" }).success).toBe(false);
-    expect(visitorSchema.safeParse({ name: "Ana", phone: "51999888777", email: "nope" }).success).toBe(false);
+    // Nombre y apellido: una sola palabra no basta (evita confusiones entre clientes).
+    expect(visitorSchema.safeParse({ name: "Ana", phone: "51999888777" }).success).toBe(false);
+    expect(visitorSchema.safeParse({ name: "Ana Pérez", phone: "51999888777", email: "nope" }).success).toBe(false);
   });
   it("la reserva exige un instante ISO con zona", () => {
-    const visitor = { name: "Ana", phone: "51999888777" };
+    const visitor = { name: "Ana Pérez", phone: "51999888777" };
     expect(publicBookSchema.safeParse({ startUtc: "2026-10-19T14:00:00.000Z", visitor }).success).toBe(true);
     expect(publicBookSchema.safeParse({ startUtc: "2026-10-19 14:00", visitor }).success).toBe(false);
   });

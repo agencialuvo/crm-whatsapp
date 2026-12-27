@@ -160,7 +160,7 @@ describe.skipIf(!live)("automatizaciones de citas contra Postgres", () => {
     expect(await engine.processRow(second as never, t2.d)).toBe("completed");
     expect(t2.sendText).toHaveBeenCalledTimes(1);
     const sent = (t2.sendText.mock.calls[0] as unknown as [{ text: string }])[0].text;
-    expect(sent).toMatch(/^Recordatorio .+ a las \d{2}:\d{2}$/);
+    expect(sent).toMatch(/^Recordatorio .+ a las \d{1,2}:\d{2} [ap]\.m\.$/);
     expect(sent).not.toContain("{{");
   });
 

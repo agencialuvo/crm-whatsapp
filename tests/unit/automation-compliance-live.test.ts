@@ -626,7 +626,7 @@ describe.skipIf(!live)("cumplimiento y multimedia contra Postgres", () => {
         // El lote reporta el motivo en vez de fallar entero.
         const batch = await medios.borrarMedios({ organizationId: org, userId: "usr_test", puedeAdministrar: true, ids: [m.id] });
         expect(batch.borrados).toEqual([]);
-        expect(batch.omitidos[0]!.motivo).toContain("Cambia ese paso antes de borrarlo");
+        expect(batch.omitidos[0]!.motivo).toContain("Cambia o quita ese uso (en las automatizaciones, ese paso) antes de borrarlo");
 
         await flows.deleteStep(org, flowId, steps[0]!.id);
         await medios.borrarMedio({ organizationId: org, userId: "usr_test", puedeAdministrar: true, id: m.id });

@@ -16,6 +16,7 @@ export default defineConfig({
     environment: "node",
     env: { RUN_DB_TESTS: "1" },
     fileParallelism: false,
+    testTimeout: 30_000,
   },
   resolve: {
     alias: { "@": path.resolve(import.meta.dirname, "src") },

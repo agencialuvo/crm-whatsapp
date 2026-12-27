@@ -326,7 +326,7 @@ describe.skipIf(!live)("autogestión de citas por enlace contra Postgres", () =>
       expect(vars[0]).toBe("Lucía Prueba");
       expect(vars[1]).toMatch(/^Evento .+ en Av\. Larco 123 el .+ a las 9:00 a\.m\.$/);
       // El enlace que recibe es el MISMO que se le mostró en pantalla y abre SU cita.
-      expect(vars[2]).toBe(`http://localhost:3000${booked.managePath}`);
+      expect(vars[2]).toBe(`${(process.env.APP_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "")}${booked.managePath}`);
       const token = decodeURIComponent(vars[2]!.split("/cita/")[1]!);
       expect(link.verifyManageToken(token)).toBe(ctx.booking.id);
     });

@@ -159,7 +159,8 @@ describe.skipIf(!live)("vigilante de cumpleaños contra Postgres", () => {
     expect(failed.message).toContain(`«Saludo ${tag}»`);
     expect(failed.message).toContain("1 cliente ");
     expect(failed.message).toContain("WhatsApp no entregó el mensaje");
-    expect(failed.link).toBe(`/automatizaciones/${flowGreeting}`);
+    // Los avisos de clientes afectados abren «Envíos pendientes» de ese flujo.
+    expect(failed.link).toBe(`/automatizaciones/pendientes?flujo=${flowGreeting}`);
     const notFired = list.find((n) => n.title === "Un saludo de cumpleaños no salió")!;
     expect(notFired.message).toContain("2 clientes");
     expect(notFired.message).toContain("el cliente no tiene un chat de WhatsApp (1)");
@@ -244,7 +245,7 @@ describe.skipIf(!live)("vigilante de cumpleaños contra Postgres", () => {
     const alert = (await notifications()).find((n) => n.title === "Falló el rescate de cumpleaños")!;
     expect(alert.message).toContain("1 cliente");
     expect(alert.message).toContain("pasaron las 24 h");
-    expect(alert.link).toBe(`/automatizaciones/${flowRescue}`);
+    expect(alert.link).toBe(`/automatizaciones/pendientes?flujo=${flowRescue}`);
   });
 
   it("flujo apagado: el automático avisa; fuera de la ventana no hace nada", async () => {

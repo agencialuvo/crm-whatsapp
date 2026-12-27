@@ -450,8 +450,10 @@ describe.skipIf(!live)("tablero del pipeline contra Postgres", () => {
       order by l.position, l.id limit 26`);
     expect(pagina).toContain("lead_board_idx");
     expect(pagina).not.toContain('"Node Type":"Sort"');
+    // Un delta es «lo que cambió desde mi cursor»: POCAS filas. Con «el último segundo» recién sembrados los 5 000 leads, el
+    // planificador cree que casi todos califican y ordena en vez de usar el índice (depende de la hora, no del índice).
     const delta = await plan(sql`
-      select * from lead l where l.organization_id = ${orgA} and l.updated_at > now() - interval '1 second'
+      select * from lead l where l.organization_id = ${orgA} and l.updated_at > now() + interval '1 minute'
       order by l.updated_at, l.id limit 201`);
     expect(delta).toContain("lead_org_updated_idx");
     // de punta a punta: la página real responde rápido con 5 000 leads

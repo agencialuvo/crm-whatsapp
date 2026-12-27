@@ -142,7 +142,7 @@ const MODE_OPTIONS: { id: ActionMode; label: string }[] = [
   { id: "all_whatsapp", label: "Todos a WhatsApp" },
 ];
 
-/** Grupo de píldoras de una sola elección (sin `<select>` nativo). */
+/** Grupo de píldoras de una sola elección (no es un desplegable nativo). */
 function Pills<T extends string>({ label, value, options, onChange, size = "md" }: { label: string; value: T; options: { id: T; label: string }[]; onChange: (v: T) => void; size?: "sm" | "md" }) {
   return (
     <div role="radiogroup" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-lg bg-secondary p-1">

@@ -74,6 +74,8 @@ vi.mock("@/server/agenda/connectors", () => ({
 vi.mock("@/server/leads/stage-history", () => ({ moveLeadToStage }));
 // D6 — la consulta de citas vigentes del contacto no es lo que se prueba aquí (y la cola de selects es posicional).
 vi.mock("@/server/agenda/citas-contacto", () => ({ citasDelContacto: async () => [] }));
+// Paso 4: soltar las retenciones de pago vencidas toca tablas que este mock de la base no modela, y no es lo que se prueba.
+vi.mock("@/server/agenda/payment-holds", () => ({ releaseExpiredHolds: async () => [] }));
 vi.mock("@/server/events/bus", () => ({ publish: () => {} }));
 
 /** Cola de resultados para cada `select(...).limit(n)` en orden de llamada. */

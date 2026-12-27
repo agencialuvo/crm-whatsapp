@@ -68,7 +68,7 @@ describe("definición: reglas y referencias", () => {
   it("el evento acepta `questions` (por defecto vacío) y el POST acepta `answers`", () => {
     expect(eventTypeCreateSchema.parse({ name: "Consulta" }).questions).toEqual([]);
     expect(eventTypeCreateSchema.safeParse({ name: "Consulta", questions: [q("q_a", { rule: { effect: "show", questionKey: "q_a", operator: "is_answered" } })] }).success).toBe(false);
-    const ok = publicBookSchema.safeParse({ startUtc: "2026-10-19T14:00:00.000Z", visitor: { name: "Ana", phone: "51999888777" }, answers: { q_a: "hola" } });
+    const ok = publicBookSchema.safeParse({ startUtc: "2026-10-19T14:00:00.000Z", visitor: { name: "Ana Pérez", phone: "51999888777" }, answers: { q_a: "hola" } });
     expect(ok.success).toBe(true);
   });
 });

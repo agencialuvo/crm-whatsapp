@@ -10,6 +10,9 @@ export default defineConfig({
   test: {
     include: ["tests/unit/**/*.test.ts"],
     environment: "node",
+    // Varias pruebas importan módulos pesados con `await import(...)`: en frío y con toda la suite en paralelo
+    // pasan de los 5 s por defecto sin estar rotas (pasan solas en 1-2 s). Es un tope, no una espera.
+    testTimeout: 30_000,
   },
   resolve: {
     alias: {

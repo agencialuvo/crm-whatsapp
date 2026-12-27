@@ -36,7 +36,7 @@ describe("estado de cada profesional en la reserva pública", () => {
 });
 
 describe("reserva pública sin sesión: el cuerpo", () => {
-  const base = { startUtc: "2026-06-10T15:00:00.000Z", visitor: { name: "Cliente", phone: "987654321", email: "", notes: "", website: "" } };
+  const base = { startUtc: "2026-06-10T15:00:00.000Z", visitor: { name: "Cliente Prueba", phone: "987654321", email: "", notes: "", website: "" } };
 
   it("acepta la reserva sin profesional (Cualquiera) y con uno elegido", () => {
     expect(publicBookSchema.safeParse(base).success).toBe(true);

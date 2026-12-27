@@ -66,11 +66,22 @@ function walk(dir: string, name: RegExp, out: string[] = []): string[] {
 
 describe("guardarraíl: ninguna superficie de un módulo sin candado de plan", () => {
   it("cada route handler con salonGate/agendaEnabled también llama a moduleGate", () => {
+    // Las rutas PÚBLICAS (sin sesión) no tienen organización hasta resolver la dirección: el candado del plan lo ponen
+    // estas dos funciones (`getPlanAccess` + suscripción inactiva) y cuentan igual que `moduleGate`.
+    const gateado = /moduleGate\(|resolvePublicEvent\(|getPublicBusinessPage\(/;
+    // Excepciones deliberadas, por ruta y con su motivo. Agregar una aquí es una decisión de producto, no un arreglo.
+    const excepciones = new Map([
+      // Quien ya reservó puede ver, cancelar o mover SU cita aunque el negocio cambie de plan después.
+      ["reservar/cita/[token]/route.ts", "gestión de una cita ya reservada"],
+      // Solo sirve el logo de una página activa: la propia página ya está detrás del candado de plan.
+      ["pagina-negocio/[slug]/logo/route.ts", "logo de una página pública"],
+    ]);
     const sin = walk("src/app/api", /^route\.ts$/)
       .filter((p) => !p.includes("/dev/") && !p.includes("\dev\\"))
+      .filter((p) => ![...excepciones.keys()].some((e) => p.replaceAll("\\", "/").endsWith(e)))
       .filter((p) => {
         const s = readFileSync(p, "utf8");
-        return /salonGate\(|agendaEnabled\(\)/.test(s) && !/moduleGate\(/.test(s);
+        return /salonGate\(|agendaEnabled\(\)/.test(s) && !gateado.test(s);
       });
     expect(sin).toEqual([]);
   });
