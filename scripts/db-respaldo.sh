@@ -106,6 +106,13 @@ ensayar() {
   else
     dup="$(docker exec "$name" psql -U postgres -tAc "select count(*) from (select 1 from loyalty_transaction where type = 'earned' and sale_id is not null group by sale_id having count(*) > 1) d" 2>/dev/null || echo "?")"
     echo "[respaldo] índice loyalty_transaction_sale_earned_uq (0114): AUSENTE; ventas con sello duplicado: $dup (debe ser 0 antes de migrar)"
+    case "$dup" in
+      0 | "?") ;;
+      *)
+        echo "[respaldo] ALERTA: con duplicados, la migración 0114 FALLARÁ. Resuélvelos a mano (revisando cada tarjeta) antes de desplegar." >&2
+        exit 2
+        ;;
+    esac
   fi
 }
 
