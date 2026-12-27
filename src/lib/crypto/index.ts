@@ -39,7 +39,9 @@ export function decryptSecret(value: EncryptedValue): string {
   const decipher = createDecipheriv(
     "aes-256-gcm",
     getKey(),
-    Buffer.from(value.iv, "base64")
+    Buffer.from(value.iv, "base64"),
+    // Sin fijar el largo, GCM acepta una etiqueta recortada a 4 bytes, mucho más fácil de falsificar.
+    { authTagLength: 16 }
   );
   decipher.setAuthTag(Buffer.from(value.tag, "base64"));
   const decrypted = Buffer.concat([

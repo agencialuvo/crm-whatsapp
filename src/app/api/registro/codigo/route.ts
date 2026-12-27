@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { apiError, parseBody } from "@/lib/api";
+import { PUBLIC_BODY_LIMIT } from "@/lib/read-json";
 import { AUTH_RATE_LIMIT, checkRateLimit, clientIp } from "@/lib/rate-limit";
 import { changeCodeAvailable } from "@/server/auth/password-change";
 import { isPublicSignupAllowed } from "@/server/auth/registration";
@@ -24,7 +25,7 @@ export async function POST(req: Request) {
   if (!checkRateLimit(`signup-code-ip:${clientIp(req.headers)}`, AUTH_RATE_LIMIT).allowed) {
     return apiError(429, "rate_limited", "Demasiados intentos. Espera unos minutos.");
   }
-  const body = await parseBody(req, bodySchema);
+  const body = await parseBody(req, bodySchema, { maxBytes: PUBLIC_BODY_LIMIT });
   if (!body.ok) return body.response;
   if (!changeCodeAvailable()) {
     return apiError(503, "email_unavailable", "El servidor no tiene correo configurado para enviar el código.");

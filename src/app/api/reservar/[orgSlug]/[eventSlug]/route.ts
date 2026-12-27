@@ -1,3 +1,4 @@
+import { PUBLIC_BODY_LIMIT, readJsonLimited } from "@/lib/read-json";
 import { apiError } from "@/lib/api";
 import { publicBookSchema } from "@/lib/event-types";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
@@ -80,12 +81,13 @@ export async function POST(req: Request, { params }: Ctx): Promise<Response> {
   if (!checkRateLimit(`ev-book:${clientIp(req.headers)}`, BOOK_LIMIT).allowed) {
     return apiError(429, "rate_limited", "Demasiados intentos. Espera unos minutos.");
   }
-  let raw: unknown;
-  try {
-    raw = await req.json();
-  } catch {
-    return apiError(422, "invalid_body", "El cuerpo debe ser JSON válido.");
+  const read = await readJsonLimited(req, PUBLIC_BODY_LIMIT);
+  if (!read.ok) {
+    return read.reason === "too_large"
+      ? apiError(413, "too_large", "La petición es demasiado grande.")
+      : apiError(422, "invalid_body", "El cuerpo debe ser JSON válido.");
   }
+  const raw = read.data;
   const parsed = publicBookSchema.safeParse(raw);
   if (!parsed.success) {
     return apiError(422, "invalid_body", parsed.error.issues[0]?.message ?? "Datos inválidos.");

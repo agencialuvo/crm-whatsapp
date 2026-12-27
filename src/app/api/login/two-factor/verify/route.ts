@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { z } from "zod";
 import { APIError } from "better-auth/api";
 import { apiError, parseBody } from "@/lib/api";
+import { PUBLIC_BODY_LIMIT } from "@/lib/read-json";
 import { getAuth } from "@/lib/auth";
 import { AUTH_RATE_LIMIT, checkRateLimit, clientIp } from "@/lib/rate-limit";
 import { consumeOtp } from "@/server/auth/otp";
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
   if (!checkRateLimit(`2fa-verify:${clientIp(req.headers)}`, AUTH_RATE_LIMIT).allowed) {
     return apiError(429, "rate_limited", "Demasiados intentos. Espera unos minutos.");
   }
-  const body = await parseBody(req, bodySchema);
+  const body = await parseBody(req, bodySchema, { maxBytes: PUBLIC_BODY_LIMIT });
   if (!body.ok) return body.response;
   const { email, password, code, backupCode } = body.data;
 

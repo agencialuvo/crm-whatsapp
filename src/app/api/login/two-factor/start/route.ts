@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { apiError, parseBody } from "@/lib/api";
+import { PUBLIC_BODY_LIMIT } from "@/lib/read-json";
 import { CAPTCHA_ACTIONS, CAPTCHA_REQUIRED_MESSAGE } from "@/lib/captcha";
 import { AUTH_RATE_LIMIT, checkRateLimit, clientIp } from "@/lib/rate-limit";
 import { maskEmail } from "@/lib/utils";
@@ -30,7 +31,7 @@ export async function POST(req: Request) {
   if (!checkRateLimit(`2fa-start:${clientIp(req.headers)}`, AUTH_RATE_LIMIT).allowed) {
     return apiError(429, "rate_limited", "Demasiados intentos. Espera unos minutos.");
   }
-  const body = await parseBody(req, bodySchema);
+  const body = await parseBody(req, bodySchema, { maxBytes: PUBLIC_BODY_LIMIT });
   if (!body.ok) return Response.json({ twoFactor: false });
   // Primero el desafío: sin él no se toca la base de datos ni el correo. Vale el token del
   // widget o la constancia de este mismo correo (así «Reenviar código» no pide otro desafío).

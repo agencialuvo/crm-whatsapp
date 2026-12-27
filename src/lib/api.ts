@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readJsonLimited } from "@/lib/read-json";
 import { requireSession, UnauthorizedError, type SessionContext } from "@/lib/auth/session";
 import { subscriptionInactive } from "@/server/saas/enforcement";
 
@@ -61,16 +62,29 @@ export function withAccountAuth<Args extends unknown[]>(
 /** Parsea el body JSON con un esquema Zod; inválido → Response 422. */
 export async function parseBody<T>(
   req: Request,
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+  /** Rutas sin sesión: tope del cuerpo en bytes (ver `readJsonLimited`). */
+  opts: { maxBytes?: number } = {}
 ): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
   let raw: unknown;
-  try {
-    raw = await req.json();
-  } catch {
-    return {
-      ok: false,
-      response: apiError(422, "invalid_body", "El body debe ser JSON válido"),
-    };
+  const invalid = () => ({
+    ok: false as const,
+    response: apiError(422, "invalid_body", "El body debe ser JSON válido"),
+  });
+  if (opts.maxBytes) {
+    const read = await readJsonLimited(req, opts.maxBytes);
+    if (!read.ok) {
+      return read.reason === "too_large"
+        ? { ok: false, response: apiError(413, "too_large", "La petición es demasiado grande") }
+        : invalid();
+    }
+    raw = read.data;
+  } else {
+    try {
+      raw = await req.json();
+    } catch {
+      return invalid();
+    }
   }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {

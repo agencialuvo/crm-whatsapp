@@ -55,6 +55,10 @@ services:
         generateValue: true
       - key: META_WEBHOOK_VERIFY_TOKEN
         sync: false
+      # Secreto de la app de Meta: valida la firma de cada webhook. Recomendado en producción.
+      # Varias apps: separados por coma.
+      - key: META_APP_SECRET
+        sync: false
       - key: META_GRAPH_API_VERSION
         value: v25.0
       # Módulo del salón: Citas necesita la agenda encendida.

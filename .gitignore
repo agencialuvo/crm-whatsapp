@@ -44,3 +44,7 @@ Thumbs.db
 .dev-media/
 # Capturas y salidas de los self-tests (p. ej. scripts/e2e-responsive.mjs)
 scratch/
+
+# Volcados de la base (scripts/db-respaldo.sh): llevan datos personales
+respaldos/
+*.dump
