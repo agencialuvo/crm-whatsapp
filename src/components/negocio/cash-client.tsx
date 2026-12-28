@@ -42,6 +42,9 @@ function percent(part: number, whole: number): string {
   return whole > 0 ? `${Math.round((part / whole) * 100)}% de los ingresos` : "sin ingresos";
 }
 
+/** Oculto por ahora: el botón «Historial de turnos» (la página /caja/historial sigue existiendo). Ponlo en true para volver a verlo. */
+const SHOW_SHIFT_HISTORY = false;
+
 /**
  * Módulo SALON — caja y cierres (solo dueño/administrador).
  *
@@ -204,10 +207,12 @@ export function CashClient({
           presets={presets(today)}
         />
         <div className="flex flex-wrap gap-2">
-          <Link href="/caja/historial" className={buttonVariants({ variant: "outline" })}>
-            <History className="h-4 w-4" aria-hidden />
-            Historial de turnos
-          </Link>
+          {SHOW_SHIFT_HISTORY && (
+            <Link href="/caja/historial" className={buttonVariants({ variant: "outline" })}>
+              <History className="h-4 w-4" aria-hidden />
+              Historial de turnos
+            </Link>
+          )}
           <Button variant="outline" onClick={exportCsv} disabled={!report || filteredRows.length === 0}>
             <Download className="h-4 w-4" aria-hidden />
             Exportar CSV

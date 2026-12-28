@@ -15,6 +15,9 @@ import type { CashShiftDto } from "@/lib/salon/cash-shifts";
 /** El panel se actualiza solo cada tanto: las ventas entran desde otras pantallas. */
 const POLL_MS = 30_000;
 
+/** Oculto por ahora: el bloque «No hay un turno de caja abierto» (con su botón «Abrir Turno de Caja»). Ponlo en true para volver a verlo. */
+const SHOW_NO_SHIFT_BLOCK = false;
+
 /**
  * Cuadre de caja — estado del turno. Sin turno: invita a abrirlo. Con turno: panel en
  * vivo (inicial, ventas, comisiones, gastos y efectivo esperado) y el cierre con cuadre.
@@ -115,7 +118,7 @@ export function ShiftPanel({
             </p>
           )}
         </section>
-      ) : (
+      ) : SHOW_NO_SHIFT_BLOCK ? (
         <section
           aria-label="Sin turno de caja"
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3"
@@ -129,7 +132,7 @@ export function ShiftPanel({
             Abrir Turno de Caja
           </Button>
         </section>
-      )}
+      ) : null}
 
       {opening && (
         <OpenShiftDialog
