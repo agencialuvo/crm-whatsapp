@@ -12,9 +12,10 @@ import {
 import { setTablePageSizeInputSchema } from "@/lib/salon/cash-shifts";
 
 describe("regla de paginación de las tablas", () => {
-  it("las filas por página son 10 | 25 | 50 | 100 | Todos", () => {
-    expect([...PAGE_SIZES]).toEqual([10, 25, 50, 100, 0]);
+  it("las filas por página son 5 | 10 | 25 | 50 | 100 | Todos", () => {
+    expect([...PAGE_SIZES]).toEqual([5, 10, 25, 50, 100, 0]);
     expect(PAGE_SIZES.map(pageSizeLabel)).toEqual([
+      "5 por página",
       "10 por página",
       "25 por página",
       "50 por página",
@@ -25,8 +26,8 @@ describe("regla de paginación de las tablas", () => {
   });
 
   it("solo esos valores son válidos (también al guardarlos por persona)", () => {
-    for (const n of [10, 25, 50, 100, PAGE_SIZE_ALL]) expect(isPageSize(n)).toBe(true);
-    for (const n of [-1, 5, 20, 101, 1.5, NaN, "25", null, undefined]) expect(isPageSize(n)).toBe(false);
+    for (const n of [5, 10, 25, 50, 100, PAGE_SIZE_ALL]) expect(isPageSize(n)).toBe(true);
+    for (const n of [-1, 4, 20, 101, 1.5, NaN, "25", null, undefined]) expect(isPageSize(n)).toBe(false);
     expect(setTablePageSizeInputSchema.safeParse({ view: "gastos", pageSize: 0 }).success).toBe(true);
     expect(setTablePageSizeInputSchema.safeParse({ view: "gastos", pageSize: 7 }).success).toBe(false);
   });

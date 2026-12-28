@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 /**
  * Regla del sistema: toda tabla o listado con filas lleva el pie estándar `DataTablePagination`
- * (filas por página `10 | 25 | 50 | 100 | Todos`, recordadas por persona). Al crear una tabla nueva,
+ * (filas por página `5 | 10 | 25 | 50 | 100 | Todos`, recordadas por persona). Al crear una tabla nueva,
  * agrégala aquí: el patrón es `useDataTable(filas, { view })` + `<DataTablePagination …/>`.
  */
 const TABLAS = [
@@ -43,7 +43,7 @@ describe("paginación de tablas", () => {
     }
   });
 
-  it("el selector ofrece exactamente 10, 25, 50, 100 y Todos", () => {
+  it("el selector ofrece exactamente 5, 10, 25, 50, 100 y Todos", () => {
     const src = leer("src/components/ui/data-table-pagination.tsx");
     expect(src).toContain("PAGE_SIZES.map");
   });

@@ -233,7 +233,7 @@ export function TopItems({
     () => ranked.filter((it) => matchesQuery(query, { text: [it.name, it.kind === "combo" ? "oferta" : null] })),
     [ranked, query]
   );
-  const table = useDataTable(filtered, { view: "panel-top-servicios", defaultPageSize: 10, resetKey: `${by}|${query}` });
+  const table = useDataTable(filtered, { view: "panel-top-servicios", defaultPageSize: 5, resetKey: `${by}|${query}` });
 
   return (
     <Section

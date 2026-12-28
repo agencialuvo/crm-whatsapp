@@ -14,7 +14,7 @@ const DEFAULT_NOUN: DataTableNoun = { one: "registro", other: "registros" };
 export type DataTablePaginationProps = {
   /** Página actual, desde 1. */
   page: number;
-  /** Filas por página (`10 | 25 | 50 | 100 | 0` = Todos). */
+  /** Filas por página (`5 | 10 | 25 | 50 | 100 | 0` = Todos). */
   pageSize: number;
   /** Cuántas filas hay EN TOTAL (no solo en esta página). */
   total: number;
@@ -43,7 +43,7 @@ function ShowingCount({ info, total, noun }: { info: PageInfo; total: number; no
 
 /**
  * REGLA DEL SISTEMA — barra SUPERIOR de toda tabla o listado con filas: a la izquierda «Mostrando X a Y
- * de Z registros» y, a la derecha, el selector de filas por página (`10 | 25 | 50 | 100 | Todos`, con
+ * de Z registros» y, a la derecha, el selector de filas por página (`5 | 10 | 25 | 50 | 100 | Todos`, con
  * buscador como todo desplegable). Va justo encima de la tabla; el pie (`DataTablePagination`) repite
  * el conteo y trae los botones de página.
  */

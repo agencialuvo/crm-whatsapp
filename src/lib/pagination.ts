@@ -1,7 +1,7 @@
 /**
  * Paginación común de todas las tablas y listados.
  *
- * Una sola regla para toda la app: las filas por página son `10 | 25 | 50 | 100 | Todos`, y
+ * Una sola regla para toda la app: las filas por página son `5 | 10 | 25 | 50 | 100 | Todos`, y
  * «Todos» se guarda como `0` (sin tope). Lo comparten el servidor (valida lo que se guarda) y
  * las pantallas (`DataTablePagination` + `useDataTable`).
  */
@@ -10,7 +10,7 @@
 export const PAGE_SIZE_ALL = 0;
 
 /** Filas por página permitidas, en el orden del selector. */
-export const PAGE_SIZES = [10, 25, 50, 100, PAGE_SIZE_ALL] as const;
+export const PAGE_SIZES = [5, 10, 25, 50, 100, PAGE_SIZE_ALL] as const;
 export type PageSize = (typeof PAGE_SIZES)[number];
 
 /** Densidad por defecto de una tabla que nadie ha tocado. */
