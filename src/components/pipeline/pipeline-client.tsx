@@ -69,6 +69,7 @@ function filtrosQs(f: BoardFiltersDto): URLSearchParams {
   if (f.priority) p.set("priority", f.priority);
   if (f.tag) p.set("tag", f.tag);
   if (f.channel) p.set("channel", f.channel);
+  if (f.service) p.set("service", f.service);
   return p;
 }
 
@@ -393,7 +394,14 @@ export function PipelineClient({ channels = [] }: { channels?: readonly Channel[
         </Button>
       </header>
 
-      <PipelineFilters filters={filters} channels={channels} onChange={changeFilters} />
+      <PipelineFilters
+        filters={filters}
+        channels={channels}
+        onChange={changeFilters}
+        onClear={() =>
+          changeFilters({ q: undefined, priority: undefined, tag: undefined, service: undefined, channel: undefined })
+        }
+      />
 
       {error && (
         <p role="alert" className="border-b bg-danger-tint px-4 py-2 text-sm text-destructive sm:px-6">

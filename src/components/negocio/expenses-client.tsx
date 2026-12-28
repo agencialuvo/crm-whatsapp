@@ -5,7 +5,7 @@ import { Copy, Pencil, Plus, Repeat, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DataTablePagination, DataTableToolbar } from "@/components/ui/data-table-pagination";
 import { SearchInput } from "@/components/ui/search-input";
-import { SearchSelect } from "@/components/ui/search-select";
+import { FilterSelect } from "@/components/ui/filter-select";
 import { useDataTable } from "@/components/ui/use-data-table";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { CopyFixedDialog } from "@/components/negocio/copy-fixed-dialog";
@@ -555,7 +555,7 @@ export function ExpensesClient({
                   ariaLabel="Buscar gastos"
                   className="w-64 max-w-full"
                 />
-                <SearchSelect
+                <FilterSelect
                   value={kindFilter}
                   onChange={setKindFilter}
                   ariaLabel="Filtrar por tipo"
@@ -563,9 +563,8 @@ export function ExpensesClient({
                     { value: "fixed", label: "Gastos fijos" },
                     { value: "variable", label: "Variables / insumos" },
                   ]}
-                  emptyLabel="Todos los tipos"
-                  emptyShowsPlaceholder
-                  placeholder="Todos los tipos"
+                  labelPrefix="Tipo"
+                  placeholder="Todos"
                   searchPlaceholder="Buscar tipo…"
                   className="w-48"
                 />

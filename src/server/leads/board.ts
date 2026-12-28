@@ -74,6 +74,40 @@ const purchasedServiceOf = sql<string | null>`(
   limit 1
 )`;
 
+/**
+ * Filtro «Servicio» (id de servicio u oferta). Sigue lo que la tarjeta muestra: en la etapa «Cliente» mira lo
+ * que compró en su última venta; en las demás, el servicio de su cita más reciente (mismas reglas que arriba).
+ */
+function servicioCoincide(id: string): SQL {
+  return sql`(
+    case when (select ps.auto_role from pipeline_stage ps where ps.id = ${schema.lead.stageId}) = 'client'
+    then exists (
+      select 1 from service_sale s
+      where s.id = (
+        select s2.id from service_sale s2
+        where s2.organization_id = ${schema.lead.organizationId} and s2.contact_id = ${schema.lead.contactId}
+        order by s2.created_at desc, s2.id desc limit 1
+      )
+      and (
+        exists (select 1 from service_sale_item i where i.sale_id = s.id and (i.service_id = ${id} or i.combo_id = ${id}))
+        or (not exists (select 1 from service_sale_item i where i.sale_id = s.id)
+            and (s.service_id = ${id} or s.combo_id = ${id}))
+      )
+    )
+    else exists (
+      select 1 from booking b
+      where b.id = (
+        select b2.id from booking b2
+        where b2.organization_id = ${schema.lead.organizationId} and b2.contact_id = ${schema.lead.contactId}
+          and b2.kind = 'session' and b2.is_test = false and b2.status <> 'cancelada'
+          and (b2.service_id is not null or b2.combo_id is not null)
+        order by b2.scheduled_at desc, b2.id desc limit 1
+      )
+      and (b.service_id = ${id} or b.combo_id = ${id})
+    ) end
+  )`;
+}
+
 /** Las condiciones de los filtros sobre `lead ⨝ contact`. Misma búsqueda que la Bandeja (nombre, teléfono, mensajes). */
 function condicionesDeFiltros(f: BoardFilters): SQL | undefined {
   const parts: (SQL | undefined)[] = [];
@@ -95,6 +129,7 @@ function condicionesDeFiltros(f: BoardFilters): SQL | undefined {
     )`);
   }
   if (f.channel) parts.push(eq(schema.contact.channel, f.channel));
+  if (f.service) parts.push(servicioCoincide(f.service));
   const real = parts.filter((p): p is SQL => p !== undefined);
   return real.length ? and(...real) : undefined;
 }

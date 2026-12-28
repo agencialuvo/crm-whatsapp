@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { BirthdaysSection } from "@/components/negocio/dashboard-birthdays";
+import { FilterBar, FilterSelect } from "@/components/ui/filter-select";
 import { FiltersButton, FiltersPanel } from "@/components/negocio/filters-disclosure";
 import { BreakEvenCard } from "@/components/negocio/dashboard-break-even";
 import { FunnelCards } from "@/components/negocio/dashboard-funnel";
@@ -26,7 +27,6 @@ import { dashboardPresets } from "@/lib/salon/period-presets";
 import type { SaleOptionsDto, SalonDashboardDto } from "@/lib/salon/types";
 import { cn } from "@/lib/utils";
 import { PAGE_CONTAINER } from "@/lib/page-container";
-import { SearchSelect } from "@/components/ui/search-select";
 import { Switch } from "@/components/ui/switch";
 
 
@@ -163,45 +163,32 @@ export function DashboardClient({
       {/* Solo profesional y servicio se pliegan (ver `FiltersPanel`). Plegada, `-mb-5` anula el hueco que el
           `space-y-5` del panel dejaría alrededor de una altura 0. */}
       <FiltersPanel id={filtersId} open={filtersOpen} collapsedClassName="-mb-5">
-        {staffOptions.length > 1 && (
-          <div className="flex items-center gap-2">
-            <label htmlFor="panel-staff" className="text-sm font-medium text-text-2">
-              Profesional:
-            </label>
-            <SearchSelect
-              id="panel-staff"
+        <FilterBar activeCount={(staffId ? 1 : 0) + (item ? 1 : 0)} onClear={resetFilters}>
+          {staffOptions.length > 1 && (
+            <FilterSelect
               value={staffId}
               onChange={setStaffId}
               options={staffOptions.map((m) => ({ value: m.id, label: m.name }))}
-              emptyLabel="Todo el equipo"
-              placeholder="Todo el equipo"
+              labelPrefix="Profesional"
+              placeholder="Todos"
+              ariaLabel="Filtrar por profesional"
               searchPlaceholder="Buscar profesional…"
-              className="w-48"
+              className="w-56"
             />
-          </div>
-        )}
-        {itemOptions.length > 2 && (
-          <div className="flex items-center gap-2">
-            <label htmlFor="panel-item" className="text-sm font-medium text-text-2">
-              Servicio:
-            </label>
-            <SearchSelect
-              id="panel-item"
+          )}
+          {itemOptions.length > 2 && (
+            <FilterSelect
               value={item}
               onChange={setItem}
               options={itemOptions}
-              emptyLabel="Todos los servicios y ofertas"
-              placeholder="Todos los servicios y ofertas"
+              labelPrefix="Servicio"
+              placeholder="Todos"
+              ariaLabel="Filtrar por servicio u oferta"
               searchPlaceholder="Buscar servicio u oferta…"
               className="w-64"
             />
-          </div>
-        )}
-        {filtersActive && (
-          <Button variant="ghost" size="sm" onClick={resetFilters}>
-            Restablecer
-          </Button>
-        )}
+          )}
+        </FilterBar>
       </FiltersPanel>
 
       {isPartialMonthRange(range) && (

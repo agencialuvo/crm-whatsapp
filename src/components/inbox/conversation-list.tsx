@@ -12,7 +12,7 @@ import { ContactAvatar } from "@/components/avatar";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { emptyInboxDescription, formatTime, previewText } from "./helpers";
-import { SearchSelect } from "@/components/ui/search-select";
+import { FilterSelect } from "@/components/ui/filter-select";
 
 /* Puntos de etapa: los tokens del tema, no hex copiados del tema claro —
    así siguen al acento white-label y se recalculan en oscuro. */
@@ -285,24 +285,17 @@ export function ConversationList({
         ))}
 
         {etapas.length > 0 && (
-          <SearchSelect
+          <FilterSelect
             value={stage}
+            defaultValue="all"
             onChange={(value) => onFiltersChange({ stage: value })}
             ariaLabel="Filtrar por etapa del embudo"
-            options={[
-              { value: "all", label: "Toda etapa" },
-              ...etapas.map((s) => ({ value: s, label: s })),
-            ]}
+            options={etapas.map((s) => ({ value: s, label: s }))}
+            labelPrefix="Etapa"
+            placeholder="Todas"
             searchPlaceholder="Buscar etapa…"
             minListWidth={220}
             className="ml-auto min-w-0 max-w-[42%]"
-            triggerClassName={cn(
-              "h-auto w-full rounded-full px-2 py-[5px] text-[12.5px] font-semibold shadow-none transition-colors",
-              FOCO_SEPARADO,
-              stage === "all"
-                ? "border-border-strong bg-chip text-text-2 hover:border-text-3"
-                : "border-brand bg-brand text-brand-fg"
-            )}
           />
         )}
       </div>

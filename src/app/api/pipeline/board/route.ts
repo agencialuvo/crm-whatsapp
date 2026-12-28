@@ -13,6 +13,7 @@ const boardQuerySchema = z.object({
   priority: z.enum(["alta", "media", "baja", "sin"]).optional(),
   tag: z.string().trim().min(1).max(64).optional(),
   channel: z.enum(CHANNEL_ORDER as unknown as [string, ...string[]]).optional(),
+  service: z.string().trim().min(1).max(64).optional(),
   /** ISO de la `serverTime` anterior: devuelve solo lo que cambió. */
   since: z.string().min(1).max(40).optional(),
 });
@@ -37,6 +38,7 @@ export const GET = withAuth(async (session, req: Request) => {
     priority: p.priority,
     tag: p.tag,
     channel: p.channel as Channel | undefined,
+    service: p.service,
   };
   // La hora del servidor se toma ANTES de consultar: lo que cambie mientras tanto entra en el siguiente delta.
   const serverTime = new Date();

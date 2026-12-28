@@ -38,7 +38,7 @@ import { Badge } from "@/components/ui/badge";
 import { etiquetaDeOrigen, titularDeOrigen } from "@/lib/anuncios";
 import { cn } from "@/lib/utils";
 import { MiniaturaDeAnuncio } from "@/components/anuncio-origen";
-import { SearchSelect } from "@/components/ui/search-select";
+import { FilterSelect } from "@/components/ui/filter-select";
 import { Section, Subhead } from "./section";
 import { RateCard, StatCard } from "./stat-card";
 
@@ -320,7 +320,7 @@ function Controles({
         ))}
       </div>
 
-      <SearchSelect
+      <FilterSelect
         value={valorCampana}
         // Cambiar de campaña invalida el conjunto elegido.
         onChange={(v) => onChange(pickCampaign(view, v))}
@@ -328,24 +328,26 @@ function Controles({
           ...campaigns.map((c) => ({ value: c.id, label: c.name })),
           { value: SIN_IDENTIFICAR, label: "Sin identificar" },
         ]}
-        emptyLabel={view.campaignIds.length > 1 ? `${view.campaignIds.length} campañas` : "Todas las campañas"}
+        labelPrefix="Campaña"
+        placeholder={view.campaignIds.length > 1 ? `${view.campaignIds.length} seleccionadas` : "Todas"}
         searchPlaceholder="Buscar campaña…"
         ariaLabel="Filtrar por campaña"
-        triggerClassName="bg-card px-2 text-xs"
         minListWidth={220}
+        className="w-52"
       />
-      <SearchSelect
+      <FilterSelect
         value={valorConjunto}
         onChange={(v) => onChange(pickAdset(view, v))}
         options={[
           ...adsets.map((a) => ({ value: a.id, label: a.name })),
           { value: SIN_IDENTIFICAR, label: "Sin identificar" },
         ]}
-        emptyLabel={view.adsetIds.length > 1 ? `${view.adsetIds.length} conjuntos` : "Todos los conjuntos"}
+        labelPrefix="Conjunto"
+        placeholder={view.adsetIds.length > 1 ? `${view.adsetIds.length} seleccionados` : "Todos"}
         searchPlaceholder="Buscar conjunto…"
         ariaLabel="Filtrar por conjunto de anuncios"
-        triggerClassName="bg-card px-2 text-xs"
         minListWidth={220}
+        className="w-52"
       />
     </div>
   );

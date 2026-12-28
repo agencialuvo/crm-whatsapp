@@ -32,7 +32,7 @@ import { ImportContactsDialog } from "./import-contacts-dialog";
 import { NewContactDialog } from "./new-contact-dialog";
 import { StartConversation } from "./start-conversation";
 import { DialogCloseButton } from "@/components/ui/dialog-close";
-import { SearchSelect } from "@/components/ui/search-select";
+import { FilterSelect } from "@/components/ui/filter-select";
 import { ContactTags } from "@/components/tags/contact-tags";
 import { HeaderTools } from "@/components/header-tools";
 import { PAGE_CONTAINER } from "@/lib/page-container";
@@ -124,17 +124,16 @@ export function ContactsClient() {
             Ver archivados
           </label>
           {stages.length > 0 && (
-            <SearchSelect
+            <FilterSelect
               value={stage}
+              defaultValue="all"
               onChange={setStage}
               ariaLabel="Filtrar por etapa del embudo"
-              options={[
-                { value: "all", label: "Toda etapa" },
-                ...stages.map((s) => ({ value: s, label: s })),
-              ]}
+              options={stages.map((s) => ({ value: s, label: s }))}
+              labelPrefix="Etapa"
+              placeholder="Todas"
               searchPlaceholder="Buscar etapa…"
               className="w-44"
-              triggerClassName="bg-card px-2"
             />
           )}
           <div className="relative w-full sm:w-auto">

@@ -310,4 +310,6 @@ export type BoardFiltersDto = {
   priority?: PriorityValue | "sin";
   tag?: string;
   channel?: Channel;
+  /** Id de un servicio u oferta del catálogo. */
+  service?: string;
 };

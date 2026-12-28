@@ -41,6 +41,8 @@ export function SearchSelect({
   className,
   triggerClassName,
   minListWidth = 0,
+  prefix,
+  hideSearch = false,
 }: {
   id?: string;
   value: string;
@@ -61,6 +63,10 @@ export function SearchSelect({
   triggerClassName?: string;
   /** Ancho mínimo (px) de la lista cuando el botón es angosto. */
   minListWidth?: number;
+  /** Etiqueta compacta antes del valor dentro del botón (p. ej. «Canal»). Usada por `FilterSelect`. */
+  prefix?: string;
+  /** Oculta el buscador de la lista (solo para filtros con muy pocas opciones; por defecto SIEMPRE hay buscador). */
+  hideSearch?: boolean;
 }) {
   const listId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -201,12 +207,15 @@ export function SearchSelect({
           triggerClassName
         )}
       >
-        <span className={cn("truncate", !selected || selected.value === "" ? "text-text-3" : "")}>
-          {selected && selected.value !== ""
-            ? selected.label
-            : emptyShowsPlaceholder
-              ? placeholder
-              : (selected?.label ?? placeholder)}
+        <span className="flex min-w-0 items-center gap-1.5">
+          {prefix && <span className="shrink-0 text-text-3">{prefix}</span>}
+          <span className={cn("truncate", !selected || selected.value === "" ? "text-text-3" : "")}>
+            {selected && selected.value !== ""
+              ? selected.label
+              : emptyShowsPlaceholder
+                ? placeholder
+                : (selected?.label ?? placeholder)}
+          </span>
         </span>
         <ChevronDown className="h-4 w-4 shrink-0 opacity-60" aria-hidden />
       </button>
@@ -227,7 +236,7 @@ export function SearchSelect({
             className="z-[70] overflow-hidden rounded-md border bg-popover shadow-pop"
             onKeyDown={onKeyDown}
           >
-            <div className="relative border-b">
+            <div className={cn("relative border-b", hideSearch && "sr-only")}>
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3"
                 aria-hidden

@@ -22,4 +22,11 @@ describe("desplegables", () => {
       .filter((f) => /<select[\s>]/.test(readFileSync(f, "utf8")));
     expect(culpables).toEqual([]);
   });
+
+  it("los filtros desplegables usan FilterSelect (docs/guia-filtros.md), no SearchSelect suelto", () => {
+    const culpables = tsxFiles(join(process.cwd(), "src"))
+      .filter((f) => !/(search-select|filter-select)\.tsx$/.test(f))
+      .filter((f) => /<SearchSelect[^>]*ariaLabel="(Filtrar|Ver) /s.test(readFileSync(f, "utf8")));
+    expect(culpables).toEqual([]);
+  });
 });

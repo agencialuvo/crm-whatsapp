@@ -15,6 +15,7 @@ const querySchema = z.object({
   priority: z.enum(["alta", "media", "baja", "sin"]).optional(),
   tag: z.string().trim().min(1).max(64).optional(),
   channel: z.enum(CHANNEL_ORDER as unknown as [string, ...string[]]).optional(),
+  service: z.string().trim().min(1).max(64).optional(),
 });
 
 /** 044 — La siguiente página de UNA columna (cursor sobre `(position, id)`), con los mismos filtros del tablero. */
@@ -37,7 +38,7 @@ export const GET = withAuth(async (session, req: Request, ctx: Params) => {
   const page = await listColumnPage(session.organizationId, id, {
     limit: p.limit,
     cursor,
-    filters: { q: p.q || undefined, priority: p.priority, tag: p.tag, channel: p.channel as Channel | undefined },
+    filters: { q: p.q || undefined, priority: p.priority, tag: p.tag, channel: p.channel as Channel | undefined, service: p.service },
   });
   return Response.json({ serverTime: new Date().toISOString(), ...page });
 });

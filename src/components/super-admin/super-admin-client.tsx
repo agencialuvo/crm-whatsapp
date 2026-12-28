@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
+
 import { matchesStatusFilter, STATUS_LABEL, type EffectiveStatus, type Metrics, type StatusFilter, type SubAction } from "@/lib/saas";
 import type { OrganizationDetailDto, OrganizationRowDto, PlanDto } from "@/lib/super-admin";
 import { normalizeText } from "@/lib/search";
-import { SearchSelect } from "@/components/ui/search-select";
+import { FilterBar, FilterSearch, FilterSelect } from "@/components/ui/filter-select";
 import { ConversionCard, SignupsCard } from "./conversion-card";
 import { MetricCards } from "./metric-cards";
 import { OrganizationDrawer } from "./organization-drawer";
@@ -36,6 +36,7 @@ export function SuperAdminClient() {
   const [error, setError] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
+  const [searchKey, setSearchKey] = useState(0);
   const [planFilter, setPlanFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
 
@@ -106,40 +107,44 @@ export function SuperAdminClient() {
 
       <section>
         <h2 className="mb-3 text-base font-bold tracking-tight">Organizaciones</h2>
-        <div className="mb-3 flex flex-wrap items-center gap-2" data-testid="directory-filters">
-          <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-full border border-border-strong bg-chip px-3.5 py-[6px] shadow-sm focus-within:border-brand focus-within:ring-[3px] focus-within:ring-brand-soft sm:max-w-sm">
-            <Search className="h-4 w-4 shrink-0 text-text-3" strokeWidth={1.7} />
-            <input
-              placeholder="Buscar organización, dueño o correo…"
-              aria-label="Buscar organización"
-              defaultValue=""
-              onChange={(e) => setQuery(e.target.value)}
-              className="w-full bg-transparent text-[13px] outline-none placeholder:text-text-3"
-            />
-          </div>
-          <SearchSelect
+        <FilterBar
+          className="mb-3"
+          testId="directory-filters"
+          activeCount={(query.trim() ? 1 : 0) + (planFilter ? 1 : 0) + (statusFilter ? 1 : 0)}
+          onClear={() => {
+            setSearchKey((k) => k + 1);
+            setQuery("");
+            setPlanFilter("");
+            setStatusFilter("");
+          }}
+        >
+          <FilterSearch
+            key={searchKey}
+            placeholder="Buscar organización, dueño o correo…"
+            ariaLabel="Buscar organización"
+            onChange={setQuery}
+          />
+          <FilterSelect
             value={planFilter}
             onChange={setPlanFilter}
             ariaLabel="Filtrar por plan"
-            placeholder="Todo plan"
-            emptyLabel="Todo plan"
-            emptyShowsPlaceholder
+            labelPrefix="Plan"
+            placeholder="Todos"
             searchPlaceholder="Buscar plan…"
             options={plans.map((p) => ({ value: p.id, label: p.name }))}
             className="w-44"
           />
-          <SearchSelect
+          <FilterSelect
             value={statusFilter}
             onChange={setStatusFilter}
             ariaLabel="Filtrar por estado"
-            placeholder="Todo estado"
-            emptyLabel="Todo estado"
-            emptyShowsPlaceholder
+            labelPrefix="Estado"
+            placeholder="Todos"
             searchPlaceholder="Buscar estado…"
             options={STATUS_OPTIONS}
             className="w-48"
           />
-        </div>
+        </FilterBar>
         <OrganizationsTable
           rows={rows}
           resetKey={`${query}|${planFilter}|${statusFilter}`}

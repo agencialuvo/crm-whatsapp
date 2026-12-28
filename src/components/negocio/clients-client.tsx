@@ -27,7 +27,7 @@ import {
   type VisitFilter,
 } from "@/lib/salon/clients-filter";
 import { FiltersButton, FiltersPanel } from "@/components/negocio/filters-disclosure";
-import { SearchSelect } from "@/components/ui/search-select";
+import { FilterBar, FilterSelect } from "@/components/ui/filter-select";
 import { PAGE_CONTAINER } from "@/lib/page-container";
 import type { SalonClientDto } from "@/lib/salon/types";
 
@@ -214,37 +214,30 @@ export function ClientsClient({
 
       {/* Plegada, `-mb-5` anula el hueco del `space-y-5` alrededor de una altura 0 (igual que en el Panel). */}
       <FiltersPanel id={filtersId} open={filtersOpen} collapsedClassName="-mb-5">
-        <div className="flex items-center gap-2">
-          <label htmlFor="clientes-visitas" className="text-sm font-medium text-text-2">
-            Visitas:
-          </label>
-          <SearchSelect
-            id="clientes-visitas"
+        <FilterBar activeCount={(filters.visits !== "todas" ? 1 : 0) + (filters.birthday !== "todos" ? 1 : 0)} onClear={() => setFilters(NO_CLIENT_FILTERS)}>
+          <FilterSelect
             value={filters.visits}
+            defaultValue="todas"
             onChange={(v) => setFilters((f) => ({ ...f, visits: (v || "todas") as VisitFilter }))}
             options={VISIT_FILTERS.map((v) => ({ value: v, label: VISIT_FILTER_LABELS[v] }))}
+            labelPrefix="Visitas"
+            placeholder={VISIT_FILTER_LABELS.todas}
+            ariaLabel="Filtrar por visitas"
             searchPlaceholder="Buscar…"
-            className="w-52"
+            className="w-56"
           />
-        </div>
-        <div className="flex items-center gap-2">
-          <label htmlFor="clientes-cumple" className="text-sm font-medium text-text-2">
-            Cumpleaños:
-          </label>
-          <SearchSelect
-            id="clientes-cumple"
+          <FilterSelect
             value={filters.birthday}
+            defaultValue="todos"
             onChange={(v) => setFilters((f) => ({ ...f, birthday: (v || "todos") as BirthdayFilter }))}
             options={BIRTHDAY_FILTERS.map((v) => ({ value: v, label: BIRTHDAY_FILTER_LABELS[v] }))}
+            labelPrefix="Cumpleaños"
+            placeholder={BIRTHDAY_FILTER_LABELS.todos}
+            ariaLabel="Filtrar por cumpleaños"
             searchPlaceholder="Buscar…"
-            className="w-48"
+            className="w-60"
           />
-        </div>
-        {filtersActive && (
-          <Button variant="ghost" size="sm" onClick={() => setFilters(NO_CLIENT_FILTERS)}>
-            Restablecer
-          </Button>
-        )}
+        </FilterBar>
       </FiltersPanel>
 
       <div className="flex flex-wrap items-center justify-between gap-3">

@@ -21,7 +21,7 @@ import { durationLabel, money, priceLabel } from "@/lib/salon/format";
 import type { ComboDto, ServiceDto, StaffDto } from "@/lib/salon/types";
 import { cn } from "@/lib/utils";
 import { PAGE_CONTAINER } from "@/lib/page-container";
-import { SearchSelect } from "@/components/ui/search-select";
+import { FilterSelect } from "@/components/ui/filter-select";
 import {
   byCatalogStatus,
   CATALOG_STATUS_LABELS,
@@ -273,8 +273,9 @@ export function CatalogClient({ currency }: { currency: string }) {
           className="min-w-[14rem] flex-1"
         />
         {tab === "servicios" && (
-          <SearchSelect
+          <FilterSelect
             value={status}
+            defaultValue="activos"
             onChange={(v) => {
               setStatus((v || "activos") as CatalogStatus);
               setSelected(new Set());
@@ -283,6 +284,8 @@ export function CatalogClient({ currency }: { currency: string }) {
               value: st,
               label: `${CATALOG_STATUS_LABELS[st]} (${statusCounts[st]})`,
             }))}
+            labelPrefix="Estado"
+            placeholder={`${CATALOG_STATUS_LABELS.activos} (${statusCounts.activos})`}
             ariaLabel="Ver servicios activos o desactivados"
             searchPlaceholder="Buscar…"
             className="w-44"
