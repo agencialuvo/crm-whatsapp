@@ -163,6 +163,9 @@ export type ContactDto = {
   /** 037 — Pidió no recibir mensajes automáticos (baja); el motor de automatizaciones no le envía. */
   optedOut?: boolean;
   optedOutAt?: string | null;
+  /** Segmentos (Paso 3) — Aceptó recibir mensajes de WhatsApp (permiso para promociones) y cómo se supo. */
+  whatsappConsentAt?: string | null;
+  whatsappConsentSource?: "presencial" | "formulario" | "mensaje" | "otro" | null;
 };
 
 /* ============================================================

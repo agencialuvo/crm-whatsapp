@@ -51,6 +51,7 @@ import { WA_BUTTON_BODY_MAX, type WhatsappButton } from "@/lib/whatsapp-buttons"
 import type { CodeRunResult } from "@/server/automation/sandbox";
 import { isWindowOpen } from "@/server/inbox/window";
 import { truncateText } from "@/lib/safe-text";
+import { META_RAFAGA } from "@/lib/meta/send-errors";
 
 /**
  * Automatizaciones — el motor: qué hace el worker con UNA tarea ya tomada de la cola.
@@ -232,12 +233,17 @@ export type Classified = { recoverable: boolean; code: string; message: string }
  * de datos) a la lógica pura; los errores los lanzan `SendError` y `TemplateError`.
  */
 export function classifyError(err: unknown): Classified {
-  const e = err as { name?: unknown; code?: unknown; message?: unknown } | null;
-  const message = typeof e?.message === "string" ? e.message : String(err);
+  const e = err as { name?: unknown; code?: unknown; message?: unknown; metaError?: { code?: unknown } } | null;
+  const baseMessage = typeof e?.message === "string" ? e.message : String(err);
+  // El código numérico de Meta queda en el texto («(Meta 131049)»: el mismo formato de `describeSendError`) para que
+  // quien lea la cola —las campañas— reaccione a él sin depender del idioma del mensaje.
+  const metaCode = typeof e?.metaError?.code === "number" ? e.metaError.code : null;
+  const message = metaCode !== null && !baseMessage.includes(`(Meta ${metaCode})`) ? `${baseMessage} (Meta ${metaCode})` : baseMessage;
   // `StepError`: un paso que falla por algo que no cambia solo (p. ej. se pasó el tope de variables).
   const typed = e?.name === "SendError" || e?.name === "TemplateError" || e?.name === "StepError";
   if (typed && typeof e?.code === "string") {
-    return { recoverable: e.code === "meta_unavailable", code: e.code, message };
+    // 130429 = demasiados mensajes por segundo: pasa solo, se reintenta con espera (acotado por `max_attempts`).
+    return { recoverable: e.code === "meta_unavailable" || metaCode === META_RAFAGA, code: e.code, message };
   }
   return { recoverable: true, code: "unexpected_error", message };
 }

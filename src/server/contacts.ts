@@ -20,6 +20,8 @@ export function serializeContact(
     // 037: no recibe mensajes automáticos (baja). La fecha, para mostrar desde cuándo.
     optedOut: c.optedOutAt !== null,
     optedOutAt: c.optedOutAt?.toISOString() ?? null,
+    whatsappConsentAt: c.whatsappConsentAt?.toISOString() ?? null,
+    whatsappConsentSource: c.whatsappConsentSource ?? null,
     stageName,
     archivedAt: c.archivedAt?.toISOString() ?? null,
     source: effectiveSource(c.source, llegoPorAnuncio),

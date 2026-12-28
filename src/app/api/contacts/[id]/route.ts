@@ -1,5 +1,6 @@
 import { count, eq } from "drizzle-orm";
 import { z } from "zod";
+import { canConfigure } from "@/lib/auth/roles";
 import { apiError, parseBody, withAuth } from "@/lib/api";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
@@ -71,6 +72,11 @@ const patchSchema = z.object({
   aiPaused: z.boolean().optional(),
   /** 037 — Baja de mensajes automáticos: `true` la marca (y cancela sus ejecuciones vivas), `false` la levanta. */
   optedOut: z.boolean().optional(),
+  /**
+   * Segmentos (Paso 3) — El permiso para promociones: cómo aceptó recibir mensajes de WhatsApp (`null` lo retira). Solo
+   * dueño/administrador: es una afirmación del negocio sobre la persona, no una nota más.
+   */
+  whatsappConsent: z.enum(["presencial", "formulario", "mensaje", "otro"]).nullable().optional(),
   archived: z.boolean().optional(),
   /**
    * Parche de la ficha: solo las claves que cambian. `null` borra una clave.
@@ -109,6 +115,13 @@ export const PATCH = withAuth(async (session, req: Request, ctx: Params) => {
     set.archivedAt = body.data.archived ? new Date() : null;
   }
   if (body.data.aiPaused !== undefined) set.aiPaused = body.data.aiPaused;
+  if (body.data.whatsappConsent !== undefined) {
+    if (!canConfigure(session.role)) return apiError(403, "forbidden", "Solo el dueño o un administrador puede registrar el permiso de WhatsApp");
+    const dio = body.data.whatsappConsent;
+    set.whatsappConsentAt = dio ? new Date() : null;
+    set.whatsappConsentSource = dio;
+    set.whatsappConsentBy = dio ? session.userId : null;
+  }
 
   const db = getDb();
   const updated = await db

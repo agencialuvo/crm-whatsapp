@@ -1422,8 +1422,9 @@ export const contact = pgTable(
     /** Cómo se dio de baja: la palabra clave de su mensaje o la marca manual del operador. */
     optOutSource: text("opt_out_source", { enum: ["keyword", "manual"] }),
     /**
-     * SIN USO (migración 0109): el negocio decidió que registrar al cliente ya cuenta como aceptar WhatsApp, así que no
-     * se pide ni se lee ninguna marca. Las columnas quedan (vacías) para no borrar datos con otra migración.
+     * Permiso para PROMOCIONES (Segmentos, Paso 3): desde cuándo aceptó recibir mensajes de WhatsApp y cómo se supo. NO lo
+     * pide el saludo de cumpleaños ni los recordatorios (registrar al cliente ya cuenta como aceptar esos): solo una
+     * campaña de tipo «Promoción» (o un seguimiento que el negocio decida exigir) deja fuera a quien no lo tiene.
      */
     whatsappConsentAt: timestamp("whatsapp_consent_at"),
     whatsappConsentSource: text("whatsapp_consent_source", { enum: ["presencial", "formulario", "mensaje", "otro"] }),
@@ -3122,6 +3123,145 @@ export const adFlow = pgTable(
   (t) => [
     uniqueIndex("ad_flow_org_source_uq").on(t.organizationId, t.sourceId),
     check("ad_flow_one_target", sql`${t.serviceId} is null or ${t.comboId} is null`),
+  ]
+);
+
+/**
+ * Segmentos (Paso 2) — Registro estructurado del servicio u oferta por el que un contacto MOSTRÓ INTERÉS, sin exigir
+ * que lo haya agendado ni comprado. Una fila por (contacto, destino, fuente): volver a ver el mismo interés solo
+ * mueve `last_seen_at` (upsert idempotente).
+ *
+ * `service_id` / `combo_id` son excluyentes y uno de los dos es obligatorio (CHECK). Se borran en cascada con el
+ * servicio u oferta: un interés sin destino no dice nada. Los servicios se archivan (`deleted_at`) en vez de
+ * borrarse, así que el historial sigue ahí.
+ *
+ * `source`: `ad` = vino de un anuncio con flujo de enrutamiento · `agent` = el agente lo identificó en la
+ * conversación · `manual` = lo marcó una persona. Solo conversaciones reales: el Laboratorio nunca llega aquí.
+ */
+export const contactInterest = pgTable(
+  "contact_interest",
+  {
+    id: text("id").primaryKey(), // prefix: 'cin'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    contactId: text("contact_id")
+      .notNull()
+      .references(() => contact.id, { onDelete: "cascade" }),
+    serviceId: text("service_id").references(() => service.id, { onDelete: "cascade" }),
+    comboId: text("combo_id").references(() => combo.id, { onDelete: "cascade" }),
+    source: text("source", { enum: ["ad", "agent", "manual"] }).notNull(),
+    /** Referencia de la fuente: el `source_id` del anuncio, o el id de la conversación del agente. */
+    sourceRef: text("source_ref"),
+    firstSeenAt: timestamp("first_seen_at").notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "contact_interest_one_target",
+      sql`(${t.serviceId} is not null and ${t.comboId} is null) or (${t.serviceId} is null and ${t.comboId} is not null)`
+    ),
+    // El upsert: un servicio y un combo por separado (los índices parciales evitan el NULL que nunca choca).
+    uniqueIndex("contact_interest_service_uq")
+      .on(t.organizationId, t.contactId, t.serviceId, t.source)
+      .where(sql`${t.serviceId} is not null`),
+    uniqueIndex("contact_interest_combo_uq")
+      .on(t.organizationId, t.contactId, t.comboId, t.source)
+      .where(sql`${t.comboId} is not null`),
+    index("contact_interest_org_contact_idx").on(t.organizationId, t.contactId),
+  ]
+);
+
+/**
+ * Segmentos (Paso 3) — Una campaña a un segmento de contactos existentes. NO manda nada por sí misma: lleva una foto de
+ * los filtros y de la audiencia, y un barrido (`server/segments/campanas.ts`) la avanza por lotes arrancando un flujo
+ * MANUAL con `enqueueFirstStep` (el motor aplica baja, ventana de 24 h, plantilla aprobada, tope por contacto y monedas).
+ *
+ * `status`: borrador → programada | en_curso → pausada ⇄ en_curso → completada | cancelada.
+ * `purpose`: `seguimiento` (utilidad: reactivar a quien ya tiene relación con el negocio) o `promocion` (marketing:
+ * exige el permiso de WhatsApp del contacto, `whatsapp_consent_at`). `require_consent` lo exige también en un
+ * seguimiento si el negocio así lo quiere.
+ * El flujo (`flow_id`) queda en NULL si se borra: la campaña no puede lanzarse hasta elegir otro.
+ */
+export const segmentCampaign = pgTable(
+  "segment_campaign",
+  {
+    id: text("id").primaryKey(), // prefix: 'scp'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    status: text("status", { enum: ["borrador", "programada", "en_curso", "pausada", "cancelada", "completada"] })
+      .notNull()
+      .default("borrador"),
+    purpose: text("purpose", { enum: ["seguimiento", "promocion"] }).notNull().default("seguimiento"),
+    requireConsent: boolean("require_consent").notNull().default(false),
+    flowId: text("flow_id").references(() => automationFlow.id, { onDelete: "set null" }),
+    /** Los filtros del segmento tal como se vieron (foto: no cambia aunque cambien los datos). */
+    filters: jsonb("filters").notNull(),
+    /** Resumen de la audiencia al crearla (coinciden, listos, excluidos por motivo, truncado). */
+    audience: jsonb("audience").notNull(),
+    /** Ritmo: cuántos contactos por lote y cada cuántos segundos sale un lote. */
+    batchSize: integer("batch_size").notNull().default(10),
+    intervalSeconds: integer("interval_seconds").notNull().default(300),
+    /** Tope de destinatarios que se escriben en esta campaña (el resto queda omitido por el tope). */
+    maxRecipients: integer("max_recipients").notNull().default(500),
+    scheduledFor: timestamp("scheduled_for"),
+    /** Cuándo toca el próximo lote; el barrido lo reclama con un UPDATE condicional (una sola instancia por lote). */
+    nextBatchAt: timestamp("next_batch_at"),
+    launchedAt: timestamp("launched_at"),
+    pausedAt: timestamp("paused_at"),
+    /** Por qué se pausó sola (muchos fallos, flujo apagado…); NULL si la pausó una persona. */
+    pauseReason: text("pause_reason"),
+    finishedAt: timestamp("finished_at"),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("segment_campaign_org_idx").on(t.organizationId, t.createdAt),
+    index("segment_campaign_due_idx").on(t.status, t.nextBatchAt),
+  ]
+);
+
+/**
+ * Un destinatario de la campaña, también los EXCLUIDOS (con su motivo): la campaña recuerda a quién NO se le escribió y
+ * por qué. `pendiente` → `encolado` (se reclama ANTES de encolar y se suelta si falla) → `enviado` | `fallido` |
+ * `omitido`; `convertido` = agendó o compró después del envío.
+ */
+export const segmentCampaignRecipient = pgTable(
+  "segment_campaign_recipient",
+  {
+    id: text("id").primaryKey(), // prefix: 'scr'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    campaignId: text("campaign_id")
+      .notNull()
+      .references(() => segmentCampaign.id, { onDelete: "cascade" }),
+    contactId: text("contact_id")
+      .notNull()
+      .references(() => contact.id, { onDelete: "cascade" }),
+    status: text("status", { enum: ["pendiente", "encolado", "enviado", "omitido", "fallido", "convertido"] })
+      .notNull()
+      .default("pendiente"),
+    /** Código del motivo de omisión o del fallo (`opted_out`, `no_consent`, `rate_limit`…). */
+    reason: text("reason"),
+    /** Texto técnico del fallo (corto), para quien lo revise. */
+    detail: text("detail"),
+    via: text("via"),
+    position: integer("position").notNull().default(0),
+    /** Intentos de encolar que fallaron (tras 3 queda `fallido`). */
+    attempts: integer("attempts").notNull().default(0),
+    queuedAt: timestamp("queued_at"),
+    resolvedAt: timestamp("resolved_at"),
+    convertedAt: timestamp("converted_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("segment_campaign_recipient_uq").on(t.campaignId, t.contactId),
+    index("segment_campaign_recipient_status_idx").on(t.campaignId, t.status, t.position),
+    index("segment_campaign_recipient_org_contact_idx").on(t.organizationId, t.contactId),
   ]
 );
 

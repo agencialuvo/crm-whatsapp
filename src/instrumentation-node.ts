@@ -127,11 +127,12 @@ export function resumeAutomations(): void {
   void import("@/server/automation/flag")
     .then(async ({ automationsEnabled }) => {
       if (!automationsEnabled()) return;
-      const { startAutomationWorker, startTriggerScheduler, tickAutomations, tickTriggers } = await import(
+      const { startAutomationWorker, startTriggerScheduler, startCampaignScheduler, tickAutomations, tickTriggers } = await import(
         "@/server/automation/worker"
       );
       startAutomationWorker();
       startTriggerScheduler();
+      startCampaignScheduler();
       void tickTriggers();
       void tickAutomations();
       console.log("[boot] automatizaciones activas");

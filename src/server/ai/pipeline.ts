@@ -41,6 +41,7 @@ import { getPlanAccess } from "@/server/business/saas-guard";
 import { notifyHandoff } from "@/server/notifications/service";
 import { getComboTriggerInstruction } from "@/server/ai/barbershop-context";
 import { loadCatalogIndex } from "@/server/ai/catalog-index";
+import { registrarInteresDelAgente } from "@/server/segments/contact-interest";
 import {
   chooseBookingTarget,
   EMPTY_CATALOG_INDEX,
@@ -673,6 +674,27 @@ async function ejecutarAccion(
     if (r === "cortado") entrega.cortado = true;
     else if (r !== "entregado") entrega.fallo = true;
   };
+
+  // Segmentos (Paso 2) — El servicio u oferta que el cliente nombró (pidió fotos, horarios o reservar) es su interés,
+  // lo agende o no. Solo referencias del índice de ESTE turno; nunca el Laboratorio. Contexto: no espera ni lanza.
+  if (
+    !conversation.isTest &&
+    (action.action === "send_media" || action.action === "offer_slots" || action.action === "book_slot") &&
+    "itemId" in action &&
+    action.itemId &&
+    !(action.action === "offer_slots" && action.reschedule)
+  ) {
+    const nombrado = findCatalogItem(indice.items, action.itemId);
+    if (nombrado) {
+      void registrarInteresDelAgente({
+        organizationId,
+        contactId: conversation.contactId,
+        conversationId,
+        kind: nombrado.kind,
+        itemId: nombrado.id,
+      });
+    }
+  }
 
   // Fotos o videos de la galería de un ítem del índice. Una referencia que no está en el índice de ESTE turno (o un
   // ítem sin galería que enviar) degrada a texto: nunca se envía algo que el sistema no le dio al modelo.

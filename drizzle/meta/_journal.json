@@ -904,6 +904,20 @@
       "when": 1798474584690,
       "tag": "0128_service_category_color",
       "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "7",
+      "when": 1798497652203,
+      "tag": "0129_contact_interest",
+      "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1798498635965,
+      "tag": "0130_segment_campaign",
+      "breakpoints": true
     }
   ]
 }

@@ -8,6 +8,7 @@ import { runFailureAlerts } from "@/server/automation/failure-alerts";
 import { runBirthdayTrigger } from "@/server/automation/triggers";
 import { runExpiryReminders } from "@/server/automation/expiry-reminders";
 import { reconcileRedemptions } from "@/server/automation/loyalty-reconcile";
+import { tickCampanas } from "@/server/segments/campanas";
 import { runBirthdayMonitor } from "@/server/business/birthday-monitor";
 import { runRepurchaseAuto } from "@/server/business/repurchase-reminders";
 import { sweepExpenseRecurrences } from "@/server/business/expense-recurrence";
@@ -189,6 +190,45 @@ export function startTriggerScheduler(): void {
 
 export function stopTriggerScheduler(): void {
   const s = triggerState();
+  if (s.timer) clearInterval(s.timer);
+  s.timer = null;
+}
+
+/**
+ * Campañas a un segmento (Segmentos, Paso 3): cada 30 s avanza un lote de cada campaña en curso. Lo que da el ritmo
+ * (cuántos y cada cuánto) es la propia campaña (`next_batch_at`), no este temporizador: aquí solo se «mira el reloj».
+ * Repetirlo es inocuo (el lote se reclama con un UPDATE condicional).
+ */
+const CAMPAIGN_INTERVAL_MS = 30_000;
+
+type CampaignState = { timer: NodeJS.Timeout | null; running: boolean };
+const gc = globalThis as unknown as { __voceroCampaignScheduler?: CampaignState };
+const campaignState = (): CampaignState => (gc.__voceroCampaignScheduler ??= { timer: null, running: false });
+
+/** Una pasada de campañas. Nunca lanza. */
+export async function runCampaignTick(now: Date = new Date()): Promise<void> {
+  const s = campaignState();
+  if (s.running) return;
+  s.running = true;
+  try {
+    const r = await tickCampanas(now);
+    if (r.encolados > 0) console.log(`[campañas] ${r.encolados} envío(s) en cola de ${r.campanas} campaña(s)`);
+  } catch (err) {
+    console.error("[campañas] la pasada falló:", err);
+  } finally {
+    s.running = false;
+  }
+}
+
+export function startCampaignScheduler(): void {
+  const s = campaignState();
+  if (s.timer) return;
+  s.timer = setInterval(() => void runCampaignTick(), CAMPAIGN_INTERVAL_MS);
+  s.timer.unref?.();
+}
+
+export function stopCampaignScheduler(): void {
+  const s = campaignState();
   if (s.timer) clearInterval(s.timer);
   s.timer = null;
 }

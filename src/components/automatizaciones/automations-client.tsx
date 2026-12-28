@@ -145,6 +145,9 @@ export function AutomationsClient() {
           etapa o un lead nuevo.
         </p>
         <div className="flex flex-wrap items-center gap-2">
+          <Link href="/automatizaciones/segmentos" className={buttonVariants({ variant: "outline" })}>
+            Segmentos
+          </Link>
           <Link href="/automatizaciones/pendientes" className={buttonVariants({ variant: "outline" })}>
             Envíos pendientes
           </Link>

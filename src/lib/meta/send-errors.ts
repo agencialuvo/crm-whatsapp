@@ -8,6 +8,11 @@
  * documentación de Meta.
  */
 
+/** Códigos de Meta a los que reaccionan las campañas (ver `reaccionAMeta`). */
+export const META_LIMITE_MARKETING = 131049;
+export const META_SPAM = 131048;
+export const META_RAFAGA = 130429;
+
 const DESCRIPTIONS: Record<number, string> = {
   130472:
     "Meta tiene el número del destinatario en un experimento y le está bloqueando los mensajes de MARKETING. No es un fallo de tu configuración: prueba con una plantilla de categoría UTILITY o con otro número.",

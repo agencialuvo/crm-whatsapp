@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import { shouldReplaceAttribution } from "@/lib/ad-flow";
 import { hasActiveAdFlow } from "@/server/attribution/ad-flow";
 import { emitAdReferral } from "@/server/automation/ad-referral";
+import { registrarInteresDeAnuncio } from "@/server/segments/contact-interest";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
@@ -105,6 +106,16 @@ export async function registrarAnuncioDeOrigen(input: {
       contactId: input.contactId,
       sourceId: a.sourceId,
       headline: a.headline,
+    });
+  }
+
+  // Segmentos (Paso 2): si el anuncio tiene flujo con servicio u oferta, ese es el interés del contacto. Es contexto:
+  // nunca lanza ni retrasa el mensaje. Sin la bandera `ATRIBUCION` el enrutamiento no aplica, así que tampoco se anota.
+  if ((creadas[0] || reemplazada) && a.sourceId && atribucionEnabled()) {
+    await registrarInteresDeAnuncio({
+      organizationId: input.organizationId,
+      contactId: input.contactId,
+      sourceId: a.sourceId,
     });
   }
 

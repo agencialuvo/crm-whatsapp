@@ -44,18 +44,26 @@ export async function claimDue(
   )!;
   const eligible = and(due, lt(q.attempts, q.maxAttempts))!;
 
-  const picked = db
-    .select({ id: q.id })
-    .from(q)
-    .where(eligible)
-    .orderBy(asc(q.scheduledFor))
-    .limit(limit)
-    .for("update", { skipLocked: true });
+  // Equidad entre organizaciones: se numera lo vencido DENTRO de cada organización (la más vieja = 1) y se
+  // toma por ese número, luego por antigüedad. Así una organización con miles de tareas (una campaña) cede
+  // turno: la primera de cada negocio sale antes que la segunda de cualquiera. Con una sola organización el
+  // orden es el de siempre. El candado (`FOR UPDATE SKIP LOCKED`) va en la sentencia de fuera, porque Postgres
+  // no lo admite junto a una función de ventana; la elegibilidad se repite ahí por si otra instancia ya la tomó.
+  const stale = staleBefore.toISOString();
+  const at = now.toISOString();
+  const elegible = (a: string) =>
+    sql`(((${sql.raw(a)}.status = 'pending' and ${sql.raw(a)}.scheduled_for <= ${at}::timestamp) or (${sql.raw(a)}.status = 'processing' and ${sql.raw(a)}.locked_at <= ${stale}::timestamp)) and ${sql.raw(a)}.attempts < ${sql.raw(a)}.max_attempts)`;
+  const picked = sql`select aq.id from automation_queue aq where aq.id in (
+      select r.id from (
+        select x.id, x.scheduled_for, row_number() over (partition by x.organization_id order by x.scheduled_for, x.id) as rn
+        from automation_queue x where ${elegible("x")}
+      ) r order by r.rn, r.scheduled_for, r.id limit ${limit}
+    ) and ${elegible("aq")} for update skip locked`;
 
   return db
     .update(q)
     .set({ status: "processing", lockedAt: now, attempts: sql`${q.attempts} + 1` })
-    .where(and(inArray(q.id, picked), eligible))
+    .where(and(sql`${q.id} in (${picked})`, eligible))
     .returning();
 }
 

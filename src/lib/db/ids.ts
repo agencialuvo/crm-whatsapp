@@ -112,6 +112,11 @@ const prefixes = {
   menuConfig: "mnu",
   // Enrutamiento por anuncio: qué servicio u oferta persigue el agente según el anuncio de origen
   adFlow: "adf",
+  // Segmentos (Paso 2) — servicio u oferta por el que un contacto mostró interés
+  contactInterest: "cin",
+  // Segmentos (Paso 3) — campañas a un segmento y sus destinatarios
+  segmentCampaign: "scp",
+  segmentCampaignRecipient: "scr",
   // Automatizaciones — flujos, pasos y cola de ejecución
   // Etiquetas de contacto
   tag: "tag",
