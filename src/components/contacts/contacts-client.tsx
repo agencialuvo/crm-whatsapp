@@ -28,6 +28,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { SOURCE_LABELS } from "@/server/contact-source";
 import { priorityRank } from "@/server/leads/priority";
 import { PriorityBadge } from "@/components/pipeline/priority-picker";
+import { CONSENT_LABELS, CONSENT_SOURCES, consentSummary, type ConsentSource } from "@/lib/contact-consent";
 import { ImportContactsDialog } from "./import-contacts-dialog";
 import { NewContactDialog } from "./new-contact-dialog";
 import { StartConversation } from "./start-conversation";
@@ -37,7 +38,7 @@ import { ContactTags } from "@/components/tags/contact-tags";
 import { HeaderTools } from "@/components/header-tools";
 import { PAGE_CONTAINER } from "@/lib/page-container";
 
-export function ContactsClient() {
+export function ContactsClient({ canConfigure = false }: { canConfigure?: boolean } = {}) {
   const router = useRouter();
   const [contacts, setContacts] = useState<ContactDto[]>([]);
   const [query, setQuery] = useState("");
@@ -90,13 +91,17 @@ export function ContactsClient() {
     return () => clearTimeout(t);
   }, [refetch]);
 
-  async function patch(id: string, body: Record<string, unknown>) {
-    await fetch(`/api/contacts/${id}`, {
+  /** Devuelve el mensaje de error (o `null` si salió bien) para que el diálogo que lo pidió lo enseñe. */
+  async function patch(id: string, body: Record<string, unknown>): Promise<string | null> {
+    const res = await fetch(`/api/contacts/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     }).catch(() => null);
     void refetch();
+    if (res?.ok) return null;
+    const data = (await res?.json().catch(() => null)) as { error?: { message?: string } } | null;
+    return data?.error?.message ?? "No se pudo guardar. Revisa tu conexión.";
   }
 
   return (
@@ -290,10 +295,12 @@ export function ContactsClient() {
       {editing && (
         <EditDialog
           contact={editing}
+          canConfigure={canConfigure}
           onClose={() => setEditing(null)}
           onSave={async (patchBody) => {
-            await patch(editing.id, patchBody);
-            setEditing(null);
+            const error = await patch(editing.id, patchBody);
+            if (!error) setEditing(null);
+            return error;
           }}
         />
       )}
@@ -331,7 +338,7 @@ export function ContactsClient() {
       )}
 
       {importando && (
-        <ImportContactsDialog
+        <ImportContactsDialog canConfigure={canConfigure}
           onClose={() => setImportando(false)}
           onImported={() => void refetch()}
         />
@@ -356,17 +363,23 @@ export function ContactsClient() {
 
 function EditDialog({
   contact,
+  canConfigure,
   onClose,
   onSave,
 }: {
   contact: ContactDto;
   onClose: () => void;
-  onSave: (patch: { name: string; notes: string; aiPaused?: boolean; optedOut?: boolean }) => Promise<void>;
+  canConfigure: boolean;
+  onSave: (patch: { name: string; notes: string; aiPaused?: boolean; optedOut?: boolean; whatsappConsent?: ConsentSource | null }) => Promise<string | null>;
 }) {
   const [name, setName] = useState(contact.name);
   const [notes, setNotes] = useState(contact.notes ?? "");
   const [aiPaused, setAiPaused] = useState(contact.aiPaused ?? false);
   const [optedOut, setOptedOut] = useState(contact.optedOut ?? false);
+  const consentInicial: ConsentSource | "none" = contact.whatsappConsentAt ? (contact.whatsappConsentSource ?? "otro") : "none";
+  const [consent, setConsent] = useState<ConsentSource | "none">(consentInicial);
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   return (
     <div
@@ -431,14 +444,46 @@ function EditDialog({
               </span>
             </span>
           </label>
+          {/* Segmentos: el permiso para promociones. Solo dueño/administrador lo cambia; el resto no ve el control. */}
+          {canConfigure && (
+            <div className="space-y-1.5" data-testid="consent-field">
+              <span className="text-sm font-medium" id="edit-consent-label">Aceptó recibir mensajes de WhatsApp</span>
+              <FilterSelect
+                value={consent}
+                defaultValue="none"
+                onChange={(v) => setConsent(v as ConsentSource | "none")}
+                ariaLabel="Cómo aceptó recibir mensajes de WhatsApp"
+                options={[
+                  { value: "none", label: "Sin permiso registrado" },
+                  ...CONSENT_SOURCES.map((s) => ({ value: s, label: CONSENT_LABELS[s] })),
+                ]}
+                placeholder="Sin permiso registrado"
+                searchPlaceholder="Buscar…"
+                className="w-full"
+              />
+              <span className="block text-[11px] text-text-3">
+                {consentSummary(contact.whatsappConsentAt, contact.whatsappConsentSource)
+                  ? `Registrado: ${consentSummary(contact.whatsappConsentAt, contact.whatsappConsentSource)}. `
+                  : ""}
+                Las campañas de promoción solo escriben a quien aceptó; los seguimientos no lo exigen.
+              </span>
+            </div>
+          )}
         </div>
+        {error && (
+          <p role="alert" className="mt-3 text-xs text-danger-text">
+            {error}
+          </p>
+        )}
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
             Cancelar
           </Button>
           <Button
-            disabled={!name.trim()}
-            onClick={() =>
+            disabled={!name.trim() || guardando}
+            onClick={() => {
+              setGuardando(true);
+              setError(null);
               void onSave({
                 name: name.trim(),
                 notes,
@@ -446,8 +491,10 @@ function EditDialog({
                 // de la Bandeja cada vez que alguien corrige un nombre.
                 ...(aiPaused !== (contact.aiPaused ?? false) ? { aiPaused } : {}),
                 ...(optedOut !== (contact.optedOut ?? false) ? { optedOut } : {}),
-              })
-            }
+                // Solo si cambió (y solo quien puede): así corregir un nombre no reescribe la fecha del permiso.
+                ...(canConfigure && consent !== consentInicial ? { whatsappConsent: consent === "none" ? null : consent } : {}),
+              }).then(setError).finally(() => setGuardando(false));
+            }}
           >
             Guardar
           </Button>

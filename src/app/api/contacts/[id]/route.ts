@@ -14,6 +14,7 @@ import { upsertFicha } from "@/server/bot/ficha";
 import { pauseConversations } from "@/server/contacts-import";
 import { applyOptOut, clearOptOut } from "@/server/automation/opt-out";
 import { cuentaComoAnuncio } from "@/lib/anuncios";
+import { consentSourceSchema } from "@/lib/contact-consent";
 import {
   anuncioDelContacto,
   repararImagenSiFalta,
@@ -76,7 +77,7 @@ const patchSchema = z.object({
    * Segmentos (Paso 3) — El permiso para promociones: cómo aceptó recibir mensajes de WhatsApp (`null` lo retira). Solo
    * dueño/administrador: es una afirmación del negocio sobre la persona, no una nota más.
    */
-  whatsappConsent: z.enum(["presencial", "formulario", "mensaje", "otro"]).nullable().optional(),
+  whatsappConsent: consentSourceSchema.nullable().optional(),
   archived: z.boolean().optional(),
   /**
    * Parche de la ficha: solo las claves que cambian. `null` borra una clave.
@@ -91,6 +92,11 @@ export const PATCH = withAuth(async (session, req: Request, ctx: Params) => {
   const { id } = await ctx.params;
   const body = await parseBody(req, patchSchema);
   if (!body.ok) return body.response;
+
+  // Antes de escribir NADA: un rechazo no debe dejar la ficha a medias.
+  if (body.data.whatsappConsent !== undefined && !canConfigure(session.role)) {
+    return apiError(403, "forbidden", "Solo el dueño o un administrador puede registrar el permiso de WhatsApp");
+  }
 
   // La ficha va por su propia puerta —la MISMA que usa el cerebro externo en
   // `PUT /api/bot/ficha`— para heredar el merge y las cotas. Escribirla aquí
@@ -116,7 +122,6 @@ export const PATCH = withAuth(async (session, req: Request, ctx: Params) => {
   }
   if (body.data.aiPaused !== undefined) set.aiPaused = body.data.aiPaused;
   if (body.data.whatsappConsent !== undefined) {
-    if (!canConfigure(session.role)) return apiError(403, "forbidden", "Solo el dueño o un administrador puede registrar el permiso de WhatsApp");
     const dio = body.data.whatsappConsent;
     set.whatsappConsentAt = dio ? new Date() : null;
     set.whatsappConsentSource = dio;

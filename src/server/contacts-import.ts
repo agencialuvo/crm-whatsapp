@@ -1,7 +1,8 @@
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
+import type { ConsentSource } from "@/lib/contact-consent";
 import type { ImportRow } from "@/lib/contact-import";
 
 /** Postgres admite ~65k parámetros por consulta; con margen de sobra. */
@@ -20,6 +21,8 @@ export type ImportResult = {
   existing: number;
   /** A cuántos se les apagó el agente (nuevos + existentes). */
   paused: number;
+  /** A cuántos se les registró el permiso de WhatsApp (nuevos + existentes que aún no lo tenían). */
+  consented: number;
 };
 
 /**
@@ -39,12 +42,14 @@ export type ImportResult = {
 export async function importContacts(
   organizationId: string,
   rows: ImportRow[],
-  opts: { aiPaused: boolean }
+  opts: { aiPaused: boolean; consent?: { source: ConsentSource; userId: string } }
 ): Promise<ImportResult> {
   const db = getDb();
   let created = 0;
   let existing = 0;
   let paused = 0;
+  let consented = 0;
+  const consentAt = new Date();
 
   for (const batch of chunks(rows)) {
     const phones = batch.map((r) => r.phone);
@@ -91,6 +96,9 @@ export async function importContacts(
             phone: r.phone,
             waIdentity: r.phone,
             aiPaused: opts.aiPaused,
+            ...(opts.consent
+              ? { whatsappConsentAt: consentAt, whatsappConsentSource: opts.consent.source, whatsappConsentBy: opts.consent.userId }
+              : {}),
           }))
         )
         .onConflictDoNothing({
@@ -103,8 +111,20 @@ export async function importContacts(
         .returning({ id: schema.contact.id });
       insertedIds = inserted.map((c) => c.id);
       created += insertedIds.length;
+      if (opts.consent) consented += insertedIds.length;
       // Carrera con la ingesta: alguien escribió entre el SELECT y el INSERT.
       existing += fresh.length - insertedIds.length;
+    }
+
+    // A quien ya existía se le registra el permiso solo si aún no lo tenía: nunca se pisa uno anterior (con su fecha y su origen).
+    if (opts.consent && existingIds.length > 0) {
+      const c = schema.contact;
+      const hechos = await db
+        .update(c)
+        .set({ whatsappConsentAt: consentAt, whatsappConsentSource: opts.consent.source, whatsappConsentBy: opts.consent.userId, updatedAt: consentAt })
+        .where(scoped(c.organizationId, organizationId, inArray(c.id, existingIds), isNull(c.whatsappConsentAt)))
+        .returning({ id: c.id });
+      consented += hechos.length;
     }
 
     if (!opts.aiPaused) continue;
@@ -126,7 +146,7 @@ export async function importContacts(
     }
   }
 
-  return { created, existing, paused };
+  return { created, existing, paused, consented };
 }
 
 /**

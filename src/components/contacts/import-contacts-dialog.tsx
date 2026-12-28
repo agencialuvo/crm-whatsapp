@@ -8,11 +8,13 @@ import {
   type ImportRow,
 } from "@/lib/contact-import";
 import { formatPhone } from "@/lib/utils";
+import { CONSENT_LABELS, CONSENT_SOURCES, type ConsentSource } from "@/lib/contact-consent";
+import { FilterSelect } from "@/components/ui/filter-select";
 import { Button } from "@/components/ui/button";
 import { DialogCloseButton } from "@/components/ui/dialog-close";
 
 type Preview = { valid: ImportRow[]; problems: ImportProblem[]; total: number };
-type Result = { created: number; existing: number; paused: number };
+type Result = { created: number; existing: number; paused: number; consented: number };
 
 /**
  * Importar una lista que ya existe en otro lado (clientes, miembros de una
@@ -23,13 +25,16 @@ type Result = { created: number; existing: number; paused: number };
 export function ImportContactsDialog({
   onClose,
   onImported,
+  canConfigure = false,
 }: {
+  canConfigure?: boolean;
   onClose: () => void;
   onImported: () => void;
 }) {
   const [fileName, setFileName] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [aiPaused, setAiPaused] = useState(false);
+  const [consent, setConsent] = useState<ConsentSource | "none">("none");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
@@ -55,7 +60,7 @@ export function ImportContactsDialog({
     const res = await fetch("/api/contacts/import", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ contacts: preview.valid, aiPaused }),
+      body: JSON.stringify({ contacts: preview.valid, aiPaused, ...(canConfigure && consent !== "none" ? { whatsappConsent: consent } : {}) }),
     }).catch(() => null);
     setSaving(false);
     const data = (await res?.json().catch(() => null)) as
@@ -65,7 +70,7 @@ export function ImportContactsDialog({
       setError(data?.error?.message ?? "No se pudo importar. Revisa tu conexión.");
       return;
     }
-    setResult({ created: data.created, existing: data.existing, paused: data.paused });
+    setResult({ created: data.created, existing: data.existing, paused: data.paused, consented: data.consented ?? 0 });
     onImported();
   }
 
@@ -103,6 +108,11 @@ export function ImportContactsDialog({
               )}
               .
             </p>
+            {result.consented > 0 && (
+              <p>
+                Se registró el permiso de WhatsApp de <strong>{result.consented}</strong>.
+              </p>
+            )}
             {result.paused > 0 && (
               <p>
                 El agente quedó apagado para <strong>{result.paused}</strong>.
@@ -183,6 +193,29 @@ export function ImportContactsDialog({
                     </span>
                   </span>
                 </label>
+
+                {canConfigure && (
+                  <div className="space-y-1.5" data-testid="import-consent">
+                    <span className="text-sm">Ya aceptaron recibir mensajes de WhatsApp</span>
+                    <FilterSelect
+                      value={consent}
+                      defaultValue="none"
+                      onChange={(v) => setConsent(v as ConsentSource | "none")}
+                      ariaLabel="Cómo aceptaron recibir mensajes de WhatsApp"
+                      options={[
+                        { value: "none", label: "No lo sé / no registrar" },
+                        ...CONSENT_SOURCES.map((s) => ({ value: s, label: CONSENT_LABELS[s] })),
+                      ]}
+                      placeholder="No lo sé / no registrar"
+                      searchPlaceholder="Buscar…"
+                      className="w-full"
+                    />
+                    <span className="block text-[11px] text-text-3">
+                      Afirma solo lo que sea cierto: las campañas de promoción solo escriben a quien aceptó. A quien ya tenía un
+                      permiso registrado no se le cambia.
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </>
