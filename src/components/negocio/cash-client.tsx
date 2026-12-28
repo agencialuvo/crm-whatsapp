@@ -18,7 +18,8 @@ import { ShiftPanel } from "@/components/negocio/shift-panel";
 import { Section } from "@/components/results/section";
 import { RangePicker, type Range } from "@/components/results/range-picker";
 import { StatCard } from "@/components/results/stat-card";
-import { csvCell, dateTimeLabel, money } from "@/lib/salon/format";
+import { dateTimeLabel, money } from "@/lib/salon/format";
+import { buildSalesCsv } from "@/lib/salon/sales-csv";
 import { PAYMENT_LABELS } from "@/lib/salon/schemas";
 import { loyaltyNotice } from "@/lib/loyalty";
 import { matchesQuery } from "@/lib/search";
@@ -146,32 +147,19 @@ export function CashClient({
 
   function exportCsv() {
     if (!report) return;
-    const header = ["Fecha", "Cliente", "Servicio u oferta", "Profesional", "Pago", "Monto", "Comisión", "Ganancia antes de gastos"];
     // Se exporta lo que se ve: con una búsqueda activa, solo esas ventas.
-    const lines = filteredRows.map((r) =>
-      [
-        dateTimeLabel(r.createdAt, timezone),
-        r.customerName,
-        r.itemName,
-        r.staffName,
-        PAYMENT_LABELS[r.paymentMethod],
-        (r.amountCents / 100).toFixed(2),
-        (r.staffCommissionCents / 100).toFixed(2),
-        (r.businessNetCents / 100).toFixed(2),
-      ]
-        .map(csvCell)
-        .join(",")
-    );
-    // BOM: Excel abre UTF-8 con acentos solo si lo ve.
-    const blob = new Blob(["﻿" + [header.join(","), ...lines].join("\r\n")], {
-      type: "text/csv;charset=utf-8",
-    });
+    const blob = new Blob([buildSalesCsv(filteredRows, timezone)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = `caja-${report.period.from}_${report.period.to}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+    if (report.truncated) {
+      setNotice(
+        `El archivo incluye solo las ${filteredRows.length} ventas más recientes del periodo. Acota el rango para exportar todo.`
+      );
+    }
   }
 
   const t = report?.totals;

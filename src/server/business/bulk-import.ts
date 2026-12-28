@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
@@ -70,6 +70,14 @@ export async function readSheet(buffer: Buffer, module: BulkModule): Promise<She
   ws.getRow(1).eachCell({ includeEmpty: false }, (cell, col) => {
     headers[col] = normalizeHeader(cellText(cell.value));
   });
+  // Clientes: nombre y celular son opcionales, pero la hoja necesita al menos una de las dos columnas.
+  if (module === "clientes" && !headers.includes("nombre") && !headers.includes("celular")) {
+    throw new SalonError(
+      "missing_columns",
+      422,
+      "Faltan las columnas «nombre» y «celular» (al menos una). Descarga la plantilla y no cambies los encabezados."
+    );
+  }
   const missing = BULK_COLUMNS[module].filter((c) => c.required && !headers.includes(c.key)).map((c) => c.key);
   if (missing.length > 0) {
     throw new SalonError(
@@ -332,7 +340,7 @@ export async function importClients(organizationId: string, rows: SheetRow[]): P
   const good = parsed.flatMap((p) => (p.ok ? [p] : []));
   for (const p of parsed) if (!p.ok) errors.push(...p.errors);
 
-  const phones = good.map((p) => normalizeMx(p.data.phone));
+  const phones = good.flatMap((p) => (p.data.phone ? [normalizeMx(p.data.phone)] : []));
   const found = phones.length
     ? await db
         .select({ id: c.id, waIdentity: c.waIdentity, phone: c.phone, salonClient: c.salonClient })
@@ -352,10 +360,43 @@ export async function importClients(organizationId: string, rows: SheetRow[]): P
     if (f.phone) byPhone.set(f.phone, f);
   }
 
+  // Clientes que ya existen sin celular (identidad `manual:`): se reconocen por nombre para no duplicarlos al resubir.
+  const manualNames = new Set(
+    (
+      await db
+        .select({ name: c.name })
+        .from(c)
+        .where(scoped(c.organizationId, organizationId, eq(c.salonClient, true), sql`${c.waIdentity} like 'manual:%'`))
+    ).map((r) => key(r.name))
+  );
   const seenInFile = new Set<string>();
   const inserts: (typeof c.$inferInsert)[] = [];
   const promote: { id: string; day: number | null; month: number | null }[] = [];
   for (const { data, row } of good) {
+    if (!data.phone) {
+      // Solo nombre: una ficha sin WhatsApp (identidad interna, como el alta en pantalla).
+      const nameKey = key(data.name ?? "");
+      if (manualNames.has(nameKey)) {
+        skipped.push({ row, column: "nombre", message: "Ya hay un cliente sin celular con ese nombre, o se repite en el archivo" });
+        continue;
+      }
+      manualNames.add(nameKey);
+      const id = newId("contact");
+      inserts.push({
+        id,
+        organizationId,
+        name: data.name ?? "",
+        nameSource: "manual",
+        phone: null,
+        waIdentity: `manual:${id}`,
+        source: "conocido",
+        salonClient: true,
+        birthdayDay: data.birthdayDay,
+        birthdayMonth: data.birthdayMonth,
+        notes: data.notes,
+      });
+      continue;
+    }
     const phone = normalizeMx(data.phone);
     if (seenInFile.has(phone)) {
       skipped.push({ row, column: "celular", message: "Ese celular se repite en el archivo" });
@@ -374,8 +415,9 @@ export async function importClients(organizationId: string, rows: SheetRow[]): P
     inserts.push({
       id: newId("contact"),
       organizationId,
-      name: data.name,
-      nameSource: "manual",
+      // Solo celular: el celular hace de nombre (igual que el alta en pantalla).
+      name: data.name ?? phone,
+      nameSource: data.name ? "manual" : "perfil",
       phone,
       waIdentity: phone,
       source: "conocido",

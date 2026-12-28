@@ -112,8 +112,8 @@ export const BULK_COLUMNS: Record<BulkModule, BulkColumn[]> = {
     },
   ],
   clientes: [
-    { key: "nombre", required: true, help: "Solo letras y espacios", examples: ["María Pérez", "Luis Ramos"] },
-    { key: "celular", required: true, help: "9 dígitos, sin el +51", examples: ["987654321", "955123456"] },
+    { key: "nombre", required: false, help: "Solo letras y espacios. Opcional, pero escribe al menos el nombre o el celular", examples: ["María Pérez", "Luis Ramos"] },
+    { key: "celular", required: false, help: "9 dígitos, sin el +51. Opcional: sin celular el cliente queda sin WhatsApp", examples: ["987654321", "955123456"] },
     { key: "cumple_dia", required: false, help: "Día del cumpleaños, 1 a 31 (con el mes)", examples: ["15", ""] },
     { key: "cumple_mes", required: false, help: "Mes del cumpleaños, 1 a 12 (con el día)", examples: ["8", ""] },
     { key: "notas", required: false, help: "Hasta 500 caracteres", examples: ["Prefiere corte bajo", ""] },
@@ -286,9 +286,10 @@ export function parseStaffRow(row: number, c: Cells): ParsedRow<StaffRowData> {
 }
 
 export type ClientRowData = {
-  name: string;
-  /** `51` + 9 dígitos. */
-  phone: string;
+  /** `null` = solo celular (se guarda con el celular como nombre, igual que el alta en pantalla). */
+  name: string | null;
+  /** `51` + 9 dígitos; `null` = cliente sin WhatsApp. */
+  phone: string | null;
   birthdayDay: number | null;
   birthdayMonth: number | null;
   notes: string | null;
@@ -296,8 +297,14 @@ export type ClientRowData = {
 
 export function parseClientRow(row: number, c: Cells): ParsedRow<ClientRowData> {
   const errors: BulkRowError[] = [];
-  const digits = phoneDigits9(c.celular ?? "");
-  if (!digits) errors.push({ row, column: "celular", message: "El celular debe tener exactamente 9 dígitos" });
+  // Igual que el alta en pantalla: nombre y celular son opcionales, pero sin ninguno de los dos no hay a quién registrar.
+  const celularRaw = (c.celular ?? "").trim();
+  const nombreRaw = (c.nombre ?? "").trim();
+  const digits = celularRaw === "" ? null : phoneDigits9(celularRaw);
+  if (celularRaw !== "" && !digits) errors.push({ row, column: "celular", message: "El celular debe tener exactamente 9 dígitos" });
+  if (nombreRaw === "" && celularRaw === "") {
+    return { ok: false, row, errors: [{ row, column: "nombre", message: "Escribe al menos el nombre o el celular" }] };
+  }
 
   const diaRaw = (c.cumple_dia ?? "").trim();
   const mesRaw = (c.cumple_mes ?? "").trim();
@@ -307,7 +314,8 @@ export function parseClientRow(row: number, c: Cells): ParsedRow<ClientRowData> 
   if (mesRaw !== "" && mes === null) errors.push({ row, column: "cumple_mes", message: "El mes debe ser un número" });
 
   const parsed = clientInputSchema.safeParse({
-    name: c.nombre ?? "",
+    // El esquema de edición exige nombre; sin él se valida con uno neutro y la fila queda sin nombre (como el alta).
+    name: nombreRaw === "" ? "Cliente" : nombreRaw,
     phone: digits ? `51${digits}` : "",
     birthdayDay: dia,
     birthdayMonth: mes,
@@ -315,22 +323,17 @@ export function parseClientRow(row: number, c: Cells): ParsedRow<ClientRowData> 
   });
   if (!parsed.success) {
     // El celular ya se avisó arriba: no se repite el mismo problema con el mensaje del esquema.
-    const issues = parsed.error.issues.filter((i) => !(i.path[0] === "phone" && !digits));
+    const issues = parsed.error.issues.filter((i) => !(i.path[0] === "phone" && celularRaw !== "" && !digits));
     errors.push(...zodErrors(row, issues, { name: "nombre", phone: "celular", birthdayDay: "cumple_dia", birthdayMonth: "cumple_mes", notes: "notas" }));
   }
   if (errors.length > 0 || !parsed.success) return { ok: false, row, errors };
   const d = parsed.data;
-  // En la carga masiva el nombre y el celular siguen siendo obligatorios (una fila sin ellos no se puede identificar).
-  if (!d.name || !d.phone) {
-    if (!d.name) errors.push({ row, column: "nombre", message: "Escribe el nombre" });
-    return { ok: false, row, errors };
-  }
   return {
     ok: true,
     row,
     data: {
-      name: d.name,
-      phone: d.phone,
+      name: nombreRaw === "" ? null : d.name,
+      phone: d.phone || null,
       birthdayDay: d.birthdayDay,
       birthdayMonth: d.birthdayMonth,
       notes: d.notes,

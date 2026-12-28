@@ -21,7 +21,7 @@ const NOTES: Record<BulkModule, string> = {
   equipo:
     "Una fila por profesional. Si ya hay uno con el mismo nombre, se omite. La foto es la URL que copias en Medios.",
   clientes:
-    "Una fila por cliente. Si el celular ya es un contacto, pasa a ser cliente sin duplicarse. No se registra ninguna venta.",
+    "Una fila por cliente. Nombre y celular son opcionales, pero escribe al menos uno. Si el celular ya es un contacto, pasa a ser cliente sin duplicarse; sin celular se omite quien ya existe con ese nombre. No se registra ninguna venta.",
 };
 
 /**

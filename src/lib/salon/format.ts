@@ -133,8 +133,10 @@ export function birthdayLabel(day: number | null, month: number | null): string 
 /** Una celda de CSV: comillas dobles escapadas y defensa contra fórmulas de Excel. */
 export function csvCell(value: string | number): string {
   let text = String(value);
-  // Una celda que empieza con = + - @ la interpreta Excel como fórmula.
-  if (/^[=+\-@\t\r]/.test(text) && typeof value === "string") text = `'${text}`;
+  // Una celda que empieza con = + - @ la interpreta Excel como fórmula. Un número (aunque llegue ya formateado
+  // como texto, ej. «-12.50») no es una fórmula: no se le antepone la comilla.
+  const isPlainNumber = typeof value === "number" || /^-?\d+(\.\d+)?$/.test(text);
+  if (/^[=+\-@\t\r]/.test(text) && !isPlainNumber) text = `'${text}`;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

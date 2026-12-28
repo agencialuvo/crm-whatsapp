@@ -98,8 +98,16 @@ describe("filas de clientes", () => {
     expect(r.ok && r.data).toMatchObject({ name: "María Pérez", phone: "51987654321", birthdayDay: 15, birthdayMonth: 8 });
   });
 
-  it("celular obligatorio de 9 dígitos, nombre solo letras y cumpleaños completo y real", () => {
-    expect(parseClientRow(2, { nombre: "María" }).ok).toBe(false);
+  it("nombre y celular son opcionales (como el alta en pantalla), pero hace falta al menos uno", () => {
+    const soloNombre = parseClientRow(2, { nombre: "María Pérez" });
+    expect(soloNombre.ok && soloNombre.data).toMatchObject({ name: "María Pérez", phone: null });
+    const soloCelular = parseClientRow(2, { celular: "987654321" });
+    expect(soloCelular.ok && soloCelular.data).toMatchObject({ name: null, phone: "51987654321" });
+    const ninguno = parseClientRow(5, {});
+    expect(!ninguno.ok && ninguno.errors[0]).toMatchObject({ row: 5, message: "Escribe al menos el nombre o el celular" });
+  });
+
+  it("celular de 9 dígitos si se escribe, nombre solo letras y cumpleaños completo y real", () => {
     expect(parseClientRow(2, { nombre: "María", celular: "12345" }).ok).toBe(false);
     expect(parseClientRow(2, { nombre: "Ma1ia", celular: "987654321" }).ok).toBe(false);
     expect(parseClientRow(2, { nombre: "María", celular: "987654321", cumple_dia: "15" }).ok).toBe(false);
@@ -145,7 +153,7 @@ describe("lectura del archivo", () => {
   });
 
   it("avisa de las columnas obligatorias que faltan", async () => {
-    await expect(readSheet(await xlsx(["nombre"], [["Ana"]]), "clientes")).rejects.toMatchObject({
+    await expect(readSheet(await xlsx(["telefono"], [["Ana"]]), "clientes")).rejects.toMatchObject({
       code: "missing_columns",
       message: expect.stringContaining("celular"),
     });
