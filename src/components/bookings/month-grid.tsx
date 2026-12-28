@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { bookingSegments, hhmm, weekdayShortNames } from "@/lib/time/calendar";
 import { cn } from "@/lib/utils";
-import { bookingTitle, bookingTone, type Booking } from "./booking-look";
+import { bookingTitle, bookingTone, categoryDotStyle, statusLabel, type Booking } from "./booking-look";
 import { hhmmTo12h } from "@/lib/time/slots";
 
 /**
@@ -97,6 +97,7 @@ export function MonthGrid({
                 <button
                   key={b.id}
                   type="button"
+                  title={`${bookingTitle(b)} · ${statusLabel(b)}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onSelect(b);
@@ -107,7 +108,11 @@ export function MonthGrid({
                     b.status === "cancelada" && "text-text-3 line-through"
                   )}
                 >
-                  <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", bookingTone(b).dot)} />
+                  <span
+                    aria-hidden
+                    className={cn("h-2 w-2 shrink-0 rounded-full", !categoryDotStyle(b) && bookingTone(b).dot)}
+                    style={categoryDotStyle(b) ?? undefined}
+                  />
                   <span className="hidden shrink-0 font-mono text-[10.5px] text-text-3 sm:inline">
                     {hhmmTo12h(hhmm(startMin))}
                   </span>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { clampPercent } from "@/lib/percent";
 import { ComboboxInput } from "@/components/ui/combobox-input";
@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { MediaImageField, type ImagenElegida } from "@/components/medios/media-picker";
 import { CatalogGalleryField, galleryChanged } from "@/components/negocio/catalog-gallery-field";
+import { CategoryColorField, type CategoryColorValue } from "@/components/negocio/category-color-field";
+import { categoryKey, normalizeHex, type CategoryColorMode } from "@/lib/category-color";
 import { DurationInput, Field, fieldErrors, MoneyInput, toInt } from "@/components/negocio/fields";
 import { Modal, ModalFooter } from "@/components/negocio/modal";
 import { StaffSelect, staffIdsToSend, type StaffOption } from "@/components/negocio/staff-select";
@@ -57,6 +59,30 @@ export function ServiceDialog({
   const [staffSelected, setStaffSelected] = useState<string[]>(item?.staffIds ?? []);
   const [description, setDescription] = useState(item?.description ?? "");
   const [category, setCategory] = useState(item?.category ?? "");
+  // 0128 — Color de la categoría en la agenda. Es de la CATEGORÍA (todos sus servicios): se carga la que ya tiene y
+  // solo se guarda si se tocó aquí.
+  const [categoryColors, setCategoryColors] = useState<Map<string, { hex: string; mode: CategoryColorMode }>>(new Map());
+  const [catColor, setCatColor] = useState<CategoryColorValue>({ hex: null, mode: "soft" });
+  const [catColorDirty, setCatColorDirty] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    apiFetch<{ categories: { name: string; colorHex: string; colorMode: CategoryColorMode }[] }>("/api/negocio/categorias-color")
+      .then((r) => {
+        if (!alive) return;
+        setCategoryColors(new Map(r.categories.map((c) => [categoryKey(c.name), { hex: c.colorHex, mode: c.colorMode }])));
+      })
+      // Sin el color la agenda se ve neutra; guardar el servicio no depende de esto.
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  // Al cambiar de categoría (o al llegar los colores) se muestra el color de ESA categoría, salvo que ya se esté editando.
+  useEffect(() => {
+    if (catColorDirty) return;
+    const found = category.trim() ? categoryColors.get(categoryKey(category)) : undefined;
+    setCatColor(found ? { hex: found.hex, mode: found.mode } : { hex: null, mode: "soft" });
+  }, [category, categoryColors, catColorDirty]);
   const [bookingAction, setBookingAction] = useState<"book" | "whatsapp">(item?.bookingAction ?? "book");
   const [extraIds, setExtraIds] = useState<string[]>(item?.extraIds ?? []);
   const [priceMode, setPriceMode] = useState<PriceMode>(item?.priceMode ?? "fixed");
@@ -101,6 +127,13 @@ export function ServiceDialog({
       });
       return;
     }
+    // Color de la categoría: o vacío, o un HEX completo y válido.
+    const colorRaw = catColor.hex;
+    const colorHex = colorRaw === null ? null : normalizeHex(colorRaw);
+    if (catColorDirty && category.trim() && colorRaw !== null && colorHex === null) {
+      setErrors({ categoryColor: "Escribe un color válido, por ejemplo #1D4ED8." });
+      return;
+    }
     setErrors({});
 
     setBusy(true);
@@ -110,6 +143,12 @@ export function ServiceDialog({
         method: item ? "PATCH" : "POST",
         json: parsed.data,
       });
+      if (catColorDirty && category.trim()) {
+        await apiFetch("/api/negocio/categorias-color", {
+          method: "PUT",
+          json: { name: category, colorHex, colorMode: catColor.mode },
+        });
+      }
       onSaved(service);
     } catch (err) {
       setFormError(describeError(err));
@@ -165,6 +204,29 @@ export function ServiceDialog({
             invalid={!!errors.category}
             newHint="Categoría nueva: se creará al guardar."
           />
+        </Field>
+
+        <Field
+          label="Color en la agenda"
+          htmlFor="srv-category-color"
+          error={errors.categoryColor}
+          hint={
+            category.trim()
+              ? `Las citas de la categoría «${category.trim()}» se pintan con este color en Citas (Por equipo y calendario). Vale para todos sus servicios.`
+              : "Elige primero una categoría: el color es de la categoría, no de cada servicio."
+          }
+        >
+          <div id="srv-category-color">
+            <CategoryColorField
+              category={category}
+              value={catColor}
+              disabled={busy || !category.trim()}
+              onChange={(next) => {
+                setCatColor(next);
+                setCatColorDirty(true);
+              }}
+            />
+          </div>
         </Field>
 
         <StaffSelect

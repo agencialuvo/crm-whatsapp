@@ -201,6 +201,36 @@ export const service = pgTable(
   ]
 );
 
+/**
+ * 0128 — Color de una categoría de servicio en la agenda (Citas). La categoría es un texto libre del servicio
+ * (`service.category`); aquí vive su color, unido por `name_key` (el nombre sin mayúsculas ni espacios de más).
+ * Una categoría sin fila, o un servicio sin categoría, se pinta con el neutro. Solo cambia la PRESENTACIÓN.
+ */
+export const serviceCategoryColor = pgTable(
+  "service_category_color",
+  {
+    id: text("id").primaryKey(), // prefix: 'scc'
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** Cómo la escribió quien la puso por última vez («Corte»). */
+    name: text("name").notNull(),
+    /** `name` en minúsculas y con espacios simples: la llave con la que se une a `service.category`. */
+    nameKey: text("name_key").notNull(),
+    /** `#RRGGBB`. */
+    colorHex: text("color_hex").notNull(),
+    colorMode: text("color_mode", { enum: ["auto", "solid", "soft"] })
+      .notNull()
+      .default("soft"),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("service_category_color_org_key_uq").on(t.organizationId, t.nameKey),
+    check("service_category_color_hex", sql`${t.colorHex} ~ '^#[0-9A-F]{6}$'`),
+    check("service_category_color_mode", sql`${t.colorMode} in ('auto', 'solid', 'soft')`),
+  ]
+);
+
 // Combos/Ofertas para Publicidad Pagada
 export const combo = pgTable(
   "combo",

@@ -27,7 +27,7 @@ import {
 import { AGENDA_STEP_MS, hhmmTo12h, zonedWallClockToUtc } from "@/lib/time/slots";
 import type { WeeklyHours } from "@/server/agenda/settings";
 import { cn } from "@/lib/utils";
-import { bookingTitle, bookingTone, googleConflictOf, hasDeliveryIssue, type Booking } from "./booking-look";
+import { bookingTitle, bookingTone, categoryDotStyle, googleConflictOf, hasDeliveryIssue, type Booking } from "./booking-look";
 
 /**
  * 215 — La rejilla de horas de las vistas Día y Semana, como Google Calendar:
@@ -342,6 +342,7 @@ function EventBlock({
   const fixed =
     b.status !== "agendada" || b.busySource === "google" || placed.continuesBefore || placed.continuesAfter;
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: b.id, disabled: fixed });
+  const dotStyle = categoryDotStyle(b);
 
   return (
     <button
@@ -383,6 +384,7 @@ function EventBlock({
         {googleConflictOf(b) && (
           <CalendarX2 aria-label="Choca con tu Google Calendar" className="h-3 w-3 shrink-0" strokeWidth={2} />
         )}
+        {dotStyle && <span aria-hidden title="Categoría del servicio" className="h-2 w-2 shrink-0 rounded-full" style={dotStyle} />}
         <span className="truncate">
           {b.isTest && "Prueba · "}
           {title}

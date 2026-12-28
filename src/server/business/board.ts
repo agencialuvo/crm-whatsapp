@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, gte, inArray, lt, or } from "drizzle-orm";
 import { parseStoredAnswers } from "@/lib/event-form";
 import { getDb, schema } from "@/lib/db";
+import { categoryColorMap, colorOfCategory } from "@/server/business/category-colors";
 import { serviceNameSql } from "@/server/business/service-label-sql";
 import { scoped } from "@/lib/db/tenant";
 import type { BoardBooking, BoardDto, BoardSlot } from "@/lib/salon/types";
@@ -204,7 +205,7 @@ export async function getBoard(
   const dayIndex = weekday ? DAY_INDEX[weekday] : -1;
   const open = weekday ? (settings.weeklyHours[weekday] ?? []).length > 0 : false;
 
-  const [members, schedules, rows] = await Promise.all([
+  const [members, schedules, rows, colors] = await Promise.all([
     db
       .select({ id: schema.staff.id, name: schema.staff.name, acceptsBookings: schema.staff.acceptsBookings })
       .from(schema.staff)
@@ -229,6 +230,7 @@ export async function getBoard(
         contactBirthdayMonth: schema.contact.birthdayMonth,
         saleId: schema.serviceSale.id,
         serviceName: serviceNameSql(),
+        serviceCategory: schema.service.category,
         comboName: schema.combo.name,
       })
       .from(schema.booking)
@@ -252,6 +254,7 @@ export async function getBoard(
         )
       )
       .orderBy(asc(schema.booking.scheduledAt)),
+    categoryColorMap(organizationId),
   ]);
 
   const bookings: BoardBooking[] = rows
@@ -286,6 +289,7 @@ export async function getBoard(
         notes: r.booking.notes,
         formAnswers: parseStoredAnswers(r.booking.formAnswers),
         itemName: r.comboName ?? r.serviceName ?? null,
+        categoryColor: colorOfCategory(colors, r.serviceCategory),
         sold: r.saleId !== null,
         googleConflict: r.booking.status === "agendada" && r.booking.googleConflictStart !== null,
       };

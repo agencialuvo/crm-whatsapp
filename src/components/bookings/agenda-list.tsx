@@ -5,7 +5,7 @@ import { AlertTriangle, CalendarDays, CalendarX2, Sparkles, Video } from "lucide
 import { bookingSegments, hhmm, longDayLabel, spanLabel, type DateRange } from "@/lib/time/calendar";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/empty-state";
-import { STATUS_LABEL, bookingTitle, bookingTone, googleConflictOf, hasDeliveryIssue, type Booking } from "./booking-look";
+import { STATUS_LABEL, bookingTitle, bookingTone, categoryDotStyle, googleConflictOf, hasDeliveryIssue, type Booking } from "./booking-look";
 import { hhmmTo12h } from "@/lib/time/slots";
 
 /**
@@ -81,7 +81,11 @@ export function AgendaList({
                   <span className="w-[11rem] shrink-0 font-mono text-[12px] text-text-2">
                     {hhmmTo12h(hhmm(startMin))} – {hhmmTo12h(hhmm(endMin))}
                   </span>
-                  <span aria-hidden className={cn("h-2.5 w-2.5 shrink-0 rounded-full", bookingTone(b).dot)} />
+                  <span
+                    aria-hidden
+                    className={cn("h-2.5 w-2.5 shrink-0 rounded-full", !categoryDotStyle(b) && bookingTone(b).dot)}
+                    style={categoryDotStyle(b) ?? undefined}
+                  />
                   <span className="min-w-0 flex-1">
                     <span
                       className={cn(

@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { CalendarOff, ChevronLeft, ChevronRight, Plus, RefreshCw } from "lucide-react";
+import { BadgeCheck, CalendarOff, CheckCircle2, ChevronLeft, ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DatePicker } from "@/components/ui/date-picker";
 import { apiFetch, describeError } from "@/components/negocio/api";
@@ -25,7 +25,6 @@ import { addDaysISO, dayIsoInTz, format12h, timeInTz } from "@/lib/time/slots";
 import { cn } from "@/lib/utils";
 import { SearchSelect } from "@/components/ui/search-select";
 import { PAGE_CONTAINER } from "@/lib/page-container";
-import { CREATE_EVENT_HREF } from "@/lib/artifacts";
 import { bookingMatches, useCitasQuery } from "@/components/negocio/citas-tabs";
 import { BookingAnswers } from "@/components/bookings/booking-answers";
 
@@ -233,12 +232,6 @@ export function BoardClient({
             >
               <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} aria-hidden />
             </Button>
-            {canManage && (
-              <Link href={CREATE_EVENT_HREF} className={buttonVariants({ variant: "outline" })}>
-                <Plus className="h-4 w-4" aria-hidden />
-                Crear evento
-              </Link>
-            )}
             <Button onClick={() => setNewBooking({})} disabled={!board || !board.open}>
               <Plus className="h-4 w-4" aria-hidden />
               Agendar cita
@@ -450,12 +443,14 @@ function Legend() {
   return (
     <ul className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-text-3" aria-label="Leyenda">
       <li className="flex items-center gap-1.5">
-        <span aria-hidden className="h-3 w-5 rounded-sm border border-brand-soft bg-brand-tint" />
-        Cita agendada
+        <span aria-hidden className="h-3 w-5 rounded-sm border border-l-4 border-border-strong bg-subtle" style={{ borderLeftColor: "#475569" }} />
+        Cita: su color es el de la categoría del servicio (sin categoría, gris)
       </li>
       <li className="flex items-center gap-1.5">
-        <span aria-hidden className="h-3 w-5 rounded-sm border border-success-soft bg-success-tint" />
-        Realizada o cobrada
+        <CheckCircle2 aria-hidden className="h-3.5 w-3.5" />
+        Realizada
+        <BadgeCheck aria-hidden className="ml-2 h-3.5 w-3.5" />
+        Cobrada
       </li>
       <li className="flex items-center gap-1.5">
         <span aria-hidden className="booking-hatch h-3 w-5 rounded-sm border" />

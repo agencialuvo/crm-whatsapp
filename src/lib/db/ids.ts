@@ -106,6 +106,8 @@ const prefixes = {
   // Cuadre de caja y preferencias de vista
   cashRegisterShift: "shf",
   userUiPreferences: "pref",
+  // Color de una categoría de servicio en la agenda
+  serviceCategoryColor: "scc",
   // Menú lateral: configuración activa y plantillas guardadas por organización
   menuConfig: "mnu",
   // Enrutamiento por anuncio: qué servicio u oferta persigue el agente según el anuncio de origen

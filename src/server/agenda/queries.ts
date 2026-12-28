@@ -1,4 +1,6 @@
 import { asc, desc, eq, gte, inArray, lt } from "drizzle-orm";
+import type { CategoryColorMode } from "@/lib/category-color";
+import { categoryColorMap, colorOfCategory } from "@/server/business/category-colors";
 import { parseStoredAnswers, type FormAnswerItem } from "@/lib/event-form";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
@@ -43,6 +45,8 @@ export type BookingListItem = {
   googleConflict: { startUtc: string; endUtc: string } | null;
   /** Cuándo se confirmó la asistencia; null = sin confirmar. */
   confirmedAt: string | null;
+  /** Color de la categoría del servicio de la cita en la agenda (null = sin categoría o sin color: neutro). */
+  categoryColor: { hex: string; mode: CategoryColorMode } | null;
   /**
    * Paso 3 — Su publicación en Google Calendar: null si no aplica (sincronización apagada, prueba o
    * bloqueo). `error` con su motivo y si se volverá a intentar sola.
@@ -77,6 +81,8 @@ type Row = {
   booking: typeof schema.booking.$inferSelect;
   contactId: string | null;
   contactName: string | null;
+  /** Categoría del servicio de la cita (para su color en la agenda). */
+  serviceCategory: string | null;
 };
 
 function baseQuery() {
@@ -85,9 +91,11 @@ function baseQuery() {
       booking: schema.booking,
       contactId: schema.contact.id,
       contactName: schema.contact.name,
+      serviceCategory: schema.service.category,
     })
     .from(schema.booking)
-    .leftJoin(schema.contact, eq(schema.booking.contactId, schema.contact.id));
+    .leftJoin(schema.contact, eq(schema.booking.contactId, schema.contact.id))
+    .leftJoin(schema.service, eq(schema.booking.serviceId, schema.service.id));
 }
 
 /** Las últimas 200 citas: el listado de siempre, para quien no pide rango. */
@@ -100,7 +108,7 @@ export async function listBookings(
     .where(scoped(schema.booking.organizationId, organizationId))
     .orderBy(desc(schema.booking.scheduledAt))
     .limit(LIST_LIMIT);
-  return withExtras(organizationId, rows.map((r) => toListItem(r, resolved.timezone)));
+  return withExtras(organizationId, await withCategoryColors(organizationId, rows, resolved.timezone));
 }
 
 /** El historial de cambios (Paso 3) y el cobro (Paso 4) de las citas por enlace de una lista. */
@@ -174,9 +182,15 @@ export async function listBookingsInRange(
       start.getTime()
   );
   return {
-    bookings: await withExtras(organizationId, inRange.map((r) => toListItem(r, tz))),
+    bookings: await withExtras(organizationId, await withCategoryColors(organizationId, inRange, tz)),
     truncated: rows.length === RANGE_LIMIT,
   };
+}
+
+/** Pasa las filas a citas y les pone el color de la categoría de su servicio (una sola lectura de colores). */
+async function withCategoryColors(organizationId: string, rows: Row[], timezone: string): Promise<BookingListItem[]> {
+  const colors = await categoryColorMap(organizationId);
+  return rows.map((r) => ({ ...toListItem(r, timezone), categoryColor: colorOfCategory(colors, r.serviceCategory) }));
 }
 
 function toListItem(r: Row, timezone: string): BookingListItem {
@@ -209,6 +223,7 @@ function toListItem(r: Row, timezone: string): BookingListItem {
         ? { startUtc: r.booking.googleConflictStart.toISOString(), endUtc: r.booking.googleConflictEnd.toISOString() }
         : null,
     confirmedAt: r.booking.confirmedAt ? r.booking.confirmedAt.toISOString() : null,
+    categoryColor: null,
     calendarSync: r.booking.calendarSyncStatus
       ? {
           status: r.booking.calendarSyncStatus,

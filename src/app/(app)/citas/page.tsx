@@ -78,7 +78,6 @@ export default async function BookingsPage({
       timezone={settings.timezone}
       weeklyHours={settings.weeklyHours}
       embedded={salonEnabled()}
-      canManageEvents={canConfigure(session.role)}
       currency={currency}
     />
   );

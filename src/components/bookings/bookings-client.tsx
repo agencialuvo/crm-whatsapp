@@ -38,7 +38,6 @@ import { BookingDrawer, type ActResult } from "./booking-drawer";
 import { MoveConfirm, type MoveProposal } from "./move-confirm";
 import { bookingTitle, type Booking } from "./booking-look";
 import { bookingMatches, useCitasQuery } from "@/components/negocio/citas-tabs";
-import { CREATE_EVENT_HREF } from "@/lib/artifacts";
 import { CalendarToolbar } from "./calendar-toolbar";
 import { MonthGrid } from "./month-grid";
 import { TimeGrid } from "./time-grid";
@@ -88,7 +87,6 @@ export function BookingsClient({
   timezone: initialTimezone,
   weeklyHours: initialWeeklyHours,
   embedded = false,
-  canManageEvents = false,
   currency,
 }: {
   initialView: CalendarView | null;
@@ -102,8 +100,6 @@ export function BookingsClient({
    * elige el profesional.
    */
   embedded?: boolean;
-  /** Dueño o administrador: ve el acceso directo «Crear evento» (lleva a Recursos). */
-  canManageEvents?: boolean;
   /** La moneda de los precios al agendar desde un hueco (solo con `embedded`). */
   currency?: string;
 }) {
@@ -398,7 +394,6 @@ export function BookingsClient({
         onListRange={changeListRange}
         onBlock={() => openBlock()}
         showTitle={!embedded}
-        eventsHref={canManageEvents ? CREATE_EVENT_HREF : undefined}
         onNew={
           embedded
             ? () => router.push(`/citas?pestana=sillas&agendar=1&fecha=${anchor}`)

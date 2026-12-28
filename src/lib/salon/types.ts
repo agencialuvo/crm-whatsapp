@@ -1,3 +1,4 @@
+import type { CategoryColorMode } from "@/lib/category-color";
 import type { FormAnswerItem } from "@/lib/event-form";
 import type { EstadoEnvio, EstadoVariante } from "@/lib/medios";
 import type { NoStampReason, SaleLoyaltyDto } from "@/lib/loyalty";
@@ -237,6 +238,8 @@ export type BoardBooking = {
   formAnswers: FormAnswerItem[];
   /** El servicio u oferta para el que se agendó (si se indicó). */
   itemName: string | null;
+  /** Color de la categoría del servicio en la agenda (null = sin categoría o sin color: neutro). */
+  categoryColor: { hex: string; mode: CategoryColorMode } | null;
   /** Ya se cobró: no se vuelve a cobrar. */
   sold: boolean;
   /** Mejora 1: choca con lo ocupado en el Google Calendar conectado. */

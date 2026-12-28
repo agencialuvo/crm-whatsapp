@@ -667,3 +667,15 @@ export type NewBoardBookingInput = z.infer<typeof newBoardBookingSchema>;
 export const assignStaffSchema = z.object({
   staffId: z.string().min(1).nullable(),
 });
+
+/** 0128 — Color de una categoría de servicio en Citas: `#RRGGBB` (o `null` para quitarlo) y su modo de pintura. */
+export const categoryColorInputSchema = z.object({
+  name: z.string().trim().min(1, "Escribe la categoría").max(SERVICE_CATEGORY_MAX),
+  colorHex: z
+    .string()
+    .trim()
+    .regex(/^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, "Color no válido: usa #RRGGBB")
+    .nullable(),
+  colorMode: z.enum(["auto", "solid", "soft"]).default("soft"),
+});
+export type CategoryColorInput = z.infer<typeof categoryColorInputSchema>;

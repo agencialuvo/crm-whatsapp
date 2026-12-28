@@ -36,7 +36,7 @@ describe("barra lateral agrupada (v1.0)", () => {
     expect(labels(groups)).toEqual([
       ["Panel", "Caja", "Citas", "Clientes"],
       ["Servicios", "Equipo", "Gastos", "Contactos", "Medios"],
-      ["Artefactos"],
+      ["Recursos"],
       ["Notificaciones", "Ajustes"],
     ]);
     expect(groups.map((g) => g.bottom ?? false)).toEqual([false, false, false, true]);

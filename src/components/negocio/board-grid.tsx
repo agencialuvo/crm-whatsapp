@@ -14,10 +14,11 @@ import {
   type DragEndEvent,
   type DragMoveEvent,
 } from "@dnd-kit/core";
-import { BadgeCheck, Bot, CalendarX2, Trash2 } from "lucide-react";
+import { BadgeCheck, Bot, CalendarX2, CheckCircle2, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { bookingMatches } from "@/components/negocio/citas-tabs";
 import { axisHeight, msAt, PX_PER_MIN, snapStart, yOf, type Row } from "@/lib/salon/board-layout";
+import { categoryBlockStyle, resolveAppointmentTheme } from "@/lib/category-color";
 import { durationLabel } from "@/lib/salon/format";
 import type { BoardBooking, BoardDto, BoardSlot } from "@/lib/salon/types";
 import { layoutOverlaps } from "@/lib/time/calendar";
@@ -423,6 +424,8 @@ function Chip({
   const dimmed = query !== null && !bookingMatches(query, booking);
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: booking.id, disabled: !movable(booking) });
   const compact = style.height < 40;
+  // El color sale de la CATEGORÍA del servicio; se recalcula solo si la cita cambia de servicio (llega otra `categoryColor`).
+  const theme = resolveAppointmentTheme(booking);
 
   // La papelera solo para lo que se puede cancelar: agendada y sin cobrar (el servidor lo vuelve a comprobar).
   const cancellable = movable(booking);
@@ -447,11 +450,11 @@ function Chip({
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           compact ? "items-center py-0" : "py-1",
           cancellable && "pr-7",
-          booking.sold || booking.status === "realizada"
-            ? "border-success-soft bg-success-tint text-success-text"
-            : "border-brand-soft bg-brand-tint text-brand-text hover:border-brand",
+          "hover:brightness-[0.97]",
+          // El ESTADO no pisa la categoría: lo realizado o cobrado se marca con un icono, no con otro color.
           movable(booking) && "cursor-grab"
         )}
+        style={categoryBlockStyle(theme)}
       >
         <span className="min-w-0 flex-1">
           <span className="block truncate font-semibold">
@@ -468,7 +471,11 @@ function Chip({
           )}
         </span>
         {booking.source === "ai" && <Bot className="h-3.5 w-3.5 shrink-0" aria-label="Agendada por el agente" />}
-        {booking.sold && <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-label="Cobrada" />}
+        {booking.sold ? (
+          <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-label="Cobrada" />
+        ) : (
+          booking.status === "realizada" && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-label="Realizada" />
+        )}
         {booking.googleConflict && (
           <CalendarX2 className="h-3.5 w-3.5 shrink-0 text-warning-text" aria-label="Choca con tu Google Calendar" />
         )}
@@ -485,7 +492,7 @@ function Chip({
           aria-label={`Cancelar la cita de ${name}`}
           title="Cancelar cita"
           className={cn(
-            "absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-sm text-brand-text",
+            "absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-sm text-current",
             "opacity-70 transition-opacity hover:bg-danger-tint hover:text-danger-text hover:opacity-100",
             "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             compact && "top-1/2 -translate-y-1/2"

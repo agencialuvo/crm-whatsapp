@@ -1,3 +1,5 @@
+import type { CSSProperties } from "react";
+import { resolveAppointmentTheme } from "@/lib/category-color";
 import type { BookingListItem } from "@/server/agenda/queries";
 
 /** 215 — Cómo se ve y cómo se nombra una cita, igual en las cuatro vistas. */
@@ -81,6 +83,16 @@ export function bookingTone(b: Booking): { box: string; dot: string } {
     return { box: "border-warning-soft bg-warning-tint text-warning-text", dot: "bg-warning" };
   }
   return { box: "border-transparent bg-brand text-brand-fg", dot: "bg-brand" };
+}
+
+/**
+ * Indicador de la CATEGORÍA del servicio de una cita (punto con aro blanco, visible sobre cualquier fondo de
+ * estado). `null` si no es una cita o su servicio no tiene categoría con color: ahí vale solo el color de estado.
+ */
+export function categoryDotStyle(b: Booking): CSSProperties | null {
+  if (b.kind !== "session" || !b.categoryColor) return null;
+  const theme = resolveAppointmentTheme(b);
+  return { backgroundColor: theme.borderAccent, boxShadow: "0 0 0 1.5px #FFFFFF" };
 }
 
 /**

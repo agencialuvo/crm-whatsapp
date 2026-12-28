@@ -22,6 +22,12 @@ const SETTINGS = {
   meetingLink: "https://meet.ejemplo.com/sala",
 };
 
+// Los colores de categoría (0128) se leen con otra consulta que esta BD falsa no modela: aquí no importan.
+vi.mock("@/server/business/category-colors", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/server/business/category-colors")>();
+  return { ...original, categoryColorMap: async () => new Map() };
+});
+
 type Call = { method: string; args: unknown[] };
 const state = vi.hoisted(() => ({
   agendaOn: true,
