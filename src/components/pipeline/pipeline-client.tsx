@@ -558,6 +558,7 @@ function StageColumn({
             lead={lead}
             currency={currency}
             showChannel={showChannel}
+            autoRole={stage.autoRole ?? null}
             onEditAmount={onEditAmount}
             onOpen={onOpen}
           />
@@ -618,12 +619,14 @@ function DraggableLead({
   lead,
   currency,
   showChannel,
+  autoRole,
   onEditAmount,
   onOpen,
 }: {
   lead: BoardLead;
   currency: string;
   showChannel: boolean;
+  autoRole: StageDto["autoRole"];
   onEditAmount: (lead: BoardLead) => void;
   onOpen: (lead: BoardLead) => void;
 }) {
@@ -657,7 +660,7 @@ function DraggableLead({
       aria-label={`Abrir el trato de ${lead.contact.name}`}
       className={cn(isDragging && "opacity-40")}
     >
-      <LeadCard lead={lead} currency={currency} showChannel={showChannel} onEditAmount={onEditAmount} />
+      <LeadCard lead={lead} currency={currency} showChannel={showChannel} autoRole={autoRole} onEditAmount={onEditAmount} />
     </div>
   );
 }
@@ -667,14 +670,19 @@ function LeadCard({
   currency,
   overlay = false,
   showChannel = false,
+  autoRole = null,
   onEditAmount,
 }: {
   lead: BoardLead;
   currency: string;
   overlay?: boolean;
   showChannel?: boolean;
+  /** Etapa donde está la tarjeta: «Interesado» muestra su servicio de interés y «Cliente» lo que compró. */
+  autoRole?: StageDto["autoRole"];
   onEditAmount?: (lead: BoardLead) => void;
 }) {
+  const service =
+    autoRole === "interested" ? lead.interestService : autoRole === "client" ? lead.purchasedService : null;
   return (
     <div
       className={cn(
@@ -708,6 +716,16 @@ function LeadCard({
           </Link>
         )}
       </div>
+      {service && (
+        <p
+          data-testid="lead-service"
+          title={service}
+          className="mt-1.5 truncate rounded bg-brand-tint px-1.5 py-0.5 text-[11px] font-medium text-brand-text"
+        >
+          {autoRole === "client" ? "Compró: " : "Interés: "}
+          {service}
+        </p>
+      )}
       {!overlay && onEditAmount && (
         <button
           // `stopPropagation` en pointerdown: sin esto, tocar el monto empieza

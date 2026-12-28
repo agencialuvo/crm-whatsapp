@@ -283,6 +283,10 @@ export type BoardLeadDto = {
   priority: PriorityValue | null;
   /** La regla automática que movió el lead a su etapa actual (si fue la última), para decirlo en el cajón. */
   lastAutoRule: AutoStageRule | null;
+  /** Servicio u oferta de su cita más reciente: se muestra en la etapa «Interesado». */
+  interestService: string | null;
+  /** Lo que compró en su última venta: se muestra en la etapa «Cliente». */
+  purchasedService: string | null;
 };
 
 /** Totales de una columna, con los filtros aplicados (los calcula el servidor). */

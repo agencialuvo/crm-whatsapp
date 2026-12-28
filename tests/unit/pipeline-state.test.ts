@@ -32,6 +32,8 @@ function lead(over: Partial<BoardLeadDto> & { id?: string } = {}): BoardLeadDto 
     currency: null,
     priority: null,
     lastAutoRule: null,
+    interestService: null,
+    purchasedService: null,
     ...over,
   };
 }

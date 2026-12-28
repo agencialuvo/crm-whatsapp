@@ -38,6 +38,42 @@ const lastAutoRuleOf = sql<AutoStageRule | null>`(
   limit 1
 )`;
 
+/**
+ * «Interesado»: el servicio u oferta de la cita más reciente del contacto (sin contar canceladas, bloqueos ni pruebas).
+ * Es lo que la persona pidió o agendó; null si todavía no eligió ninguno.
+ */
+const interestServiceOf = sql<string | null>`(
+  select coalesce(sv.name, cb.name) from booking b
+  left join service sv on sv.id = b.service_id
+  left join combo cb on cb.id = b.combo_id
+  where b.organization_id = ${schema.lead.organizationId}
+    and b.contact_id = ${schema.lead.contactId}
+    and b.kind = 'session' and b.is_test = false and b.status <> 'cancelada'
+    and (b.service_id is not null or b.combo_id is not null)
+  order by b.scheduled_at desc, b.id desc
+  limit 1
+)`;
+
+/**
+ * «Cliente»: lo que compró en su última venta (todos los ítems del carrito; «Otro» con su detalle). Las ventas
+ * viejas sin ítems caen al servicio u oferta principal de la venta.
+ */
+const purchasedServiceOf = sql<string | null>`(
+  select coalesce(
+    (select string_agg(coalesce(nullif(i.note, ''), sv.name, cb.name), ', ' order by i.position)
+       from service_sale_item i
+       left join service sv on sv.id = i.service_id
+       left join combo cb on cb.id = i.combo_id
+      where i.sale_id = s.id),
+    coalesce((select name from service where id = s.service_id), (select name from combo where id = s.combo_id))
+  )
+  from service_sale s
+  where s.organization_id = ${schema.lead.organizationId}
+    and s.contact_id = ${schema.lead.contactId}
+  order by s.created_at desc, s.id desc
+  limit 1
+)`;
+
 /** Las condiciones de los filtros sobre `lead ⨝ contact`. Misma búsqueda que la Bandeja (nombre, teléfono, mensajes). */
 function condicionesDeFiltros(f: BoardFilters): SQL | undefined {
   const parts: (SQL | undefined)[] = [];
@@ -70,6 +106,8 @@ function seleccionarTarjetas() {
       contact: schema.contact,
       conversationId: conversationOf,
       lastAutoRule: lastAutoRuleOf,
+      interestService: interestServiceOf,
+      purchasedService: purchasedServiceOf,
     })
     .from(schema.lead)
     .innerJoin(schema.contact, eq(schema.lead.contactId, schema.contact.id));
@@ -90,6 +128,8 @@ export function aTarjeta(r: FilaTarjeta): BoardLeadDto {
     currency: r.lead.currency,
     priority: r.lead.priority,
     lastAutoRule: r.lastAutoRule ?? null,
+    interestService: r.interestService ?? null,
+    purchasedService: r.purchasedService ?? null,
   };
 }
 
@@ -220,6 +260,8 @@ export async function boardDelta(
       contact: schema.contact,
       conversationId: conversationOf,
       lastAutoRule: lastAutoRuleOf,
+      interestService: interestServiceOf,
+      purchasedService: purchasedServiceOf,
       matches,
     })
     .from(schema.lead)
