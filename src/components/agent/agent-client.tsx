@@ -7,6 +7,9 @@ import { BrainStatusCard } from "@/components/agent/brain-status-card";
 import { IgnoredNumbersCard } from "@/components/agent/ignored-numbers-card";
 import { PacingCard, type StoredPacing } from "@/components/agent/pacing-card";
 import type { AgentPacing, AgentPacingInput } from "@/lib/agent/pacing";
+import { AGENT_KB_LIMITS, AGENT_PROFILE_LABELS, AGENT_PROFILE_LIMITS, friendlyProfileError, profileOverflows, type AgentProfileTextField } from "@/lib/agent/profile-limits";
+import { CharCounter } from "@/components/agent/char-counter";
+import { LabelWithHelp } from "@/components/agent/help-tip";
 import {
   externalAnswerLabel,
   externalAnswering,
@@ -17,7 +20,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -54,7 +56,7 @@ async function errorDeRespuesta(res: Response | null, porDefecto: string): Promi
   if (res?.ok) return null;
   if (!res) return "No hay conexión con el servidor. Inténtalo de nuevo.";
   const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-  if (data?.error?.message) return data.error.message;
+  if (data?.error?.message) return friendlyProfileError(data.error.message);
   return res.status === 403 ? "No tienes permiso para cambiar esto." : porDefecto;
 }
 
@@ -69,6 +71,8 @@ export function AgentClient({ canConfigure = false }: { canConfigure?: boolean }
   const [kbSize, setKbSize] = useState<KbSize | null>(null);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // Quién pidió el último guardado: el formulario de Comportamiento repite el resultado junto a SU botón y no el de otros.
+  const [saveFromProfile, setSaveFromProfile] = useState(false);
   // «Quién responde»: se refresca solo, porque la última llamada del cerebro
   // externo y su /health cambian sin que nadie toque esta pantalla.
   const [brain, setBrain] = useState<BrainStatusDto | null>(null);
@@ -119,6 +123,7 @@ export function AgentClient({ canConfigure = false }: { canConfigure?: boolean }
   async function saveProfile(patch: Partial<Profile> | AgentPacingInput): Promise<boolean> {
     setSaveError(null);
     setSaved(false);
+    setSaveFromProfile("instructions" in patch);
     const res = await fetch("/api/agent/profile", {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -216,7 +221,7 @@ export function AgentClient({ canConfigure = false }: { canConfigure?: boolean }
       )}
 
       <div className="grid gap-4 p-4 sm:gap-6 sm:p-6 lg:grid-cols-2">
-        <ProfileSection profile={profile} onSave={saveProfile} canEdit={canConfigure} />
+        <ProfileSection profile={profile} onSave={saveProfile} canEdit={canConfigure} saved={saved && saveFromProfile} saveError={saveFromProfile ? saveError : null} />
         <KbSection
           entries={entries}
           kbSize={kbSize}
@@ -241,15 +246,29 @@ function ProfileSection({
   profile,
   onSave,
   canEdit,
+  saved,
+  saveError,
 }: {
   profile: Profile;
   onSave: (patch: Partial<Profile>) => Promise<boolean>;
   /** Mejora 9 — Solo dueño o administrador cambian el comportamiento (el servidor lo exige). */
   canEdit: boolean;
+  /** El resultado del último guardado, para decirlo junto al botón (la cabecera puede quedar fuera de vista). */
+  saved: boolean;
+  saveError: string | null;
 }) {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(profile);
   useEffect(() => setForm(profile), [profile]);
+
+  // Un texto pegado puede pasarse del largo que acepta el servidor: se avisa ANTES de guardar, campo por campo.
+  const overflows = profileOverflows(form);
+  const overOf = (f: AgentProfileTextField) => overflows.find((o) => o.field === f);
+  const nameEmpty = form.name.trim().length === 0;
+  const blocked = overflows.length > 0 || nameEmpty;
+  const counter = (f: AgentProfileTextField, value: string | null) => (
+    <CharCounter length={f === "name" ? (value ?? "").trim().length : (value ?? "").length} max={AGENT_PROFILE_LIMITS[f]} />
+  );
 
   return (
     <Card>
@@ -261,62 +280,88 @@ function ProfileSection({
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="space-y-1.5">
-          <Label htmlFor="agent-name" required>Nombre del agente</Label>
+          <LabelWithHelp htmlFor="agent-name" required help="El nombre con el que el agente se presenta ante tus clientes. Ej.: «Lía» o «Asistente de Barbería Norte».">Nombre del agente</LabelWithHelp>
           <Input
             id="agent-name"
             value={form.name}
+            aria-invalid={overOf("name") || nameEmpty ? true : undefined}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
           />
+          {counter("name", form.name)}
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="agent-tone">Tono</Label>
-          <Input
+          <LabelWithHelp htmlFor="agent-tone" help="La forma de hablar del agente: formal o cercano, si tutea o trata de «usted», si usa emojis. Una frase corta basta.">Tono</LabelWithHelp>
+          <Textarea
             id="agent-tone"
+            rows={3}
             placeholder="p. ej. cercano y directo, con usted"
             value={form.tone ?? ""}
+            aria-invalid={overOf("tone") ? true : undefined}
             onChange={(e) => setForm({ ...form, tone: e.target.value })}
           />
+          {counter("tone", form.tone)}
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="agent-instructions">Instrucciones</Label>
+          <LabelWithHelp htmlFor="agent-instructions" help="Lo que el agente debe hacer y lo que no: cómo atender, qué ofrecer, qué nunca prometer. Escríbelo como si le explicaras el trabajo a un empleado nuevo.">Instrucciones</LabelWithHelp>
           <Textarea
             id="agent-instructions"
             rows={5}
             placeholder="Qué debe y no debe hacer el agente…"
             value={form.instructions ?? ""}
+            aria-invalid={overOf("instructions") ? true : undefined}
             onChange={(e) => setForm({ ...form, instructions: e.target.value })}
           />
+          {counter("instructions", form.instructions)}
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="agent-escalation">Reglas de escalado</Label>
+          <LabelWithHelp htmlFor="agent-escalation" help="Los casos en que el agente debe dejar de responder y pasarte la conversación a una persona: reclamos, pedidos de descuento, temas de salud, etc.">Reglas de escalado</LabelWithHelp>
           <Textarea
             id="agent-escalation"
             rows={3}
             placeholder="Cuándo pasar la conversación a un humano…"
             value={form.escalationRules ?? ""}
+            aria-invalid={overOf("escalationRules") ? true : undefined}
             onChange={(e) => setForm({ ...form, escalationRules: e.target.value })}
           />
+          {counter("escalationRules", form.escalationRules)}
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="agent-greeting">Saludo</Label>
+          <LabelWithHelp htmlFor="agent-greeting" help="El primer mensaje que recibe un cliente nuevo. Ej.: «¡Hola! Soy Lía, ¿en qué puedo ayudarte?».">Saludo</LabelWithHelp>
           <Input
             id="agent-greeting"
             placeholder="Saludo para conversaciones nuevas"
             value={form.greeting ?? ""}
+            aria-invalid={overOf("greeting") ? true : undefined}
             onChange={(e) => setForm({ ...form, greeting: e.target.value })}
           />
+          {counter("greeting", form.greeting)}
         </div>
         {canEdit ? (
-          <Button
-            disabled={saving}
-            onClick={async () => {
-              setSaving(true);
-              await onSave(form);
-              setSaving(false);
-            }}
-          >
-            {saving ? "Guardando…" : "Guardar comportamiento"}
-          </Button>
+          <div className="space-y-2">
+            <Button
+              disabled={saving || blocked}
+              onClick={async () => {
+                setSaving(true);
+                await onSave(form);
+                setSaving(false);
+              }}
+            >
+              {saving ? "Guardando…" : "Guardar comportamiento"}
+            </Button>
+            {blocked && (
+              <p role="alert" className="text-xs text-danger-text">
+                {nameEmpty
+                  ? "El nombre del agente no puede quedar vacío."
+                  : `No se puede guardar todavía: ${overflows.map((o) => `«${AGENT_PROFILE_LABELS[o.field]}»`).join(", ")} ${overflows.length === 1 ? "se pasa" : "se pasan"} del largo permitido.`}
+              </p>
+            )}
+            {!blocked && saveError && (
+              <p role="alert" className="text-xs text-danger-text">
+                No se guardó: {saveError}
+              </p>
+            )}
+            {!blocked && saved && <p role="status" className="text-xs text-primary">Guardado ✓</p>}
+          </div>
         ) : (
           <p className="text-xs text-muted-foreground">
             Solo el dueño o un administrador puede cambiar el comportamiento del agente.
@@ -441,21 +486,29 @@ function KbSection({
         <>
         <div className="space-y-2 rounded-md border p-3">
           <p className="text-sm font-medium">Nueva pregunta / respuesta</p>
+          <LabelWithHelp htmlFor="kb-question" help="Lo que suelen preguntar tus clientes, tal como lo escribirían. Ej.: «¿Hacen envíos a provincia?».">Pregunta</LabelWithHelp>
           <Input
+            id="kb-question"
             placeholder="Pregunta (p. ej. ¿Hacen envíos?)"
             value={question}
+            aria-invalid={question.trim().length > AGENT_KB_LIMITS.question ? true : undefined}
             onChange={(e) => setQuestion(e.target.value)}
           />
+          <CharCounter length={question.trim().length} max={AGENT_KB_LIMITS.question} />
+          <LabelWithHelp htmlFor="kb-answer" help="La respuesta oficial que el agente dará a esa pregunta. Sé claro y completo: precios, plazos, condiciones.">Respuesta</LabelWithHelp>
           <Textarea
+            id="kb-answer"
             placeholder="Respuesta"
             rows={2}
             value={answer}
+            aria-invalid={answer.trim().length > AGENT_KB_LIMITS.answer ? true : undefined}
             onChange={(e) => setAnswer(e.target.value)}
           />
+          <CharCounter length={answer.trim().length} max={AGENT_KB_LIMITS.answer} />
           <Button
             size="sm"
             onClick={() => void addQa()}
-            disabled={busy || !question.trim() || !answer.trim()}
+            disabled={busy || !question.trim() || !answer.trim() || question.trim().length > AGENT_KB_LIMITS.question || answer.trim().length > AGENT_KB_LIMITS.answer}
           >
             <Plus className="h-4 w-4" /> Agregar P/R
           </Button>
@@ -463,13 +516,17 @@ function KbSection({
 
         <div className="space-y-2 rounded-md border p-3">
           <p className="text-sm font-medium">Nuevo bloque de texto libre</p>
+          <LabelWithHelp htmlFor="kb-block" help="Información general que el agente puede consultar sin que haya una pregunta exacta: horarios, dirección, políticas de cambios o cancelación.">Texto libre</LabelWithHelp>
           <Textarea
+            id="kb-block"
             placeholder="Horarios, direcciones, políticas…"
             rows={3}
             value={block}
+            aria-invalid={block.trim().length > AGENT_KB_LIMITS.content ? true : undefined}
             onChange={(e) => setBlock(e.target.value)}
           />
-          <Button size="sm" onClick={() => void addBlock()} disabled={busy || !block.trim()}>
+          <CharCounter length={block.trim().length} max={AGENT_KB_LIMITS.content} />
+          <Button size="sm" onClick={() => void addBlock()} disabled={busy || !block.trim() || block.trim().length > AGENT_KB_LIMITS.content}>
             <Plus className="h-4 w-4" /> Agregar bloque
           </Button>
         </div>

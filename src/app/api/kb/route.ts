@@ -1,3 +1,4 @@
+import { AGENT_KB_LIMITS } from "@/lib/agent/profile-limits";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
 import { apiError, parseBody, withAuth } from "@/lib/api";
@@ -23,12 +24,12 @@ const createSchema = z
   .discriminatedUnion("kind", [
     z.object({
       kind: z.literal("qa"),
-      question: z.string().trim().min(1).max(500),
-      answer: z.string().trim().min(1).max(4000),
+      question: z.string().trim().min(1).max(AGENT_KB_LIMITS.question),
+      answer: z.string().trim().min(1).max(AGENT_KB_LIMITS.answer),
     }),
     z.object({
       kind: z.literal("block"),
-      content: z.string().trim().min(1).max(8000),
+      content: z.string().trim().min(1).max(AGENT_KB_LIMITS.content),
     }),
   ]);
 

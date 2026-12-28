@@ -5,6 +5,7 @@ import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
 import { estadoIaDe, mensajeDeEstado } from "@/lib/ai/provider";
 import { agentPacingSchema } from "@/lib/agent/pacing";
+import { AGENT_PROFILE_LIMITS as LIMITS } from "@/lib/agent/profile-limits";
 import { getAgentPacingSettings, updateAgentProfile } from "@/server/ai/agent-profile";
 
 export const dynamic = "force-dynamic";
@@ -46,11 +47,11 @@ export const GET = withAuth(async (session) => {
 const putSchema = z
   .object({
     enabled: z.boolean().optional(),
-    name: z.string().trim().min(1).max(60).optional(),
-    tone: z.string().max(500).nullable().optional(),
-    instructions: z.string().max(8000).nullable().optional(),
-    escalationRules: z.string().max(4000).nullable().optional(),
-    greeting: z.string().max(1000).nullable().optional(),
+    name: z.string().trim().min(1).max(LIMITS.name).optional(),
+    tone: z.string().max(LIMITS.tone).nullable().optional(),
+    instructions: z.string().max(LIMITS.instructions).nullable().optional(),
+    escalationRules: z.string().max(LIMITS.escalationRules).nullable().optional(),
+    greeting: z.string().max(LIMITS.greeting).nullable().optional(),
   })
   .merge(agentPacingSchema);
 

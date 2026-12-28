@@ -14,8 +14,9 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { CharCounter } from "@/components/agent/char-counter";
+import { LabelWithHelp } from "@/components/agent/help-tip";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { SearchInput } from "@/components/ui/search-input";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -219,7 +220,7 @@ export function IgnoredNumbersCard({ canConfigure }: { canConfigure: boolean }) 
             <div className="space-y-3 rounded-md border p-3">
               <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
                 <div className="space-y-1.5">
-                  <Label htmlFor="ignored-number">Número con código de país</Label>
+                  <LabelWithHelp htmlFor="ignored-number" help="El WhatsApp de una persona a la que el agente no debe responder (familia, proveedores, tu propio equipo). Con código de país, ej. +51 987 654 321.">Número con código de país</LabelWithHelp>
                   <Input
                     id="ignored-number"
                     inputMode="tel"
@@ -235,9 +236,10 @@ export function IgnoredNumbersCard({ canConfigure }: { canConfigure: boolean }) 
                       if (e.key === "Enter") void add();
                     }}
                   />
+                  <CharCounter length={number.length} max={40} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="ignored-label">Nota (opcional)</Label>
+                  <LabelWithHelp htmlFor="ignored-label" help="Un recordatorio para ti de quién es el número. Solo lo ves tú; el agente y el cliente no.">Nota (opcional)</LabelWithHelp>
                   <Input
                     id="ignored-label"
                     placeholder="p. ej. Mamá"
@@ -248,8 +250,10 @@ export function IgnoredNumbersCard({ canConfigure }: { canConfigure: boolean }) 
                       if (e.key === "Enter") void add();
                     }}
                   />
+                  <CharCounter length={label.length} max={IGNORED_LABEL_MAX} />
                 </div>
-                <Button onClick={() => void add()} disabled={busy || atLimit || !parsed?.ok}>
+                {/* El margen inferior compensa la línea del contador, para que el botón siga alineado con los campos. */}
+                <Button className="sm:mb-[1.4rem]" onClick={() => void add()} disabled={busy || atLimit || !parsed?.ok}>
                   <Plus className="h-4 w-4" /> Agregar
                 </Button>
               </div>
@@ -286,7 +290,7 @@ export function IgnoredNumbersCard({ canConfigure }: { canConfigure: boolean }) 
 
               {bulkOpen && (
                 <div className="space-y-2">
-                  <Label htmlFor="ignored-bulk">Un número por línea (la nota va después de una coma)</Label>
+                  <LabelWithHelp htmlFor="ignored-bulk" help="Para agregar muchos de una vez: escribe un número por línea y, si quieres, una coma y su nota. Ej.: +51 987 654 321, Mamá.">Un número por línea (la nota va después de una coma)</LabelWithHelp>
                   <Textarea
                     id="ignored-bulk"
                     rows={6}
