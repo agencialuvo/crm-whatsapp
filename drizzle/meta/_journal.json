@@ -925,6 +925,13 @@
       "when": 1798564313011,
       "tag": "0131_segment_campaign_cooldown",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1798565859186,
+      "tag": "0132_template_buttons_campaign_response",
+      "breakpoints": true
     }
   ]
 }

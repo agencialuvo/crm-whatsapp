@@ -5,6 +5,7 @@ import {
   templatesGoneFromMeta,
   validateBodyVariables,
 } from "@/lib/templates";
+import { botonesDeComponentes, botonesPlantillaSchema, componentesDeBotones, type BotonPlantilla } from "@/lib/segments/botones";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { graphRequest, MetaApiError, normalizeRecipient } from "@/lib/meta/client";
@@ -67,7 +68,14 @@ export function serializeTemplate(t: TemplateRow) {
     body: t.body,
     status: t.status,
     rejectionReason: t.rejectionReason,
+    buttons: botonesDeLaPlantilla(t.buttons),
   };
+}
+
+/** Los botones de respuesta rápida guardados en la plantilla (o [] si no tiene o la fila trae algo raro). */
+export function botonesDeLaPlantilla(raw: unknown): BotonPlantilla[] {
+  const r = botonesPlantillaSchema.safeParse(raw);
+  return r.success ? r.data : [];
 }
 
 /** Crea la plantilla y la manda a aprobación de Meta (FR-050). */
@@ -80,10 +88,19 @@ export async function createTemplate(
     body: string;
     /** Un ejemplo por variable, en orden; es lo que ve quien revisa en Meta. */
     examples?: string[];
+    /** Botones de respuesta rápida (hasta 3, ≤ 25 caracteres): p. ej. «Sí, agendar» y «No por ahora». */
+    buttons?: BotonPlantilla[];
   }
 ): Promise<TemplateRow> {
   const variableError = validateBodyVariables(input.body);
   if (variableError) throw new TemplateError("invalid", variableError);
+  const botones = botonesPlantillaSchema.safeParse(input.buttons ?? []);
+  if (!botones.success || botones.data.length > 3) {
+    throw new TemplateError("invalid", "Los botones de respuesta rápida son hasta 3, de máximo 25 caracteres cada uno");
+  }
+  if (new Set(botones.data.map((b) => b.text.toLowerCase())).size !== botones.data.length) {
+    throw new TemplateError("invalid", "Hay dos botones con el mismo texto");
+  }
 
   const creds = await getCredentialsByOrg(organizationId);
   if (!creds) {
@@ -126,6 +143,9 @@ export async function createTemplate(
                 ? { example: { body_text: [examples] } }
                 : {}),
             },
+            ...(botones.data.length > 0
+              ? [{ type: "BUTTONS", buttons: botones.data.map((b) => ({ type: "QUICK_REPLY", text: b.text })) }]
+              : []),
           ],
         },
       }
@@ -157,6 +177,7 @@ export async function createTemplate(
       body: input.body,
       status: "pending",
       waTemplateId,
+      buttons: botones.data.length > 0 ? botones.data : null,
     })
     .onConflictDoUpdate({
       target: [
@@ -170,6 +191,7 @@ export async function createTemplate(
         status: "pending",
         rejectionReason: null,
         waTemplateId,
+        buttons: botones.data.length > 0 ? botones.data : null,
         updatedAt: new Date(),
       },
     })
@@ -342,6 +364,7 @@ export async function editTemplate(
     );
   }
 
+  const botonesActuales = botonesDeLaPlantilla(row.buttons);
   const examples = Array.from(
     { length: variableCount },
     (_, i) => input.examples?.[i]?.trim() || `ejemplo ${i + 1}`
@@ -358,6 +381,10 @@ export async function editTemplate(
             text: input.body,
             ...(variableCount > 0 ? { example: { body_text: [examples] } } : {}),
           },
+          // Meta reemplaza los componentes: sin esto, editar el texto borraría los botones ya aprobados.
+          ...(botonesActuales.length > 0
+            ? [{ type: "BUTTONS", buttons: botonesActuales.map((b) => ({ type: "QUICK_REPLY", text: b.text })) }]
+            : []),
         ],
       },
     });
@@ -410,7 +437,7 @@ type RemoteTemplate = {
   status?: string;
   category?: string;
   rejected_reason?: string;
-  components?: { type?: string; text?: string }[];
+  components?: { type?: string; text?: string; buttons?: unknown }[];
 };
 
 /** Tope de páginas por sincronización (100 por página): si se alcanza, la lista NO está completa. */
@@ -499,6 +526,10 @@ export async function syncTemplates(
     const category = remote.category ?? match.category;
     const remoteBody = remote.components?.find((c) => (c.type ?? "").toUpperCase() === "BODY")?.text;
     const body = remoteBody ?? match.body;
+    // Los botones de respuesta rápida que Meta aprobó: sin ellos (o sin la lista de componentes) se conserva lo guardado.
+    const remoteButtons = remote.components ? botonesDeComponentes(remote.components) : botonesDeLaPlantilla(match.buttons);
+    const buttons = remoteButtons.length > 0 ? remoteButtons : null;
+    const buttonsIguales = JSON.stringify(botonesDeLaPlantilla(match.buttons)) === JSON.stringify(remoteButtons);
     // Sin `rejected_reason` en el listado se conserva el que trajo el webhook.
     const rejectionReason =
       status === "rejected" ? (remote.rejected_reason || match.rejectionReason || null) : null;
@@ -506,6 +537,7 @@ export async function syncTemplates(
       match.status === status &&
       match.category === category &&
       match.body === body &&
+      buttonsIguales &&
       match.rejectionReason === rejectionReason
     ) {
       continue;
@@ -516,6 +548,7 @@ export async function syncTemplates(
         status,
         category,
         body,
+        buttons,
         rejectionReason,
         waTemplateId: match.waTemplateId ?? remote.id ?? null,
         updatedAt: new Date(),
@@ -606,6 +639,7 @@ export async function sendTemplate(input: {
   // Meta exige EXACTAMENTE un parámetro por variable del cuerpo: si sobran o
   // falta alguno responde 132000 (plantilla y parámetros no coinciden).
   const variableCount = countVariables(template.body);
+  const botones = botonesDeLaPlantilla(template.buttons);
   const values = (input.variables ?? [])
     .slice(0, variableCount)
     .map((v) => v.trim());
@@ -693,13 +727,14 @@ export async function sendTemplate(input: {
         template: {
           name: template.name,
           language: { code: template.language },
-          ...(variableCount > 0
+          ...(variableCount > 0 || botones.length > 0
             ? {
                 components: [
-                  {
-                    type: "body",
-                    parameters: values.map((text) => ({ type: "text", text })),
-                  },
+                  ...(variableCount > 0
+                    ? [{ type: "body", parameters: values.map((text) => ({ type: "text", text })) }]
+                    : []),
+                  // Botones de respuesta rápida: cada uno lleva su `payload`, que vuelve en el webhook al tocarlo.
+                  ...componentesDeBotones(botones),
                 ],
               }
             : {}),

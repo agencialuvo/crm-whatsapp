@@ -1,6 +1,7 @@
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { REPLY_INTENTS, waitReplyConfigSchema, type EdgeHandle, type ReplyIntent } from "@/lib/automation";
+import { BOTON_ID } from "@/lib/segments/botones";
 import { confirmBooking } from "@/server/agenda/service";
 import { automationsEnabled } from "@/server/automation/flag";
 import { classifyReplyIntent, type IntentResult } from "@/server/automation/intent";
@@ -42,6 +43,9 @@ export type ReplyEvent = {
  */
 export function intentFromButtonId(buttonId: string | null | undefined): ReplyIntent | null {
   const id = typeof buttonId === "string" ? buttonId.trim().toLowerCase() : "";
+  // Los botones de la plantilla de seguimiento («Sí, agendar» / «No por ahora») reanudan un `wait_reply` por su asa.
+  if (id === BOTON_ID.si) return "confirmed";
+  if (id === BOTON_ID.no) return "declined";
   return (REPLY_INTENTS as readonly string[]).includes(id) ? (id as ReplyIntent) : null;
 }
 

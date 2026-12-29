@@ -17,6 +17,7 @@ import {
   type EstadoCampana,
   type EstadoDestinatario,
 } from "@/lib/segments/campana";
+import { porcentaje, RESPUESTA_TEXTO, type EmbudoCampanaDto } from "@/lib/segments/botones";
 
 const nf = new Intl.NumberFormat("es-PE");
 /** El avance va de 0 a 100 (no es un campo de porcentaje que se teclee). */
@@ -52,6 +53,60 @@ function Contador({ titulo, valor, tono }: { titulo: string; valor: number; tono
   );
 }
 
+/** Resultados de la campaña, plegables para no recargar la pantalla: envío, respuesta por botón y conversión. */
+function Resultados({ e }: { e: EmbudoCampanaDto }) {
+  const fila = (titulo: string, valor: number, base?: number) => (
+    <div className="flex items-baseline justify-between gap-3 text-sm">
+      <span className="text-text-2">{titulo}</span>
+      <span className="font-semibold">
+        {nf.format(valor)}
+        {base !== undefined && base > 0 ? <span className="ml-1 text-xs font-normal text-text-3">({porcentaje(valor, base)} %)</span> : null}
+      </span>
+    </div>
+  );
+  const respondieron = e.respuestas.si + e.respuestas.no;
+  return (
+    <details className="rounded-lg border bg-card px-3 py-2" open data-testid="campana-resultados">
+      <summary className="cursor-pointer text-sm font-semibold">Resultados</summary>
+      <div className="mt-2 grid gap-4 sm:grid-cols-3">
+        <div className="space-y-1">
+          <p className="text-xs font-bold uppercase tracking-wide text-text-3">Envío</p>
+          {fila("Se les escribió", e.enviados)}
+          {fila("Entregados", e.entregados, e.enviados)}
+          {fila("Leídos", e.leidos, e.enviados)}
+          {fila("Fallaron", e.fallidos)}
+        </div>
+        <div className="space-y-1">
+          <p className="text-xs font-bold uppercase tracking-wide text-text-3">Respuesta</p>
+          {fila(`«${RESPUESTA_TEXTO.si}»`, e.respuestas.si, e.enviados)}
+          {fila(`«${RESPUESTA_TEXTO.no}»`, e.respuestas.no, e.enviados)}
+          {fila("Sin respuesta", e.respuestas.sinRespuesta, e.enviados)}
+          {respondieron === 0 && e.enviados > 0 && <p className="text-xs text-text-3">Los botones se miden si la plantilla los trae.</p>}
+        </div>
+        <div className="space-y-1">
+          <p className="text-xs font-bold uppercase tracking-wide text-text-3">Después del envío</p>
+          {fila("Agendaron una cita", e.conversion.agendaron, e.enviados)}
+          {fila("Pagaron en Caja", e.conversion.pagaron, e.enviados)}
+          {e.respuestas.si > 0 && fila(`Agendaron tras «${RESPUESTA_TEXTO.si}»`, e.conversion.agendaronTrasSi, e.respuestas.si)}
+        </div>
+      </div>
+      {e.omitidos.length > 0 && (
+        <div className="mt-3 border-t pt-2">
+          <p className="text-xs font-bold uppercase tracking-wide text-text-3">No se les escribió</p>
+          <ul className="mt-1 grid gap-x-6 sm:grid-cols-2">
+            {e.omitidos.map((o) => (
+              <li key={o.motivo} className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="text-text-2">{o.texto}</span>
+                <span className="font-semibold">{nf.format(o.cantidad)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </details>
+  );
+}
+
 const ACCION_TEXTO: Record<AccionCampana, { boton: string; confirmar: (c: CampanaDto) => string | null }> = {
   lanzar: {
     boton: "Lanzar campaña",
@@ -84,6 +139,7 @@ function accionesDe(e: EstadoCampana): AccionCampana[] {
 function Detalle({ id, onCambio }: { id: string; onCambio: () => void }) {
   const [c, setC] = useState<CampanaDto | null>(null);
   const [lista, setLista] = useState<DestinatariosPaginaDto | null>(null);
+  const [embudo, setEmbudo] = useState<EmbudoCampanaDto | null>(null);
   const [estado, setEstado] = useState<EstadoDestinatario | "todos">("todos");
   const [pagina, setPagina] = useState(1);
   const [error, setError] = useState<string | null>(null);
@@ -93,12 +149,15 @@ function Detalle({ id, onCambio }: { id: string; onCambio: () => void }) {
   const cargar = useCallback(async () => {
     const mia = ++seq.current;
     try {
-      const [camp, dest] = await Promise.all([
+      const [camp, dest, emb] = await Promise.all([
         apiFetch<{ campana: CampanaDto }>(`/api/segmentos/campanas/${id}`),
         apiFetch<DestinatariosPaginaDto>(`/api/segmentos/campanas/${id}/destinatarios?estado=${estado}&pagina=${pagina}&porPagina=25`),
+        // El embudo es un extra: si falla, el resto de la pantalla sigue.
+        apiFetch<{ embudo: EmbudoCampanaDto }>(`/api/segmentos/campanas/${id}/embudo`).catch(() => null),
       ]);
       if (mia !== seq.current) return;
       setC(camp.campana);
+      setEmbudo(emb?.embudo ?? null);
       setLista(dest);
       setError(null);
     } catch (err) {
@@ -206,6 +265,8 @@ function Detalle({ id, onCambio }: { id: string; onCambio: () => void }) {
           <div className="h-full bg-success-text" style={{ width: `${Math.min(100, avance)}%` }} />
         </div>
       )}
+
+      {embudo && embudo.enviados + embudo.fallidos + embudo.encolados > 0 && <Resultados e={embudo} />}
 
       <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Qué destinatarios ver">
         {(["todos", ...ESTADOS_DESTINATARIO] as const).map((e) => (

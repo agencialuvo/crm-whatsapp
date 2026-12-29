@@ -5,6 +5,7 @@ import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { scoped } from "@/lib/db/tenant";
 import { evaluarAlcance, type ContactoAlcance } from "@/lib/segments/alcance";
+import { SILENCIO_TRAS_NO_DIAS } from "@/lib/segments/botones";
 import {
   contadoresVacios,
   debePausarPorFallos,
@@ -634,6 +635,8 @@ type Hechos = {
   yaAgendo?: boolean;
   /** Pagó en Caja o tiene una cita realizada. */
   esCliente?: boolean;
+  /** Tocó «No por ahora» en una campaña de los últimos días: no se le insiste en este ciclo. */
+  dijoNoReciente?: boolean;
 };
 
 async function leerHechos(
@@ -646,6 +649,7 @@ async function leerHechos(
   const c = schema.contact;
   const cv = schema.conversation;
   const desde = new Date(ahora.getTime() - enfriamientoDias * 86_400_000);
+  const silencio = new Date(ahora.getTime() - SILENCIO_TRAS_NO_DIAS * 86_400_000);
   const filas = await getDb()
     .select({
       contactId: c.id,
@@ -663,6 +667,7 @@ async function leerHechos(
       // Con 0 días no hay enfriamiento: nunca coincide.
       campanaReciente: sql<boolean>`${enfriamientoDias > 0 ? sql`true` : sql`false`} and exists (select 1 from segment_campaign_recipient r2 where r2.organization_id = ${org} and r2.contact_id = "contact"."id" and r2.campaign_id <> ${campaignId} and r2.status in ('enviado','convertido','encolado') and coalesce(r2.resolved_at, r2.queued_at) > ${desde.toISOString()}::timestamp)`,
       // Lo que pudo pasar entre que se creó la campaña y sale este lote: agendó o pagó.
+      dijoNoReciente: sql<boolean>`exists (select 1 from segment_campaign_recipient r3 where r3.organization_id = ${org} and r3.contact_id = "contact"."id" and r3.response = 'no' and r3.responded_at > ${silencio.toISOString()}::timestamp)`,
       yaAgendo: sql<boolean>`${yaAgendoSql(org)}`,
       esCliente: sql<boolean>`${esClienteSql(org)}`,
     })
@@ -672,7 +677,7 @@ async function leerHechos(
   return new Map(
     filas.map((f) => [
       f.contactId,
-      { ...f, channel: f.channel as "whatsapp", campanaReciente: !!f.campanaReciente, tienePrueba: !!f.tienePrueba, yaAgendo: !!f.yaAgendo, esCliente: !!f.esCliente },
+      { ...f, channel: f.channel as "whatsapp", campanaReciente: !!f.campanaReciente, tienePrueba: !!f.tienePrueba, yaAgendo: !!f.yaAgendo, esCliente: !!f.esCliente, dijoNoReciente: !!f.dijoNoReciente },
     ])
   );
 }
@@ -718,6 +723,7 @@ export function decidirEnvio(
   // El segmento en caliente: la foto de la audiencia pudo envejecer (agendó, pagó o volvió a escribir).
   const incumplido = filtroIncumplido(h, ctx.guardas ?? SIN_GUARDAS, ctx.ahora);
   if (incumplido) return { ok: false, motivo: incumplido };
+  if (h.dijoNoReciente) return { ok: false, motivo: "declined_recently" };
   if (h.campanaReciente) return { ok: false, motivo: "recent_campaign" };
   if (a.via === "abre_chat" && !ctx.flujoAbreChat) return { ok: false, motivo: "needs_template" };
   return { ok: true, via: a.via };

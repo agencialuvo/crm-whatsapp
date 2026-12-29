@@ -2279,6 +2279,8 @@ export const template = pgTable(
       .default("draft"),
     rejectionReason: text("rejection_reason"),
     waTemplateId: text("wa_template_id"),
+    /** Botones de respuesta rápida que Meta aprobó con la plantilla (`[{ text }]`, en orden). NULL = sin botones. */
+    buttons: jsonb("buttons"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -3258,6 +3260,9 @@ export const segmentCampaignRecipient = pgTable(
     queuedAt: timestamp("queued_at"),
     resolvedAt: timestamp("resolved_at"),
     convertedAt: timestamp("converted_at"),
+    /** Lo que tocó en la plantilla con botones: `si` («Sí, agendar») o `no` («No por ahora»). NULL = no respondió. */
+    response: text("response", { enum: ["si", "no"] }),
+    respondedAt: timestamp("responded_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [

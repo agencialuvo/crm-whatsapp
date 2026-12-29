@@ -122,6 +122,8 @@ export type TemplateDto = {
   body: string;
   status: "draft" | "pending" | "approved" | "rejected";
   rejectionReason: string | null;
+  /** Botones de respuesta rápida aprobados con la plantilla (en orden). */
+  buttons?: { text: string }[];
 };
 
 export type StageDto = {

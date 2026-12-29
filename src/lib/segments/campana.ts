@@ -218,7 +218,8 @@ export type MotivoOmision =
   | "no_longer_reachable"
   | "already_booked"
   | "already_client"
-  | "wrote_again";
+  | "wrote_again"
+  | "declined_recently";
 
 export const MOTIVO_OMISION_TEXTO: Record<MotivoOmision, string> = {
   ignored: "Su número está en tu lista de ignorados",
@@ -241,6 +242,7 @@ export const MOTIVO_OMISION_TEXTO: Record<MotivoOmision, string> = {
   already_booked: "Ya agendó una cita",
   already_client: "Ya es cliente",
   wrote_again: "Volvió a escribir hace poco",
+  declined_recently: "Respondió «No por ahora» hace poco",
 };
 
 export const motivoOmisionTexto = (codigo: string | null): string =>

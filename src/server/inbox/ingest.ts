@@ -28,6 +28,7 @@ import { avanzarPorRespuesta } from "@/server/leads/auto-stage";
 import { maybeRunAgentTurn } from "@/server/ai/trigger";
 import { onInboundOptOut } from "@/server/automation/opt-out";
 import { onInboundReply } from "@/server/automation/reply";
+import { onInboundCampaignReply } from "@/server/segments/respuestas";
 
 /** Tipos de contenido soportados; el resto se ignora sin error. */
 const SUPPORTED_TYPES = new Set([
@@ -708,6 +709,13 @@ async function persistInboundMessage(input: EntranteInput): Promise<SeguimientoE
           messageId: message.id,
           buttonId: input.buttonId ?? null,
         }),
+    },
+    {
+      // Segmentos: el botón «Sí, agendar» / «No por ahora» de una plantilla de seguimiento se anota en la campaña.
+      etiqueta: "respuesta a una campaña de segmento",
+      mensajeId: message.id,
+      ejecutar: () =>
+        onInboundCampaignReply({ organizationId, contactId, text: input.text, buttonId: input.buttonId ?? null }),
     },
     {
       etiqueta: "turno del agente",

@@ -290,6 +290,15 @@ export function TemplatesClient({ canDelete = false }: { canDelete?: boolean }) 
                   </div>
                 </div>
                 <p className="mt-3 whitespace-pre-wrap text-sm">{t.body}</p>
+                {t.buttons && t.buttons.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {t.buttons.map((b) => (
+                      <span key={b.text} className="rounded-full border px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                        {b.text}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <p
                   className={cn(
                     "mt-3 text-xs",
@@ -440,6 +449,8 @@ function CreateForm({
   // Meta no deja cambiar la categoría de una plantilla aprobada.
   const categoryLocked = editing?.status === "approved";
   const [examples, setExamples] = useState<string[]>([]);
+  // Botones de respuesta rápida (solo al crear: Meta no deja cambiarlos en una plantilla ya creada).
+  const [buttons, setButtons] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -485,6 +496,7 @@ function CreateForm({
         category,
         body,
         examples: examples.slice(0, variableCount),
+        ...(!editing && buttons.some((b) => b.trim()) ? { buttons: buttons.filter((b) => b.trim()).map((text) => ({ text: text.trim() })) } : {}),
       }),
     }).catch(() => null);
     setSaving(false);
@@ -650,6 +662,40 @@ function CreateForm({
                   />
                 </div>
               ))}
+            </div>
+          </div>
+        )}
+
+        {!editing && (
+          <div className="space-y-2" data-testid="tpl-botones">
+            <p className="text-sm font-medium">Botones de respuesta rápida (opcional)</p>
+            <p className="text-xs text-muted-foreground">
+              Hasta 3, de máximo 25 caracteres. Para un seguimiento puedes usar «Sí, agendar» y «No por ahora»: así sabes quién quiere agendar sin que tenga que escribir.
+            </p>
+            {buttons.map((b, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <Input
+                  aria-label={`Botón ${i + 1}`}
+                  value={b}
+                  maxLength={25}
+                  onChange={(e) => setButtons(buttons.map((x, j) => (j === i ? e.target.value : x)))}
+                />
+                <Button type="button" variant="outline" size="sm" onClick={() => setButtons(buttons.filter((_, j) => j !== i))}>
+                  Quitar
+                </Button>
+              </div>
+            ))}
+            <div className="flex flex-wrap gap-2">
+              {buttons.length < 3 && (
+                <Button type="button" variant="outline" size="sm" onClick={() => setButtons([...buttons, ""])}>
+                  Agregar botón
+                </Button>
+              )}
+              {buttons.length === 0 && (
+                <Button type="button" variant="outline" size="sm" onClick={() => setButtons(["Sí, agendar", "No por ahora"])}>
+                  Usar «Sí, agendar» y «No por ahora»
+                </Button>
+              )}
             </div>
           </div>
         )}
