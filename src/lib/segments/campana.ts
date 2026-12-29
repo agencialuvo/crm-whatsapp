@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { filtrosSchema, type MotivoExclusion } from "@/lib/segments/filtros";
+import { filtrosSchema, type Filtros, type MotivoExclusion } from "@/lib/segments/filtros";
 
 /**
  * Segmentos (Paso 3) — reglas PURAS de las campañas a un segmento: estados, transiciones, ritmo, consentimiento y cómo
@@ -58,10 +58,12 @@ export const LIMITES_CAMPANA = {
   lote: { min: 1, max: 50, defecto: 10 },
   intervaloSegundos: { min: 60, max: 4 * 3600, defecto: 300 },
   nombre: { min: 1, max: 80 },
+  /** Enfriamiento entre campañas, en días. 0 = sin enfriamiento (no se recomienda: cuida la salud del número). */
+  enfriamientoDias: { min: 0, max: 90, defecto: 7 },
 } as const;
 
-/** Días en que un contacto que ya recibió otra campaña no recibe esta (evita saturar a la misma persona). */
-export const ENFRIAMIENTO_DIAS = 7;
+/** Días por defecto en que un contacto que ya recibió otra campaña no recibe esta (evita saturar a la misma persona). */
+export const ENFRIAMIENTO_DIAS = LIMITES_CAMPANA.enfriamientoDias.defecto;
 /** Días tras el envío en que agendar o comprar cuenta como que la campaña funcionó. */
 export const VENTANA_CONVERSION_DIAS = 30;
 /** Intentos de encolar a un destinatario antes de darlo por fallido. */
@@ -90,6 +92,13 @@ export const crearCampanaSchema = z
       .min(LIMITES_CAMPANA.intervaloSegundos.min)
       .max(LIMITES_CAMPANA.intervaloSegundos.max)
       .default(LIMITES_CAMPANA.intervaloSegundos.defecto),
+    /** Días sin escribirle a quien ya recibió otra campaña (la última en cola, enviada o convertida). */
+    enfriamientoDias: z
+      .number()
+      .int()
+      .min(LIMITES_CAMPANA.enfriamientoDias.min)
+      .max(LIMITES_CAMPANA.enfriamientoDias.max)
+      .default(LIMITES_CAMPANA.enfriamientoDias.defecto),
     /** Instante (ISO) en que debe empezar; sin él, al lanzarla. */
     programadaPara: z.string().datetime().nullish(),
   })
@@ -206,7 +215,10 @@ export type MotivoOmision =
   | "flow_inactive"
   | "campaign_cancelled"
   | "run_cancelled"
-  | "no_longer_reachable";
+  | "no_longer_reachable"
+  | "already_booked"
+  | "already_client"
+  | "wrote_again";
 
 export const MOTIVO_OMISION_TEXTO: Record<MotivoOmision, string> = {
   ignored: "Su número está en tu lista de ignorados",
@@ -217,7 +229,7 @@ export const MOTIVO_OMISION_TEXTO: Record<MotivoOmision, string> = {
   outside_window: "Hace más de 24 h que no escribe",
   duplicate: "Repetido (misma persona)",
   over_limit: "Quedó fuera por el tope de la campaña",
-  recent_campaign: `Ya recibió otra campaña en los últimos ${ENFRIAMIENTO_DIAS} días`,
+  recent_campaign: "Ya recibió otra campaña hace pocos días",
   needs_template: "Sin chat solo se le puede abrir con una plantilla aprobada",
   meta_marketing_limit: "Meta no entregó el mensaje: limita los mensajes de marketing a esta persona (131049)",
   rate_limit: "Ya recibió muchos mensajes automáticos hoy",
@@ -226,6 +238,9 @@ export const MOTIVO_OMISION_TEXTO: Record<MotivoOmision, string> = {
   campaign_cancelled: "La campaña se canceló antes de enviarle",
   run_cancelled: "El envío se canceló",
   no_longer_reachable: "Dejó de poder recibir mensajes antes del envío",
+  already_booked: "Ya agendó una cita",
+  already_client: "Ya es cliente",
+  wrote_again: "Volvió a escribir hace poco",
 };
 
 export const motivoOmisionTexto = (codigo: string | null): string =>
@@ -259,6 +274,40 @@ export function resultadoDeEnvio(tarea: {
       return { estado: "omitido", motivo: "run_cancelled", detalle: error.slice(0, 300) || null };
     }
   }
+}
+
+/* ─── Filtros que se vuelven a mirar AL ENVIAR ─── */
+
+/**
+ * De los filtros guardados en la campaña, los que pueden dejar de cumplirse entre que se creó y sale el lote:
+ * agendó, pagó o volvió a escribir. Lo que NO puede cambiar (el anuncio de origen, el servicio realizado) no se vuelve
+ * a mirar. Pura.
+ */
+export type GuardasEnvio = {
+  /** «No agendó»: ninguna cita agendada, realizada, no-show ni pendiente de pago (solo vale sin citas o canceladas). */
+  sinCita: boolean;
+  /** «Aún no es cliente»: ninguna venta en Caja ni cita realizada. */
+  sinVenta: boolean;
+  /** «Escribió hace N días o más»: si escribió de nuevo dentro de ese plazo, la conversación ya está abierta. */
+  minimoDias: number;
+};
+
+export const SIN_GUARDAS: GuardasEnvio = { sinCita: false, sinVenta: false, minimoDias: 0 };
+
+export function guardasDeFiltros(f: Pick<Filtros, "cliente" | "agenda" | "consultaHaceDias">): GuardasEnvio {
+  return { sinCita: f.agenda === "no_agendo", sinVenta: f.cliente === "no", minimoDias: f.consultaHaceDias };
+}
+
+/** El primer filtro que ya no se cumple, o `null` si la persona sigue encajando. Pura sobre lo leído. */
+export function filtroIncumplido(
+  h: { yaAgendo?: boolean; esCliente?: boolean; ultimoEntrante: Date | null },
+  g: GuardasEnvio,
+  ahora: Date
+): "already_client" | "already_booked" | "wrote_again" | null {
+  if (g.sinVenta && h.esCliente) return "already_client";
+  if (g.sinCita && h.yaAgendo) return "already_booked";
+  if (g.minimoDias > 0 && h.ultimoEntrante && h.ultimoEntrante.getTime() > ahora.getTime() - g.minimoDias * 86_400_000) return "wrote_again";
+  return null;
 }
 
 /* ─── DTOs ─── */
@@ -298,6 +347,8 @@ export type CampanaDto = {
   maxDestinatarios: number;
   loteTamano: number;
   intervaloSegundos: number;
+  /** Días sin escribirle a quien ya recibió otra campaña. */
+  enfriamientoDias: number;
   programadaPara: string | null;
   proximoLoteEn: string | null;
   lanzadaEn: string | null;

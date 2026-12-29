@@ -5,11 +5,13 @@ import {
   debePausarPorFallos,
   duracionEstimadaMin,
   exigeConsentimiento,
+  guardasDeFiltros,
   loteVencido,
   motivoOmisionTexto,
   resultadoDeEnvio,
   siguienteEstado,
   siguienteLote,
+  SIN_GUARDAS,
 } from "@/lib/segments/campana";
 import { evaluarAlcance, type ContactoAlcance } from "@/lib/segments/alcance";
 import { decidirEnvio } from "@/server/segments/campanas";
@@ -182,5 +184,62 @@ describe("decidirEnvio: se vuelve a mirar AL ENVIAR", () => {
   });
   it("un contacto que solo existe en el Laboratorio jamás recibe nada", () => {
     expect(decidirEnvio({ ...base, convId: null, tienePrueba: true }, c)).toEqual({ ok: false, motivo: "test_only" });
+  });
+});
+
+describe("filtros que se vuelven a mirar al enviar (agendó, pagó, escribió de nuevo)", () => {
+  const base = {
+    contactId: "1",
+    channel: "whatsapp" as const,
+    waIdentity: "51980000001",
+    phone: "51980000001",
+    waUserId: null,
+    createdAt: hace(1000),
+    optedOutAt: null,
+    consentAt: null,
+    convId: "cv_1",
+    ultimoEntrante: hace(72),
+    tienePrueba: false,
+    campanaReciente: false,
+  };
+  const c = { ignoradas: new Set<string>(), bajas: new Set<string>(), ahora, modo: "plantilla" as const, exigirConsentimiento: false, flujoAbreChat: true };
+  const g = guardasDeFiltros({ cliente: "no", agenda: "no_agendo", consultaHaceDias: 2 });
+
+  it("las guardas salen de los filtros guardados; sin filtros no hay guardas", () => {
+    expect(g).toEqual({ sinCita: true, sinVenta: true, minimoDias: 2 });
+    expect(guardasDeFiltros({ cliente: "cualquiera", agenda: "con_cita", consultaHaceDias: 0 })).toEqual(SIN_GUARDAS);
+  });
+  it("quien agendó después de crear la campaña no sale; una cita cancelada no cuenta", () => {
+    expect(decidirEnvio({ ...base, yaAgendo: true }, { ...c, guardas: g })).toEqual({ ok: false, motivo: "already_booked" });
+    expect(decidirEnvio({ ...base, yaAgendo: false }, { ...c, guardas: g })).toEqual({ ok: true, via: "plantilla" });
+  });
+  it("quien pagó o asistió después no sale (ya es cliente)", () => {
+    expect(decidirEnvio({ ...base, esCliente: true }, { ...c, guardas: g })).toEqual({ ok: false, motivo: "already_client" });
+    // Si el filtro permitía clientes, no se le excluye por serlo.
+    expect(decidirEnvio({ ...base, esCliente: true }, { ...c, guardas: { ...g, sinVenta: false } })).toMatchObject({ ok: true });
+  });
+  it("quien volvió a escribir dentro de la ventana mínima ya tiene la conversación abierta", () => {
+    expect(decidirEnvio({ ...base, ultimoEntrante: hace(5) }, { ...c, guardas: g })).toEqual({ ok: false, motivo: "wrote_again" });
+    expect(decidirEnvio({ ...base, ultimoEntrante: hace(47) }, { ...c, guardas: g })).toEqual({ ok: false, motivo: "wrote_again" });
+    expect(decidirEnvio({ ...base, ultimoEntrante: hace(49) }, { ...c, guardas: g })).toMatchObject({ ok: true });
+  });
+  it("la baja, el ignorado y el enfriamiento mandan igual con las guardas puestas", () => {
+    expect(decidirEnvio({ ...base, optedOutAt: ahora }, { ...c, guardas: g })).toEqual({ ok: false, motivo: "opted_out" });
+    expect(decidirEnvio({ ...base, campanaReciente: true }, { ...c, guardas: g })).toEqual({ ok: false, motivo: "recent_campaign" });
+  });
+  it("sin guardas (campañas anteriores) solo se mira el alcance, como antes", () => {
+    expect(decidirEnvio({ ...base, yaAgendo: true, esCliente: true, ultimoEntrante: hace(1) }, c)).toMatchObject({ ok: true });
+  });
+  it("el enfriamiento es configurable: por defecto 7 días, de 0 a 90", () => {
+    const base2 = { nombre: "x", flujoId: "f" };
+    expect(crearCampanaSchema.parse(base2).enfriamientoDias).toBe(7);
+    expect(crearCampanaSchema.parse({ ...base2, enfriamientoDias: 0 }).enfriamientoDias).toBe(0);
+    expect(() => crearCampanaSchema.parse({ ...base2, enfriamientoDias: 91 })).toThrow();
+    expect(() => crearCampanaSchema.parse({ ...base2, enfriamientoDias: -1 })).toThrow();
+  });
+  it("los motivos nuevos se dicen en lenguaje de negocio", () => {
+    expect(motivoOmisionTexto("already_booked")).toBe("Ya agendó una cita");
+    expect(motivoOmisionTexto("already_client")).toBe("Ya es cliente");
+    expect(motivoOmisionTexto("wrote_again")).toBe("Volvió a escribir hace poco");
   });
 });

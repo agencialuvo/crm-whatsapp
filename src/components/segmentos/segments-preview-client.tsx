@@ -29,7 +29,9 @@ const POR_PAGINA = 25;
 
 const CONSULTA_OPCIONES = [
   { value: "0", label: "Cualquier momento" },
-  { value: "3", label: "Hace 3 días o más" },
+  { value: "1", label: "Hace 24 h o más" },
+  { value: "2", label: "Hace 48 h o más" },
+  { value: "3", label: "Hace 72 h (3 días) o más" },
   { value: "7", label: "Hace 1 semana o más" },
   { value: "15", label: "Hace 15 días o más" },
   { value: "30", label: "Hace 1 mes o más" },

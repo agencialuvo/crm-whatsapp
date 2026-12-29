@@ -19,6 +19,7 @@ import {
   type VistaPreviaInput,
 } from "@/lib/segments/filtros";
 import { ignoredKeySet } from "@/server/ai/ignored";
+import { UNACCENT_FROM, UNACCENT_TO } from "@/server/search-sql";
 
 /**
  * Segmentos (Paso 1) — la vista previa, SOLO LECTURA. No escribe ninguna tabla, no encola nada y no habla con Meta.
@@ -56,13 +57,40 @@ function conVenta(org: string): SQL {
 }
 
 /** «Ya es cliente»: pagó en Caja o tiene una cita realizada. */
-function esClienteSql(org: string): SQL {
+export function esClienteSql(org: string): SQL {
   return sql`(${conVenta(org)} or ${citaDelContacto(org, sql`b.status = 'realizada'`)})`;
+}
+
+/** «Ya agendó»: cualquier cita agendada, realizada, no-show o pendiente de pago (las canceladas no cuentan). */
+export function yaAgendoSql(org: string): SQL {
+  return citaDelContacto(org, sql`b.status in ${ESTADOS_AGENDADOS}`);
 }
 
 /** Vino de un anuncio (de una conversación real), opcionalmente de uno o de una campaña concreta. */
 function vinoDeAnuncio(org: string, extra?: SQL): SQL {
   return sql`exists (select 1 from ad_attribution a join conversation cvx on cvx.id = a.conversation_id where a.organization_id = ${org} and a.contact_id = ${C_ID} and cvx.is_test = false${extra ? sql` and ${extra}` : sql``})`;
+}
+
+/** Un nombre más corto casi siempre es una palabra común («Corte»): no sirve para reconocer una pregunta por ese servicio. */
+export const MIN_CARACTERES_NOMBRE = 4;
+
+/**
+ * Interés por lo que ESCRIBIÓ: algún mensaje ENTRANTE de su chat real nombra el servicio u oferta (el saludo
+ * prellenado de un anuncio, «¿cuánto cuesta el Combo Fresh?»). Mismo criterio de texto que la búsqueda de Contactos
+ * (sin acentos ni mayúsculas, comodines escapados) para reusar el índice de trigramas `message_text_trgm_idx`.
+ * Solo lee lo que dijo la persona: lo que respondió el equipo o el agente no cuenta. Nombre exacto, no por partes.
+ */
+function escribioElNombre(org: string, id: string): SQL {
+  const nombre = sql`(select lower(translate(n.name, ${UNACCENT_FROM}, ${UNACCENT_TO})) from (
+      select name from service where organization_id = ${org} and id = ${id}
+      union all
+      select name from combo where organization_id = ${org} and id = ${id}) n
+    where char_length(btrim(n.name)) >= ${MIN_CARACTERES_NOMBRE} limit 1)`;
+  const patron = sql`'%' || replace(replace(replace(btrim(${nombre}), '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%'`;
+  return sql`exists (select 1 from message mm join conversation cvm on cvm.id = mm.conversation_id
+    where mm.organization_id = ${org} and cvm.organization_id = ${org} and cvm.contact_id = ${C_ID}
+      and cvm.is_test = false and mm.direction = 'in'
+      and lower(translate(mm.text, ${UNACCENT_FROM}, ${UNACCENT_TO})) like ${patron})`;
 }
 
 /** Condiciones SQL del segmento (todas se combinan con AND). */
@@ -74,7 +102,7 @@ export function condicionesDeFiltros(org: string, f: Filtros, ahora: Date): SQL[
 
   switch (f.agenda) {
     case "no_agendo":
-      out.push(sql`not ${citaDelContacto(org, sql`b.status in ${ESTADOS_AGENDADOS}`)}`);
+      out.push(sql`not ${yaAgendoSql(org)}`);
       break;
     case "con_cita":
       out.push(citaDelContacto(org, sql`b.status in ('agendada','pendiente_pago')`));
@@ -119,9 +147,9 @@ export function condicionesDeFiltros(org: string, f: Filtros, ahora: Date): SQL[
 
   if (f.servicioInteresId) {
     const id = f.servicioInteresId;
-    // Tres fuentes, cualquiera basta: el registro estructurado (`contact_interest`: lo que preguntó por chat, el anuncio
+    // Cuatro fuentes, cualquiera basta: el registro estructurado (`contact_interest`: lo que preguntó por chat, el anuncio
     // con flujo al llegar o lo marcado a mano), el anuncio de origen (también el de antes del registro, vía `ad_flow`)
-    // y cualquier cita que pidió, aunque la cancelara.
+    // cualquier cita que pidió, aunque la cancelara, y lo que ESCRIBIÓ: un mensaje suyo que nombra el servicio.
     out.push(sql`(
       exists (select 1 from contact_interest ci
         where ci.organization_id = ${org} and ci.contact_id = ${C_ID}
@@ -132,6 +160,7 @@ export function condicionesDeFiltros(org: string, f: Filtros, ahora: Date): SQL[
         where a.organization_id = ${org} and a.contact_id = ${C_ID} and cvx.is_test = false
           and (f.service_id = ${id} or f.combo_id = ${id}))
       or ${citaDelContacto(org, sql`(b.service_id = ${id} or b.combo_id = ${id})`)}
+      or ${escribioElNombre(org, id)}
     )`);
   }
   return out;

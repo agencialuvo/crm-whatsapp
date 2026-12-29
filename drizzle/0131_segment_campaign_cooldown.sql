@@ -1,0 +1,1 @@
+ALTER TABLE "segment_campaign" ADD COLUMN "cooldown_days" integer DEFAULT 7 NOT NULL;

@@ -16,6 +16,14 @@ const INTERVALOS = [
   { value: "3600", label: "Cada hora" },
 ];
 
+const ENFRIAMIENTOS = [
+  { value: "0", label: "Sin enfriamiento (no recomendado)" },
+  { value: "3", label: "3 días" },
+  { value: "7", label: "7 días" },
+  { value: "14", label: "14 días" },
+  { value: "30", label: "30 días" },
+];
+
 /**
  * Crea un BORRADOR de campaña con los filtros de la vista previa. Guardar el borrador calcula y guarda a quién se le
  * escribiría, pero NO envía nada: eso solo pasa cuando la persona pulsa «Lanzar» en la pantalla de campañas.
@@ -40,6 +48,7 @@ export function CampaignCreateForm({
   const [lote, setLote] = useState("10");
   const [intervalo, setIntervalo] = useState("300");
   const [tope, setTope] = useState(String(LIMITES_CAMPANA.maxDestinatarios.defecto));
+  const [enfriamiento, setEnfriamiento] = useState(String(LIMITES_CAMPANA.enfriamientoDias.defecto));
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,6 +79,7 @@ export function CampaignCreateForm({
           maxDestinatarios: topeN,
           loteTamano: loteN,
           intervaloSegundos: n(intervalo, 300),
+          enfriamientoDias: n(enfriamiento, LIMITES_CAMPANA.enfriamientoDias.defecto),
         },
       });
       onCreated(r.campana);
@@ -151,6 +161,24 @@ export function CampaignCreateForm({
           <span className="font-semibold">Ritmo</span>
           <FilterSelect ariaLabel="Ritmo" placeholder="Cada 5 minutos" searchable={false} clearable={false} defaultValue="300" options={INTERVALOS} value={intervalo} onChange={(v) => setIntervalo(v || "300")} className="w-full" />
         </div>
+      </div>
+
+      <div className="space-y-1 text-sm">
+        <span className="font-semibold">No repetir a quien ya recibió otra campaña</span>
+        <FilterSelect
+          ariaLabel="Enfriamiento entre campañas"
+          placeholder="7 días"
+          searchable={false}
+          clearable={false}
+          defaultValue={String(LIMITES_CAMPANA.enfriamientoDias.defecto)}
+          options={ENFRIAMIENTOS}
+          value={enfriamiento}
+          onChange={(v) => setEnfriamiento(v || String(LIMITES_CAMPANA.enfriamientoDias.defecto))}
+          className="w-full sm:w-72"
+        />
+        <span className="block text-xs text-text-3">
+          Cuida la salud de tu número. Antes de cada tanda se vuelve a mirar si la persona ya agendó, pagó, se dio de baja o recibió otra campaña, y entonces no se le escribe.
+        </span>
       </div>
 
       <p className="text-xs text-text-3" data-testid="campana-estimado">

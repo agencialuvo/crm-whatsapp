@@ -8,7 +8,10 @@ import { evaluarAlcance, type ContactoAlcance } from "@/lib/segments/alcance";
 import {
   contadoresVacios,
   debePausarPorFallos,
-  ENFRIAMIENTO_DIAS,
+  filtroIncumplido,
+  guardasDeFiltros,
+  type GuardasEnvio,
+  SIN_GUARDAS,
   exigeConsentimiento,
   loteVencido,
   MAX_INTENTOS_ENCOLAR,
@@ -39,7 +42,7 @@ import { AutomationError } from "@/server/automation/http";
 import { dbTriggerStore } from "@/server/automation/trigger-store";
 import { flowTemplateGaps } from "@/server/automation/variable-check";
 import { notify } from "@/server/notifications/service";
-import { evaluarSegmento, llavesDeBaja } from "@/server/segments/vista-previa";
+import { esClienteSql, evaluarSegmento, llavesDeBaja, yaAgendoSql } from "@/server/segments/vista-previa";
 
 /**
  * Segmentos (Paso 3) — campañas a un segmento de contactos existentes, con envío CONTROLADO.
@@ -262,6 +265,7 @@ export async function crearCampana(
       batchSize: input.loteTamano,
       intervalSeconds: input.intervaloSegundos,
       maxRecipients: input.maxDestinatarios,
+      cooldownDays: input.enfriamientoDias,
       scheduledFor: programada,
       createdBy: userId,
     });
@@ -304,6 +308,7 @@ function aDto(c: CampRow, flujoNombre: string | null, contadores: ContadoresCamp
     maxDestinatarios: c.maxRecipients,
     loteTamano: c.batchSize,
     intervaloSegundos: c.intervalSeconds,
+    enfriamientoDias: c.cooldownDays,
     programadaPara: c.scheduledFor?.toISOString() ?? null,
     proximoLoteEn: c.nextBatchAt?.toISOString() ?? null,
     lanzadaEn: c.launchedAt?.toISOString() ?? null,
@@ -625,12 +630,22 @@ type Hechos = {
   ultimoEntrante: Date | null;
   tienePrueba: boolean;
   campanaReciente: boolean;
+  /** Tiene una cita agendada, realizada, no-show o pendiente de pago (las canceladas no cuentan). */
+  yaAgendo?: boolean;
+  /** Pagó en Caja o tiene una cita realizada. */
+  esCliente?: boolean;
 };
 
-async function leerHechos(org: string, campaignId: string, contactIds: readonly string[], ahora: Date): Promise<Map<string, Hechos>> {
+async function leerHechos(
+  org: string,
+  campaignId: string,
+  contactIds: readonly string[],
+  ahora: Date,
+  enfriamientoDias: number
+): Promise<Map<string, Hechos>> {
   const c = schema.contact;
   const cv = schema.conversation;
-  const desde = new Date(ahora.getTime() - ENFRIAMIENTO_DIAS * 86_400_000);
+  const desde = new Date(ahora.getTime() - enfriamientoDias * 86_400_000);
   const filas = await getDb()
     .select({
       contactId: c.id,
@@ -645,12 +660,21 @@ async function leerHechos(org: string, campaignId: string, contactIds: readonly 
       ultimoEntrante: cv.lastInboundAt,
       tienePrueba: sql<boolean>`exists (select 1 from conversation ct where ct.organization_id = ${org} and ct.contact_id = "contact"."id" and ct.is_test = true)`,
       // Otra campaña le escribió (o lo tiene en cola) hace poco: no se le escribe dos veces en el mismo hilo de ofertas.
-      campanaReciente: sql<boolean>`exists (select 1 from segment_campaign_recipient r2 where r2.organization_id = ${org} and r2.contact_id = "contact"."id" and r2.campaign_id <> ${campaignId} and r2.status in ('enviado','convertido','encolado') and coalesce(r2.resolved_at, r2.queued_at) > ${desde.toISOString()}::timestamp)`,
+      // Con 0 días no hay enfriamiento: nunca coincide.
+      campanaReciente: sql<boolean>`${enfriamientoDias > 0 ? sql`true` : sql`false`} and exists (select 1 from segment_campaign_recipient r2 where r2.organization_id = ${org} and r2.contact_id = "contact"."id" and r2.campaign_id <> ${campaignId} and r2.status in ('enviado','convertido','encolado') and coalesce(r2.resolved_at, r2.queued_at) > ${desde.toISOString()}::timestamp)`,
+      // Lo que pudo pasar entre que se creó la campaña y sale este lote: agendó o pagó.
+      yaAgendo: sql<boolean>`${yaAgendoSql(org)}`,
+      esCliente: sql<boolean>`${esClienteSql(org)}`,
     })
     .from(c)
     .leftJoin(cv, and(eq(cv.contactId, c.id), eq(cv.organizationId, c.organizationId), eq(cv.isTest, false)))
     .where(scoped(c.organizationId, org, inArray(c.id, [...contactIds])));
-  return new Map(filas.map((f) => [f.contactId, { ...f, channel: f.channel as "whatsapp", campanaReciente: !!f.campanaReciente, tienePrueba: !!f.tienePrueba }]));
+  return new Map(
+    filas.map((f) => [
+      f.contactId,
+      { ...f, channel: f.channel as "whatsapp", campanaReciente: !!f.campanaReciente, tienePrueba: !!f.tienePrueba, yaAgendo: !!f.yaAgendo, esCliente: !!f.esCliente },
+    ])
+  );
 }
 
 /**
@@ -665,6 +689,8 @@ export function decidirEnvio(
     modo: Filtros["modo"];
     exigirConsentimiento: boolean;
     flujoAbreChat: boolean;
+    /** Los filtros de la campaña que se vuelven a mirar (agendó, pagó, escribió de nuevo). Sin ellos, solo el alcance. */
+    guardas?: GuardasEnvio;
   }
 ): { ok: true; via: string } | { ok: false; motivo: string } {
   if (!h || h.channel !== "whatsapp") return { ok: false, motivo: "no_longer_reachable" };
@@ -689,6 +715,9 @@ export function decidirEnvio(
     exigirConsentimiento: ctx.exigirConsentimiento,
   }).get(h.contactId);
   if (!a || !a.listo) return { ok: false, motivo: a && !a.listo ? a.motivo : "no_longer_reachable" };
+  // El segmento en caliente: la foto de la audiencia pudo envejecer (agendó, pagó o volvió a escribir).
+  const incumplido = filtroIncumplido(h, ctx.guardas ?? SIN_GUARDAS, ctx.ahora);
+  if (incumplido) return { ok: false, motivo: incumplido };
   if (h.campanaReciente) return { ok: false, motivo: "recent_campaign" };
   if (a.via === "abre_chat" && !ctx.flujoAbreChat) return { ok: false, motivo: "needs_template" };
   return { ok: true, via: a.via };
@@ -756,6 +785,7 @@ export async function avanzarCampana(org: string, id: string, deps: CampanaDeps 
   }
 
   const filtros = c.filters as Filtros;
+  const guardas = guardasDeFiltros(filtros);
   const plan = await deps.sendPlan(org, flujo.id);
   const flujoAbreChat = chatlessReadiness(plan).ok;
   const lote = await getDb()
@@ -769,14 +799,14 @@ export async function avanzarCampana(org: string, id: string, deps: CampanaDeps 
   let omitidos = 0;
   if (lote.length > 0) {
     const [hechos, ignoradas, bajas, servicio] = await Promise.all([
-      leerHechos(org, id, lote.map((l) => l.contactId), ahora),
+      leerHechos(org, id, lote.map((l) => l.contactId), ahora, c.cooldownDays),
       ignoredKeySet(org, "whatsapp"),
       llavesDeBaja(org),
       servicioDeInteres(org, filtros),
     ]);
     for (const d of lote) {
       const h = hechos.get(d.contactId);
-      const decision = decidirEnvio(h, { ignoradas, bajas, ahora, modo: filtros.modo, exigirConsentimiento: c.requireConsent, flujoAbreChat });
+      const decision = decidirEnvio(h, { ignoradas, bajas, ahora, modo: filtros.modo, exigirConsentimiento: c.requireConsent, flujoAbreChat, guardas });
       if (!decision.ok) {
         const r = await getDb()
           .update(rec)

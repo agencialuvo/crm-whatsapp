@@ -3206,6 +3206,8 @@ export const segmentCampaign = pgTable(
     intervalSeconds: integer("interval_seconds").notNull().default(300),
     /** Tope de destinatarios que se escriben en esta campaña (el resto queda omitido por el tope). */
     maxRecipients: integer("max_recipients").notNull().default(500),
+    /** Días sin escribirle a quien ya recibió otra campaña (0 = sin enfriamiento). */
+    cooldownDays: integer("cooldown_days").notNull().default(7),
     scheduledFor: timestamp("scheduled_for"),
     /** Cuándo toca el próximo lote; el barrido lo reclama con un UPDATE condicional (una sola instancia por lote). */
     nextBatchAt: timestamp("next_batch_at"),
