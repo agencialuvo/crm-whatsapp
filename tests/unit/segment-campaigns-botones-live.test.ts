@@ -192,6 +192,21 @@ describe.skipIf(!live)("campañas con botones y medición, contra Postgres", () 
     await db.update(schema.segmentCampaignRecipient).set({ resolvedAt: hace(2) }).where(and(eq(schema.segmentCampaignRecipient.campaignId, campanaId), eq(schema.segmentCampaignRecipient.contactId, ct("D"))));
   });
 
+  it("con el texto personalizado («Reservar cita» / «Más adelante») se enruta y se mide por propósito, igual que con el de siempre", async () => {
+    await toca("C", "seg_si", "Reservar cita");
+    await toca("D", "seg_no", "Más adelante");
+    expect(await respuestasDe(campanaId)).toMatchObject({ A: "si", B: "no", C: "si", D: "no" });
+    const e = (await metricas.embudoDeCampana(org, campanaId))!;
+    expect(e.respuestas).toMatchObject({ si: 2, no: 2 });
+    // «Más adelante» tampoco es una baja.
+    const [d] = await db.select().from(schema.contact).where(eq(schema.contact.id, ct("D")));
+    expect(d!.optedOutAt).toBeNull();
+    // Se dejan sin respuesta de nuevo para la medición de abajo.
+    for (const k of ["C", "D"]) {
+      await db.update(schema.segmentCampaignRecipient).set({ response: null, respondedAt: null }).where(and(eq(schema.segmentCampaignRecipient.campaignId, campanaId), eq(schema.segmentCampaignRecipient.contactId, ct(k))));
+    }
+  });
+
   it("medición de punta a punta: envío, entrega, lectura, botón y conversión (agendó / pagó)", async () => {
     // Después del envío: A agenda; C paga en Caja.
     await db.insert(schema.booking).values({ id: `bk_A${tag}`, organizationId: org, contactId: ct("A"), status: "agendada", scheduledAt: hace(-48), durationMinutes: 30, serviceId: S1 });

@@ -2,12 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 import {
   BOTON_ID,
   botonesDeComponentes,
+  botonesIguales,
+  botonesPlantillaSchema,
   componentesDeBotones,
+  conservarPropositos,
+  normalizarEtiqueta,
   normalizarRotulo,
   payloadDeBoton,
   porcentaje,
+  propositoDeBoton,
   respuestaDeBoton,
   tieneBotonesDeSeguimiento,
+  validarBotones,
 } from "@/lib/segments/botones";
 import { motivoOmisionTexto } from "@/lib/segments/campana";
 import { intentFromButtonId } from "@/server/automation/reply";
@@ -61,9 +67,9 @@ describe("la plantilla con botones: lo que dice Meta y lo que enviamos", () => {
     expect(botonesDeComponentes([null, 3, { type: "BUTTONS", buttons: [null, { type: "QUICK_REPLY" }] }])).toEqual([]);
   });
   it("cada botón sale con su payload: los de seguimiento con su id, los demás con su rótulo", () => {
-    expect(payloadDeBoton("Sí, agendar")).toBe(BOTON_ID.si);
-    expect(payloadDeBoton("No por ahora")).toBe(BOTON_ID.no);
-    expect(payloadDeBoton("Más información")).toBe("Más información");
+    expect(payloadDeBoton({ text: "Sí, agendar" })).toBe(BOTON_ID.si);
+    expect(payloadDeBoton({ text: "No por ahora" })).toBe(BOTON_ID.no);
+    expect(payloadDeBoton({ text: "Más información" })).toBe("Más información");
     expect(componentesDeBotones([{ text: "Sí, agendar" }, { text: "No por ahora" }])).toEqual([
       { type: "button", sub_type: "quick_reply", index: "0", parameters: [{ type: "payload", payload: "seg_si" }] },
       { type: "button", sub_type: "quick_reply", index: "1", parameters: [{ type: "payload", payload: "seg_no" }] },
@@ -74,6 +80,58 @@ describe("la plantilla con botones: lo que dice Meta y lo que enviamos", () => {
     expect(tieneBotonesDeSeguimiento([{ text: "Sí, agendar" }, { text: "No por ahora" }])).toBe(true);
     expect(tieneBotonesDeSeguimiento([{ text: "Sí, agendar" }])).toBe(false);
     expect(tieneBotonesDeSeguimiento(null)).toBe(false);
+  });
+});
+
+describe("etiqueta visible personalizable con propósito interno fijo", () => {
+  const personalizados = [
+    { text: "Reservar cita", purpose: "si" as const },
+    { text: "Más adelante", purpose: "no" as const },
+  ];
+  it("el payload sale del propósito, no del texto", () => {
+    expect(payloadDeBoton(personalizados[0]!)).toBe("seg_si");
+    expect(payloadDeBoton(personalizados[1]!)).toBe("seg_no");
+    // aunque el texto se parezca al del otro propósito, manda el propósito
+    expect(payloadDeBoton({ text: "No por ahora", purpose: "si" })).toBe("seg_si");
+    expect(componentesDeBotones(personalizados).map((c) => c.parameters[0]!.payload)).toEqual(["seg_si", "seg_no"]);
+  });
+  it("sin propósito guardado (plantillas anteriores) se deduce del texto por defecto", () => {
+    expect(propositoDeBoton({ text: "Sí, agendar" })).toBe("si");
+    expect(propositoDeBoton({ text: "Reservar cita" })).toBeNull();
+  });
+  it("la plantilla personalizada cuenta como de seguimiento", () => {
+    expect(tieneBotonesDeSeguimiento(personalizados)).toBe(true);
+    expect(tieneBotonesDeSeguimiento([{ text: "Reservar cita" }, { text: "Más adelante" }])).toBe(false);
+  });
+  it("normaliza el texto: espacios, saltos de línea y caracteres de control", () => {
+    const r = botonesPlantillaSchema.parse([{ text: "  Reservar \n  cita\u0007 ", purpose: "si" }]);
+    expect(r[0]!.text).toBe("Reservar cita");
+    expect(normalizarEtiqueta(normalizarEtiqueta("  a\tb  "))).toBe("a b");
+  });
+  it("valida: no vacío, ≤ 25 en general y ≤ 20 en los de seguimiento, sin repetidos", () => {
+    expect(botonesPlantillaSchema.safeParse([{ text: "   " }]).success).toBe(false);
+    expect(botonesPlantillaSchema.safeParse([{ text: "x".repeat(26) }]).success).toBe(false);
+    expect(botonesPlantillaSchema.safeParse([{ text: "a", purpose: "tal" }]).success).toBe(false);
+    expect(validarBotones([{ text: "x".repeat(20), purpose: "si" }])).toBeNull();
+    expect(validarBotones([{ text: "x".repeat(21), purpose: "si" }])).toMatch(/20/);
+    expect(validarBotones([{ text: "x".repeat(25) }])).toBeNull(); // un botón común sí llega a 25
+    expect(validarBotones([{ text: "Hola", purpose: "si" }, { text: "hola", purpose: "no" }])).toMatch(/mismo texto/);
+    expect(validarBotones([{ text: "Uno", purpose: "si" }, { text: "Dos", purpose: "si" }])).toMatch(/propósito/);
+    expect(validarBotones([1, 2, 3, 4].map((i) => ({ text: `b${i}` })))).toMatch(/3/);
+  });
+  it("al sincronizar con Meta (solo trae el texto) se conserva el propósito guardado", () => {
+    const remotos = botonesDeComponentes([{ type: "BUTTONS", buttons: [{ type: "QUICK_REPLY", text: "Reservar cita" }, { type: "QUICK_REPLY", text: "Más adelante" }] }]);
+    expect(remotos).toEqual([{ text: "Reservar cita" }, { text: "Más adelante" }]);
+    expect(conservarPropositos(remotos, personalizados)).toEqual(personalizados);
+    expect(conservarPropositos(remotos, [])).toEqual(remotos); // sin lo guardado, no se inventa nada
+    expect(botonesIguales(personalizados, conservarPropositos(remotos, personalizados))).toBe(true);
+    expect(botonesIguales(personalizados, remotos)).toBe(false);
+  });
+  it("la respuesta se mide por el id del botón aunque el texto sea personalizado", () => {
+    expect(respuestaDeBoton({ buttonId: "seg_si", text: "Reservar cita" })).toBe("si");
+    expect(respuestaDeBoton({ buttonId: "seg_no", text: "Más adelante" })).toBe("no");
+    // sin id de botón, un texto tecleado nunca cuenta
+    expect(respuestaDeBoton({ buttonId: null, text: "Reservar cita" })).toBeNull();
   });
 });
 

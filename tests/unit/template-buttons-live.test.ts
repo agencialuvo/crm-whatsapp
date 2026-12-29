@@ -170,4 +170,76 @@ describe.skipIf(!live)("plantillas con botones contra Postgres", () => {
     const [fila] = await db.select().from(schema.template).where(eq(schema.template.id, `tpl_e${tag}`));
     expect(fila!.buttons).toEqual(botones); // la edición no los pierde en la base
   });
+
+  describe("etiqueta visible personalizada con propósito interno fijo", () => {
+    const propios = [
+      { text: "Reservar cita", purpose: "si" as const },
+      { text: "Más adelante", purpose: "no" as const },
+    ];
+
+    it("crear: a Meta va el texto elegido, se guarda con su propósito y la tarjeta lo devuelve", async () => {
+      const t = await templates.createTemplate(org, { name: `Propios ${tag}`, language: "es", category: "UTILITY", body: "Hola {{1}}, ¿agendamos?", buttons: propios });
+      const comps = (ultima().body as { components: { type: string; buttons?: unknown[] }[] }).components;
+      expect(comps[1]!.buttons).toEqual([
+        { type: "QUICK_REPLY", text: "Reservar cita" },
+        { type: "QUICK_REPLY", text: "Más adelante" },
+      ]); // el propósito es interno: no viaja a Meta
+      expect(t.buttons).toEqual(propios);
+      expect(templates.serializeTemplate(t).buttons).toEqual(propios);
+    });
+
+    it("crear: limpia el texto, y rechaza vacío, > 20 en seguimiento, propósitos repetidos o propósito inventado", async () => {
+      const t = await templates.createTemplate(org, { name: `Limpios ${tag}`, language: "es", category: "UTILITY", body: "Hola", buttons: [{ text: "  Reservar \n  cita ", purpose: "si" }] });
+      expect(t.buttons).toEqual([{ text: "Reservar cita", purpose: "si" }]);
+      const antes = llamadas.length;
+      const base = { name: `Malos ${tag}`, language: "es", category: "UTILITY", body: "Hola" };
+      await expect(templates.createTemplate(org, { ...base, buttons: [{ text: "   ", purpose: "si" }] })).rejects.toMatchObject({ code: "invalid" });
+      await expect(templates.createTemplate(org, { ...base, buttons: [{ text: "x".repeat(21), purpose: "si" }] })).rejects.toMatchObject({ code: "invalid" });
+      await expect(templates.createTemplate(org, { ...base, buttons: [{ text: "Uno", purpose: "si" }, { text: "Dos", purpose: "si" }] })).rejects.toMatchObject({ code: "invalid" });
+      await expect(templates.createTemplate(org, { ...base, buttons: [{ text: "Uno", purpose: "tal" as never }] })).rejects.toMatchObject({ code: "invalid" });
+      // un botón común (sin propósito) sí puede llegar a 25
+      await templates.createTemplate(org, { ...base, name: `Largo ${tag}`, buttons: [{ text: "x".repeat(25) }] });
+      expect(llamadas.length).toBe(antes + 1);
+    });
+
+    it("enviar: el payload es el del propósito aunque el texto sea otro", async () => {
+      const conv = await chat("P");
+      await aprobada(`tpl_p${tag}`, `propios_aprobada_${tag}`, "Hola {{1}}", propios);
+      await templates.sendTemplate({ organizationId: org, conversationId: conv, templateId: `tpl_p${tag}`, variables: ["Ana"] });
+      expect((ultima().body as { template: { components: unknown[] } }).template.components).toEqual([
+        { type: "body", parameters: [{ type: "text", text: "Ana" }] },
+        { type: "button", sub_type: "quick_reply", index: "0", parameters: [{ type: "payload", payload: "seg_si" }] },
+        { type: "button", sub_type: "quick_reply", index: "1", parameters: [{ type: "payload", payload: "seg_no" }] },
+      ]);
+    });
+
+    it("sincronizar: Meta solo trae el texto y el propósito guardado se conserva; sin cambios no reescribe", async () => {
+      await aprobada(`tpl_q${tag}`, `sync_propios_${tag}`, "Hola {{1}}", propios);
+      remotas = [
+        {
+          id: `meta_tpl_q${tag}`,
+          name: `sync_propios_${tag}`,
+          language: "es",
+          status: "APPROVED",
+          category: "UTILITY",
+          components: [{ type: "BODY", text: "Hola {{1}}" }, { type: "BUTTONS", buttons: [{ type: "QUICK_REPLY", text: "Reservar cita" }, { type: "QUICK_REPLY", text: "Más adelante" }] }],
+        },
+      ];
+      expect((await templates.syncTemplates(org)).updated).toBe(0);
+      const [fila] = await db.select().from(schema.template).where(eq(schema.template.id, `tpl_q${tag}`));
+      expect(fila!.buttons).toEqual(propios);
+    });
+
+    it("editar el texto conserva los botones con su propósito", async () => {
+      await aprobada(`tpl_r${tag}`, `edit_propios_${tag}`, "Hola {{1}}", propios);
+      await templates.editTemplate(org, `tpl_r${tag}`, { category: "UTILITY", body: "Hola {{1}}, ¿te agendo?" });
+      const comps = (ultima().body as { components: { type: string; buttons?: unknown[] }[] }).components;
+      expect(comps[1]!.buttons).toEqual([
+        { type: "QUICK_REPLY", text: "Reservar cita" },
+        { type: "QUICK_REPLY", text: "Más adelante" },
+      ]);
+      const [fila] = await db.select().from(schema.template).where(eq(schema.template.id, `tpl_r${tag}`));
+      expect(fila!.buttons).toEqual(propios);
+    });
+  });
 });

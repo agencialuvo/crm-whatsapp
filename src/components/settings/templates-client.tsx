@@ -17,6 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { TemplateDto } from "@/lib/types";
+import { BOTON_ROTULO, normalizarEtiqueta, ROTULO_SEGUIMIENTO_MAX } from "@/lib/segments/botones";
 import {
   countVariables,
   renderBody,
@@ -451,6 +452,19 @@ function CreateForm({
   const [examples, setExamples] = useState<string[]>([]);
   // Botones de respuesta rápida (solo al crear: Meta no deja cambiarlos en una plantilla ya creada).
   const [buttons, setButtons] = useState<string[]>([]);
+  // Botones de seguimiento: el TEXTO es libre; el propósito (agendar / posponer) es fijo y no depende del texto.
+  const [seguimiento, setSeguimiento] = useState(false);
+  const [rotuloSi, setRotuloSi] = useState<string>(BOTON_ROTULO.si);
+  const [rotuloNo, setRotuloNo] = useState<string>(BOTON_ROTULO.no);
+  const siLimpio = normalizarEtiqueta(rotuloSi);
+  const noLimpio = normalizarEtiqueta(rotuloNo);
+  const seguimientoError = !seguimiento
+    ? null
+    : !siLimpio || !noLimpio
+      ? "Escribe el texto de los dos botones"
+      : siLimpio.toLowerCase() === noLimpio.toLowerCase()
+        ? "Los dos botones no pueden decir lo mismo"
+        : null;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -496,7 +510,11 @@ function CreateForm({
         category,
         body,
         examples: examples.slice(0, variableCount),
-        ...(!editing && buttons.some((b) => b.trim()) ? { buttons: buttons.filter((b) => b.trim()).map((text) => ({ text: text.trim() })) } : {}),
+        ...(!editing && seguimiento
+          ? { buttons: [{ text: siLimpio, purpose: "si" }, { text: noLimpio, purpose: "no" }] }
+          : !editing && buttons.some((b) => b.trim())
+            ? { buttons: buttons.filter((b) => b.trim()).map((text) => ({ text: text.trim() })) }
+            : {}),
       }),
     }).catch(() => null);
     setSaving(false);
@@ -669,34 +687,70 @@ function CreateForm({
         {!editing && (
           <div className="space-y-2" data-testid="tpl-botones">
             <p className="text-sm font-medium">Botones de respuesta rápida (opcional)</p>
-            <p className="text-xs text-muted-foreground">
-              Hasta 3, de máximo 25 caracteres. Para un seguimiento puedes usar «Sí, agendar» y «No por ahora»: así sabes quién quiere agendar sin que tenga que escribir.
-            </p>
-            {buttons.map((b, i) => (
-              <div key={i} className="flex items-center gap-2">
-                <Input
-                  aria-label={`Botón ${i + 1}`}
-                  value={b}
-                  maxLength={25}
-                  onChange={(e) => setButtons(buttons.map((x, j) => (j === i ? e.target.value : x)))}
-                />
-                <Button type="button" variant="outline" size="sm" onClick={() => setButtons(buttons.filter((_, j) => j !== i))}>
-                  Quitar
+            {seguimiento ? (
+              <div className="space-y-3" data-testid="tpl-botones-seguimiento">
+                <p className="text-xs text-muted-foreground">
+                  Escribe el texto que verá tu cliente (máximo {ROTULO_SEGUIMIENTO_MAX} caracteres). Lo que hace cada botón no cambia con el texto.
+                </p>
+                {(
+                  [
+                    { clave: "si", titulo: "Botón para agendar", ayuda: "Quien lo toca quiere agendar: el agente le ofrece horarios.", valor: rotuloSi, poner: setRotuloSi },
+                    { clave: "no", titulo: "Botón para después", ayuda: "Quien lo toca no quiere por ahora: no recibe otra campaña en 30 días.", valor: rotuloNo, poner: setRotuloNo },
+                  ] as const
+                ).map((f) => (
+                  <div key={f.clave} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <label htmlFor={`tpl-boton-${f.clave}`} className="font-medium">{f.titulo}</label>
+                      <span className="text-muted-foreground" data-testid={`tpl-boton-${f.clave}-contador`}>
+                        {normalizarEtiqueta(f.valor).length}/{ROTULO_SEGUIMIENTO_MAX}
+                      </span>
+                    </div>
+                    <Input
+                      id={`tpl-boton-${f.clave}`}
+                      value={f.valor}
+                      maxLength={ROTULO_SEGUIMIENTO_MAX}
+                      onChange={(e) => f.poner(e.target.value)}
+                    />
+                    <p className="text-xs text-muted-foreground">{f.ayuda}</p>
+                  </div>
+                ))}
+                {seguimientoError && <p className="text-xs text-destructive">{seguimientoError}</p>}
+                <Button type="button" variant="outline" size="sm" onClick={() => setSeguimiento(false)}>
+                  Quitar botones de seguimiento
                 </Button>
               </div>
-            ))}
-            <div className="flex flex-wrap gap-2">
-              {buttons.length < 3 && (
-                <Button type="button" variant="outline" size="sm" onClick={() => setButtons([...buttons, ""])}>
-                  Agregar botón
-                </Button>
-              )}
-              {buttons.length === 0 && (
-                <Button type="button" variant="outline" size="sm" onClick={() => setButtons(["Sí, agendar", "No por ahora"])}>
-                  Usar «Sí, agendar» y «No por ahora»
-                </Button>
-              )}
-            </div>
+            ) : (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  Hasta 3, de máximo 25 caracteres. Para un seguimiento usa los botones de agendar y de después: así sabes quién quiere agendar sin que tenga que escribir, y puedes ponerles el texto que quieras.
+                </p>
+                {buttons.map((b, i) => (
+                  <div key={i} className="flex items-center gap-2">
+                    <Input
+                      aria-label={`Botón ${i + 1}`}
+                      value={b}
+                      maxLength={25}
+                      onChange={(e) => setButtons(buttons.map((x, j) => (j === i ? e.target.value : x)))}
+                    />
+                    <Button type="button" variant="outline" size="sm" onClick={() => setButtons(buttons.filter((_, j) => j !== i))}>
+                      Quitar
+                    </Button>
+                  </div>
+                ))}
+                <div className="flex flex-wrap gap-2">
+                  {buttons.length < 3 && (
+                    <Button type="button" variant="outline" size="sm" onClick={() => setButtons([...buttons, ""])}>
+                      Agregar botón
+                    </Button>
+                  )}
+                  {buttons.length === 0 && (
+                    <Button type="button" variant="outline" size="sm" onClick={() => setSeguimiento(true)}>
+                      Usar botones de seguimiento (agendar / después)
+                    </Button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -720,6 +774,7 @@ function CreateForm({
               !name.trim() ||
               !body.trim() ||
               bodyError !== null ||
+              seguimientoError !== null ||
               (!!editing && body.trim() === editing.body && category === editing.category)
             }
             onClick={() => void create()}

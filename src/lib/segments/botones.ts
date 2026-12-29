@@ -64,10 +64,78 @@ export function respuestaDeBoton(input: { buttonId?: string | null; text?: strin
 
 /* ─── La plantilla con botones: lo que dice Meta y lo que enviamos ─── */
 
-export const botonesPlantillaSchema = z
-  .array(z.object({ text: z.string().trim().min(1).max(25) }).strict())
-  .max(10);
-export type BotonPlantilla = z.infer<typeof botonesPlantillaSchema>[number];
+/** Límite del rótulo de un botón de seguimiento (el de Meta para respuesta rápida es 25; aquí 20 para que quepa en el teléfono). */
+export const ROTULO_SEGUIMIENTO_MAX = 20;
+/** Límite de Meta para el texto de cualquier botón de respuesta rápida. */
+export const ROTULO_BOTON_MAX = 25;
+
+/**
+ * Deja el rótulo de forma segura: sin saltos de línea ni caracteres de control, espacios colapsados y sin bordes.
+ * Es idempotente (normalizar dos veces da lo mismo).
+ */
+export function normalizarEtiqueta(texto: string): string {
+  return texto
+    .normalize("NFC")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\ufeff]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Un botón de respuesta rápida de la plantilla. `text` es lo que VE la persona (personalizable); `purpose` es el
+ * propósito interno FIJO del botón de seguimiento (`si` → `seg_si`, `no` → `seg_no`) y NO depende del texto: es lo que
+ * decide el payload, el enrutamiento, el freno de 30 días y la medición. Sin `purpose` (plantillas anteriores o
+ * botones comunes) el propósito se deduce del rótulo por defecto.
+ */
+export const botonPlantillaSchema = z
+  .object({
+    text: z.string().transform(normalizarEtiqueta).pipe(z.string().min(1).max(ROTULO_BOTON_MAX)),
+    purpose: z.enum(RESPUESTAS_BOTON).optional(),
+  })
+  .strict();
+export const botonesPlantillaSchema = z.array(botonPlantillaSchema).max(10);
+export type BotonPlantilla = z.infer<typeof botonPlantillaSchema>;
+
+/** El propósito de un botón: el guardado, o (plantillas anteriores) el que sale de su rótulo por defecto. */
+export function propositoDeBoton(boton: BotonPlantilla): RespuestaBoton | null {
+  if (boton.purpose) return boton.purpose;
+  return respuestaDeBoton({ buttonId: boton.text, text: boton.text });
+}
+
+/** Reglas al crear: hasta 3, sin rótulos repetidos, y los de seguimiento ≤ 20 caracteres y un solo botón por propósito. */
+export function validarBotones(botones: readonly BotonPlantilla[]): string | null {
+  if (botones.length > 3) return "Los botones de respuesta rápida son hasta 3";
+  const rotulos = new Set(botones.map((b) => normalizarRotulo(b.text)));
+  if (rotulos.size !== botones.length) return "Hay dos botones con el mismo texto";
+  const propositos = new Set<RespuestaBoton>();
+  for (const b of botones) {
+    if (!b.purpose) continue;
+    if (b.text.length > ROTULO_SEGUIMIENTO_MAX) {
+      return `El texto de un botón de seguimiento tiene máximo ${ROTULO_SEGUIMIENTO_MAX} caracteres`;
+    }
+    if (propositos.has(b.purpose)) return "Hay dos botones con el mismo propósito";
+    propositos.add(b.purpose);
+  }
+  return null;
+}
+
+/**
+ * Meta solo devuelve el texto de cada botón. Al sincronizar, el propósito se recupera del botón guardado con el MISMO
+ * texto (Meta no permite cambiarlo en una plantilla creada); sin coincidencia queda sin propósito guardado y se deduce
+ * del rótulo por defecto.
+ */
+export function conservarPropositos(remotos: readonly BotonPlantilla[], locales: readonly BotonPlantilla[]): BotonPlantilla[] {
+  return remotos.map((r) => {
+    if (r.purpose) return r;
+    const local = locales.find((l) => l.purpose && normalizarRotulo(l.text) === normalizarRotulo(r.text));
+    return local?.purpose ? { text: r.text, purpose: local.purpose } : r;
+  });
+}
+
+/** ¿Los dos listados dicen lo mismo (texto y propósito, en orden)? */
+export function botonesIguales(a: readonly BotonPlantilla[], b: readonly BotonPlantilla[]): boolean {
+  return a.length === b.length && a.every((x, i) => x.text === b[i]!.text && (x.purpose ?? null) === (b[i]!.purpose ?? null));
+}
 
 /**
  * Los botones de RESPUESTA RÁPIDA de una plantilla de Meta, en orden (el `index` de cada uno es su posición entre los
@@ -83,16 +151,16 @@ export function botonesDeComponentes(components: unknown): BotonPlantilla[] {
   for (const b of comp.buttons) {
     const x = b as { type?: unknown; text?: unknown };
     if (String(x?.type ?? "").toUpperCase() !== "QUICK_REPLY") continue;
-    const text = typeof x.text === "string" ? x.text.trim() : "";
-    if (text) out.push({ text: text.slice(0, 25) });
+    const text = typeof x.text === "string" ? normalizarEtiqueta(x.text).slice(0, ROTULO_BOTON_MAX) : "";
+    if (text) out.push({ text });
   }
   return out;
 }
 
-/** El `payload` que se manda con un botón: el id de seguimiento si es uno de los dos, o su rótulo (como hace Meta). */
-export function payloadDeBoton(rotulo: string): string {
-  const r = respuestaDeBoton({ buttonId: rotulo, text: rotulo });
-  return r ? BOTON_ID[r] : rotulo.trim().slice(0, 256);
+/** El `payload` que se manda con un botón: el id de su propósito (aunque el texto sea otro) o, si no tiene, su rótulo (como hace Meta). */
+export function payloadDeBoton(boton: BotonPlantilla): string {
+  const p = propositoDeBoton(boton);
+  return p ? BOTON_ID[p] : boton.text.trim().slice(0, 256);
 }
 
 /** Los `components` de botón para enviar la plantilla (Graph: `sub_type: quick_reply` con su `payload`). */
@@ -106,13 +174,13 @@ export function componentesDeBotones(botones: readonly BotonPlantilla[]): {
     type: "button" as const,
     sub_type: "quick_reply" as const,
     index: String(i),
-    parameters: [{ type: "payload" as const, payload: payloadDeBoton(b.text) }],
+    parameters: [{ type: "payload" as const, payload: payloadDeBoton(b) }],
   }));
 }
 
 /** ¿La plantilla trae los dos botones de seguimiento? (Para avisarlo al crear la campaña; no bloquea.) */
 export function tieneBotonesDeSeguimiento(botones: readonly BotonPlantilla[] | null | undefined): boolean {
-  const rs = new Set((botones ?? []).map((b) => respuestaDeBoton({ buttonId: b.text, text: b.text })));
+  const rs = new Set((botones ?? []).map(propositoDeBoton));
   return rs.has("si") && rs.has("no");
 }
 

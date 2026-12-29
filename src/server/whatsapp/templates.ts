@@ -5,7 +5,15 @@ import {
   templatesGoneFromMeta,
   validateBodyVariables,
 } from "@/lib/templates";
-import { botonesDeComponentes, botonesPlantillaSchema, componentesDeBotones, type BotonPlantilla } from "@/lib/segments/botones";
+import {
+  botonesDeComponentes,
+  botonesIguales,
+  botonesPlantillaSchema,
+  componentesDeBotones,
+  conservarPropositos,
+  validarBotones,
+  type BotonPlantilla,
+} from "@/lib/segments/botones";
 import { getDb, schema } from "@/lib/db";
 import { newId } from "@/lib/db/ids";
 import { graphRequest, MetaApiError, normalizeRecipient } from "@/lib/meta/client";
@@ -88,19 +96,21 @@ export async function createTemplate(
     body: string;
     /** Un ejemplo por variable, en orden; es lo que ve quien revisa en Meta. */
     examples?: string[];
-    /** Botones de respuesta rápida (hasta 3, ≤ 25 caracteres): p. ej. «Sí, agendar» y «No por ahora». */
+    /**
+     * Botones de respuesta rápida (hasta 3, ≤ 25 caracteres): p. ej. «Sí, agendar» y «No por ahora». Los de
+     * seguimiento llevan `purpose` (`si`/`no`, ≤ 20 caracteres): el texto es libre, el propósito no cambia.
+     */
     buttons?: BotonPlantilla[];
   }
 ): Promise<TemplateRow> {
   const variableError = validateBodyVariables(input.body);
   if (variableError) throw new TemplateError("invalid", variableError);
   const botones = botonesPlantillaSchema.safeParse(input.buttons ?? []);
-  if (!botones.success || botones.data.length > 3) {
+  if (!botones.success) {
     throw new TemplateError("invalid", "Los botones de respuesta rápida son hasta 3, de máximo 25 caracteres cada uno");
   }
-  if (new Set(botones.data.map((b) => b.text.toLowerCase())).size !== botones.data.length) {
-    throw new TemplateError("invalid", "Hay dos botones con el mismo texto");
-  }
+  const errorBotones = validarBotones(botones.data);
+  if (errorBotones) throw new TemplateError("invalid", errorBotones);
 
   const creds = await getCredentialsByOrg(organizationId);
   if (!creds) {
@@ -527,9 +537,11 @@ export async function syncTemplates(
     const remoteBody = remote.components?.find((c) => (c.type ?? "").toUpperCase() === "BODY")?.text;
     const body = remoteBody ?? match.body;
     // Los botones de respuesta rápida que Meta aprobó: sin ellos (o sin la lista de componentes) se conserva lo guardado.
-    const remoteButtons = remote.components ? botonesDeComponentes(remote.components) : botonesDeLaPlantilla(match.buttons);
+    // Meta solo devuelve el texto: el propósito de cada botón (`si`/`no`) se conserva del que ya teníamos guardado.
+    const localButtons = botonesDeLaPlantilla(match.buttons);
+    const remoteButtons = remote.components ? conservarPropositos(botonesDeComponentes(remote.components), localButtons) : localButtons;
     const buttons = remoteButtons.length > 0 ? remoteButtons : null;
-    const buttonsIguales = JSON.stringify(botonesDeLaPlantilla(match.buttons)) === JSON.stringify(remoteButtons);
+    const buttonsIguales = botonesIguales(localButtons, remoteButtons);
     // Sin `rejected_reason` en el listado se conserva el que trajo el webhook.
     const rejectionReason =
       status === "rejected" ? (remote.rejected_reason || match.rejectionReason || null) : null;

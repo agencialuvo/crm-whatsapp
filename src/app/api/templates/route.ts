@@ -3,6 +3,7 @@ import { z } from "zod";
 import { apiError, parseBody, withAuth } from "@/lib/api";
 import { getDb, schema } from "@/lib/db";
 import { scoped } from "@/lib/db/tenant";
+import { botonesPlantillaSchema } from "@/lib/segments/botones";
 import { isTemplateLanguage } from "@/lib/template-languages";
 import {
   createTemplate,
@@ -34,7 +35,8 @@ const createSchema = z.object({
   body: z.string().trim().min(1).max(1024),
   examples: z.array(z.string().trim().max(200)).max(10).optional(),
   // Botones de respuesta rápida (p. ej. «Sí, agendar» / «No por ahora»): hasta 3, de máximo 25 caracteres.
-  buttons: z.array(z.object({ text: z.string().trim().min(1).max(25) })).max(3).optional(),
+  // Los de seguimiento llevan `purpose`: el texto es libre (≤ 20), el propósito interno no cambia.
+  buttons: botonesPlantillaSchema.max(3).optional(),
 });
 
 export const POST = withAuth(async (session, req: Request) => {

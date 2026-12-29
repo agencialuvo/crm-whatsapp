@@ -123,7 +123,7 @@ export type TemplateDto = {
   status: "draft" | "pending" | "approved" | "rejected";
   rejectionReason: string | null;
   /** Botones de respuesta rápida aprobados con la plantilla (en orden). */
-  buttons?: { text: string }[];
+  buttons?: { text: string; /** Propósito interno fijo del botón de seguimiento (`si` → agendar, `no` → posponer). */ purpose?: "si" | "no" }[];
 };
 
 export type StageDto = {

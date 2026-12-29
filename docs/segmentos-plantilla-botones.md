@@ -33,8 +33,10 @@ llegue el aviso, el mensaje cuenta como enviado.
 ## Pasos manuales en PRODUCCIÓN
 
 1. **Crear la plantilla con botones.** Desde la app: Ajustes → Plantillas → «Crear», categoría **Utilidad**, y en
-   «Botones de respuesta rápida» pulsa «Usar “Sí, agendar” y “No por ahora”». (Los botones solo se eligen al crear: Meta
-   no deja cambiarlos en una plantilla ya creada.) Meta la revisa; mientras tanto queda «pendiente».
+   «Botones de respuesta rápida» pulsa «Usar botones de seguimiento (agendar / después)». Cada botón trae un texto por
+   defecto («Sí, agendar» / «No por ahora») que puedes cambiar (p. ej. «Reservar cita» / «Más adelante», máx. 20
+   caracteres): **el texto es libre, lo que hace cada botón no cambia** (ver abajo). (Los botones solo se eligen al
+   crear: Meta no deja cambiarlos en una plantilla ya creada.) Meta la revisa; mientras tanto queda «pendiente».
    - Si prefieres crearla en el Administrador de WhatsApp de Meta, **la app solo ve las plantillas creadas desde la app**
      (la sincronización ignora las que no existen localmente). Créala desde la app.
 2. **Esperar la aprobación** y pulsar «Actualizar estado». Verifica que la tarjeta de la plantilla muestre los dos
@@ -51,6 +53,12 @@ llegue el aviso, el mensaje cuenta como enviado.
 
 - En `localhost` no se puede aprobar una plantilla en Meta: el código se prueba con Graph simulada y Postgres
   (`pnpm test:db`: `template-buttons-live`, `segment-campaigns-botones-live`) y unitarias (`segments-botones`).
+- **Texto visible vs. propósito:** cada botón de seguimiento se guarda como `{ text, purpose }` en `template.buttons`
+  (sin migración: es JSON). `purpose` es `si` (agendar → payload `seg_si`) o `no` (después → `seg_no`) y no depende del
+  texto: el payload, el enrutamiento del agente/`wait_reply`, el freno de 30 días y el embudo salen del propósito. A
+  Meta solo viaja el texto; al sincronizar, el propósito se recupera del botón guardado con el mismo texto. Las
+  plantillas anteriores (sin `purpose`) siguen funcionando: el propósito se deduce de «Sí, agendar» / «No por ahora».
+  El embudo nombra siempre los dos botones por su propósito, sea cual sea el texto.
 - Una plantilla que **ya existía** en Meta con botones y se envió sin `payload` también funciona: el `payload` que
   devuelve Meta es el rótulo y se reconoce por «Sí, agendar» / «No por ahora».
 - «No por ahora» no silencia al agente de IA: si la persona sigue escribiendo, el agente responde como siempre. Lo que
