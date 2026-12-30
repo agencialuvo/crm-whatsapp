@@ -252,7 +252,8 @@ export function ServiceDialog({
           />
         </Field>
 
-        {extraOptions.some((o) => o.id !== item?.id) && (
+        {/* Solo al editar: al cargar un servicio nuevo no tiene sentido (los paquetes se arman como oferta). */}
+        {item && extraOptions.some((o) => o.id !== item.id) && (
           <fieldset>
             <legend className="mb-1.5 text-sm font-medium">Extras disponibles (opcional)</legend>
             <div className="flex flex-wrap gap-2" role="group" aria-label="Extras disponibles">

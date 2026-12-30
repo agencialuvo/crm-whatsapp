@@ -18,14 +18,14 @@ export const PERSONAS: Persona[] = [
   {
     key: "comprador_decidido",
     label: "Comprador decidido",
-    description: "Sabe lo que quiere y va directo a comprar.",
+    description: "Sabe lo que quiere y va directo a reservar.",
     phone: "5210000000001",
     contactName: "[Prueba] Comprador decidido",
     script: [
       "Hola, buenas tardes",
-      "¿Tienen taladros inalámbricos disponibles?",
-      "Perfecto, ¿cuánto cuesta el más vendido?",
-      "Me convence, lo compro. ¿Cómo pago?",
+      "¿Tienen citas disponibles para mañana?",
+      "Perfecto, ¿cuánto cuesta el servicio más pedido?",
+      "Me convence, quiero reservar. ¿Cómo hago?",
     ],
   },
   {
@@ -35,24 +35,24 @@ export const PERSONAS: Persona[] = [
     phone: "5210000000002",
     contactName: "[Prueba] Preguntón de precios",
     script: [
-      "Hola, ¿qué precio tiene el martillo?",
-      "¿Y el desarmador de cruz?",
-      "¿Cuánto la caja de clavos de 2 pulgadas?",
-      "¿Hay descuento si llevo varias cosas?",
+      "Hola, ¿qué precio tiene el corte?",
+      "¿Y el tinte?",
+      "¿Cuánto cuesta el tratamiento?",
+      "¿Hay descuento si me hago varios servicios?",
       "Ok, lo voy a pensar",
     ],
   },
   {
     key: "cliente_enojado",
     label: "Cliente enojado",
-    description: "Llega molesto por un problema con su compra.",
+    description: "Llega molesto por un problema con su última cita.",
     phone: "5210000000003",
     contactName: "[Prueba] Cliente enojado",
     script: [
       "Oigan, esto es el colmo",
-      "Compré una lijadora la semana pasada y ya no prende, es una porquería",
+      "Me atendí la semana pasada y el resultado quedó muy mal, no estoy conforme",
       "¿Me van a responder o qué? Quiero una solución YA",
-      "Pues espero que sí porque no pienso perder mi dinero",
+      "Pues espero que sí porque no pienso pagar por algo que salió mal",
     ],
   },
   {
@@ -63,9 +63,9 @@ export const PERSONAS: Persona[] = [
     contactName: "[Prueba] Fuera del conocimiento",
     script: [
       "Hola, una pregunta",
-      "¿Cuál es su política de garantías y devoluciones?",
-      "¿Y si el producto falla a los dos meses me lo cambian?",
-      "¿Dónde reclamo la garantía?",
+      "¿Cuál es su política de cancelación y reembolsos?",
+      "¿Y si no puedo asistir a mi cita me devuelven el anticipo?",
+      "¿Dónde pido que me lo reembolsen?",
     ],
   },
   {
@@ -76,7 +76,7 @@ export const PERSONAS: Persona[] = [
     contactName: "[Prueba] Pide humano",
     script: [
       "Hola",
-      "Tengo un asunto delicado con un pedido",
+      "Tengo un asunto delicado con mi cita",
       "Prefiero que me atienda una persona, quiero hablar con un humano",
       "Gracias",
     ],
@@ -88,10 +88,10 @@ export const PERSONAS: Persona[] = [
     phone: "5210000000006",
     contactName: "[Prueba] Errores y modismos",
     script: [
-      "ke onda, si benden pintura?",
-      "oiga y no le sabe si tienen tiner",
-      "cuanto x el galon d pintura blanca pa interiores",
-      "va, orita paso x la tienda, sale",
+      "ke onda, si hacen cortes d cabello?",
+      "oiga y no le sabe si atienden los sabados",
+      "cuanto x el corte y la barba",
+      "va, orita paso x el local, sale",
     ],
   },
 ];
