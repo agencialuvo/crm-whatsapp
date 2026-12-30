@@ -24,6 +24,7 @@ export function ServiceMultiSelect({
   disabled = false,
   idPrefix,
   emptyHint = "Sin marcar ninguno, aplica a todos los servicios y ofertas.",
+  searchPlaceholder = "Buscar servicio u oferta…",
 }: {
   services: ServiceDto[];
   offers?: ComboDto[];
@@ -33,6 +34,7 @@ export function ServiceMultiSelect({
   disabled?: boolean;
   idPrefix: string;
   emptyHint?: string;
+  searchPlaceholder?: string;
 }) {
   const [q, setQ] = useState("");
   const chosen = useMemo(() => new Set(value), [value]);
@@ -87,8 +89,8 @@ export function ServiceMultiSelect({
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Buscar servicio u oferta…"
-            aria-label="Buscar servicio u oferta"
+            placeholder={searchPlaceholder}
+            aria-label={searchPlaceholder.replace("…", "")}
             className="pl-8"
             disabled={disabled}
           />

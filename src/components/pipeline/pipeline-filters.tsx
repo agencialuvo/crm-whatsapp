@@ -15,7 +15,10 @@ export function PipelineFilters({
   channels,
   onChange,
   onClear,
+  actions,
 }: {
+  /** Lo que va al extremo derecho de la barra (p. ej. «Gestionar etapas»). */
+  actions?: React.ReactNode;
   filters: BoardFiltersDto;
   channels: readonly Channel[];
   onChange: (patch: Partial<BoardFiltersDto>) => void;
@@ -58,6 +61,7 @@ export function PipelineFilters({
     <FilterBar
       className="border-b px-4 py-2 sm:px-6"
       testId="pipeline-filters"
+      actions={actions}
       activeCount={activeCount}
       onClear={() => {
         setSearchKey((k) => k + 1);

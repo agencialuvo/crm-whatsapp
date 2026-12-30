@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { HeaderTools } from "@/components/header-tools";
 import Link from "next/link";
 import { Cable, Plus, Sparkles, Trash2 } from "lucide-react";
 import { BrainStatusCard } from "@/components/agent/brain-status-card";
@@ -179,6 +180,7 @@ export function AgentClient({ canConfigure = false }: { canConfigure?: boolean }
             label="Agente encendido"
             onCheckedChange={(enabled) => void saveProfile({ enabled })}
           />
+          <HeaderTools />
         </div>
       </header>
 

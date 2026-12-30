@@ -12,7 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchSelect } from "@/components/ui/search-select";
 import { apiFetch, describeError } from "@/components/negocio/api";
-import { MediaImageField, type ImagenElegida } from "@/components/medios/media-picker";
+import { MediaImageField } from "@/components/medios/media-field";
+import type { ImagenElegida } from "@/components/medios/media-picker";
 import {
   loyaltySettingsInputSchema,
   MAX_MILESTONES,

@@ -195,7 +195,7 @@ export function ConversationList({
     <div className="flex h-full flex-col">
       <header className="border-b px-4 pb-3 pt-4">
         <div className="mb-3 flex items-center gap-2">
-          <h2 className="text-[17px] font-bold tracking-tight">Bandeja</h2>
+          <h3 className="text-[13.5px] font-semibold text-text-2">Conversaciones</h3>
           <span className="font-mono text-[12px] text-text-3">{total}</span>
           {multiChannel && (
             <div className="ml-auto flex items-center gap-1">

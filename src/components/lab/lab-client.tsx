@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { HeaderTools } from "@/components/header-tools";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -305,6 +306,7 @@ function Header({
           <Play className="h-4 w-4" />
           {running ? "Corrida en curso…" : "Correr evaluación"}
         </Button>
+        <HeaderTools />
       </div>
     </header>
   );

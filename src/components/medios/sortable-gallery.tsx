@@ -10,7 +10,10 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
-import { ChevronLeft, ChevronRight, Film, GripVertical, Plus, X } from "lucide-react";
+import { useState } from "react";
+import { createPortal } from "react-dom";
+import { ChevronLeft, ChevronRight, Eye, Film, GripVertical, Pencil, Plus, X } from "lucide-react";
+import { MediaViewDialog, RenombrarMedioDialog } from "@/components/medios/media-field";
 import { cn } from "@/lib/utils";
 
 /**
@@ -25,6 +28,8 @@ export type SortableGalleryItem = {
   /** Imagen, o el video (se pinta como `<video>`). */
   src: string;
   video?: boolean;
+  /** Nombre real en la biblioteca, si `name` es solo una etiqueta («Imagen 1»). Sin él se lee de la biblioteca. */
+  nombreReal?: string;
   /** Borde rojo (p. ej. un archivo que ya no se puede usar). */
   danger?: boolean;
   /** Etiqueta sobre la parte baja de la foto (estado, «Principal»…). */
@@ -41,6 +46,7 @@ export function SortableGallery({
   onReorder,
   onRemove,
   onAdd,
+  onRename,
   free,
   disabled,
   error,
@@ -55,6 +61,8 @@ export function SortableGallery({
   onReorder: (ids: string[]) => void;
   onRemove: (id: string) => void;
   onAdd: () => void;
+  /** Con esto, cada foto tiene «Renombrar» (el `id` es el del archivo en la biblioteca); recibe el nombre nuevo. */
+  onRename?: (id: string, nombre: string) => void;
   /** Cuántos lugares libres quedan (0 = sin recuadro «Agregar»). */
   free: number;
   disabled?: boolean;
@@ -70,6 +78,9 @@ export function SortableGallery({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
   const ids = items.map((i) => i.id);
+  // «Ver»: el mismo visor que el campo de un archivo y que Medios.
+  const [viendo, setViendo] = useState<SortableGalleryItem | null>(null);
+  const [renombrando, setRenombrando] = useState<SortableGalleryItem | null>(null);
 
   function move(from: number, to: number) {
     if (to < 0 || to >= ids.length) return;
@@ -100,6 +111,8 @@ export function SortableGallery({
                 onLeft={() => move(i, i - 1)}
                 onRight={() => move(i, i + 1)}
                 onRemove={() => onRemove(item.id)}
+                onView={() => setViendo(item)}
+                onRename={onRename ? () => setRenombrando(item) : undefined}
                 extras={extras?.(item, i)}
               />
             ))}
@@ -128,6 +141,25 @@ export function SortableGallery({
         </SortableContext>
       </DndContext>
       {items.length > 1 && <p className="text-xs text-text-3">Arrastra desde el asa o usa ◀ ▶ para cambiar el orden.</p>}
+      {viendo &&
+        createPortal(
+          <MediaViewDialog nombre={viendo.name} tipo={viendo.video ? "video" : "image"} src={viendo.src} onClose={() => setViendo(null)} />,
+          document.body
+        )}
+      {renombrando &&
+        onRename &&
+        createPortal(
+          <RenombrarMedioDialog
+            id={renombrando.id}
+            nombre={renombrando.nombreReal}
+            onClose={() => setRenombrando(null)}
+            onRenamed={(n) => {
+              onRename(renombrando.id, n);
+              setRenombrando(null);
+            }}
+          />,
+          document.body
+        )}
     </>
   );
 }
@@ -140,6 +172,8 @@ function GalleryTile({
   onLeft,
   onRight,
   onRemove,
+  onView,
+  onRename,
   extras,
 }: {
   item: SortableGalleryItem;
@@ -149,6 +183,8 @@ function GalleryTile({
   onLeft: () => void;
   onRight: () => void;
   onRemove: () => void;
+  onView: () => void;
+  onRename?: () => void;
   extras?: React.ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, disabled });
@@ -198,6 +234,14 @@ function GalleryTile({
           </button>
         </div>
         <div className="flex gap-1">
+          <button type="button" className={galleryButtonClass} onClick={onView} aria-label={`Ver ${item.name}`} title="Ver">
+            <Eye className="h-3.5 w-3.5" aria-hidden />
+          </button>
+          {onRename && (
+            <button type="button" className={galleryButtonClass} onClick={onRename} disabled={disabled} aria-label={`Renombrar ${item.name}`} title="Renombrar">
+              <Pencil className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          )}
           {extras}
           <button type="button" className={cn(galleryButtonClass, "hover:bg-danger")} onClick={onRemove} disabled={disabled} aria-label={`Quitar ${item.name} de la galería`}>
             <X className="h-3.5 w-3.5" aria-hidden />

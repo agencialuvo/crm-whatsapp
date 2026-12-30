@@ -1,20 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch, describeError } from "@/components/negocio/api";
-import { MediaImageField, type ImagenElegida } from "@/components/medios/media-picker";
+import { MediaImageField } from "@/components/medios/media-field";
+import type { ImagenElegida } from "@/components/medios/media-picker";
 import { CatalogGalleryField, galleryChanged } from "@/components/negocio/catalog-gallery-field";
 import { DurationInput, Field, fieldErrors, MoneyInput, toInt } from "@/components/negocio/fields";
 import { Modal, ModalFooter } from "@/components/negocio/modal";
 import { StaffSelect, staffIdsToSend, type StaffOption } from "@/components/negocio/staff-select";
 import { parseMoneyToCents } from "@/lib/money";
-import { centsToInput } from "@/lib/salon/format";
+import { ServiceMultiSelect } from "@/components/settings/service-multi-select";
+import { centsToInput, durationLabel, money } from "@/lib/salon/format";
 import { comboInputSchema, normalizeKeyword } from "@/lib/salon/schemas";
-import type { ComboDto } from "@/lib/salon/types";
+import type { ComboDto, ServiceDto } from "@/lib/salon/types";
 
 /**
  * Módulo SALON — alta y edición de una oferta de publicidad pagada.
@@ -27,11 +29,14 @@ export function ComboDialog({
   item,
   currency,
   staff,
+  services,
   onClose,
   onSaved,
 }: {
   item: ComboDto | null;
   currency: string;
+  /** Servicios del negocio para armar la oferta con ellos (opcional: la oferta también puede valer por sí sola). */
+  services: ServiceDto[];
   /** Todo el equipo, para elegir quién lo da. */
   staff: StaffOption[];
   onClose: () => void;
@@ -48,6 +53,12 @@ export function ComboDialog({
   const [staffEnabled, setStaffEnabled] = useState((item?.staffIds.length ?? 0) > 0);
   const [staffSelected, setStaffSelected] = useState<string[]>(item?.staffIds ?? []);
   const [description, setDescription] = useState(item?.description ?? "");
+  // Armar la oferta con servicios existentes es OPCIONAL: apagado, la oferta vale por sí sola (precio y duración propios).
+  const [withServices, setWithServices] = useState((item?.serviceIds.length ?? 0) > 0);
+  const [serviceIds, setServiceIds] = useState<string[]>(item?.serviceIds ?? []);
+  // Mientras el precio/duración no se hayan escrito a mano, siguen la suma de los servicios elegidos.
+  const [priceTouched, setPriceTouched] = useState(item != null);
+  const [durationTouched, setDurationTouched] = useState(item != null);
   const [price, setPrice] = useState(item ? centsToInput(item.priceCents) : "");
   const [duration, setDuration] = useState(item?.durationMinutes != null ? String(item.durationMinutes) : "");
   const [keyword, setKeyword] = useState(item?.keywordTrigger ?? "");
@@ -55,6 +66,28 @@ export function ComboDialog({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const chosenServices = useMemo(
+    () => serviceIds.map((id) => services.find((s) => s.id === id)).filter((s): s is ServiceDto => !!s),
+    [serviceIds, services]
+  );
+  const sum = useMemo(() => {
+    const fixed = chosenServices.filter((s) => s.priceMode === "fixed");
+    return {
+      cents: fixed.reduce((n, s) => n + s.priceCents, 0),
+      minutes: chosenServices.reduce((n, s) => n + (s.durationMinutes ?? 0), 0),
+      variable: chosenServices.length - fixed.length,
+    };
+  }, [chosenServices]);
+
+  function changeServices(next: string[]) {
+    setServiceIds(next);
+    const picked = next.map((id) => services.find((s) => s.id === id)).filter((s): s is ServiceDto => !!s);
+    const cents = picked.filter((s) => s.priceMode === "fixed").reduce((n, s) => n + s.priceCents, 0);
+    const minutes = picked.reduce((n, s) => n + (s.durationMinutes ?? 0), 0);
+    if (!priceTouched) setPrice(next.length > 0 && cents > 0 ? centsToInput(cents) : "");
+    if (!durationTouched) setDuration(next.length > 0 && minutes > 0 ? String(minutes) : "");
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -70,6 +103,8 @@ export function ComboDialog({
       active,
       imageMediaId: image?.id ?? null,
       staffIds: staffToSend.staffIds,
+      // Apagado el interruptor: `[]` quita los servicios (en un alta no hay nada que quitar).
+      serviceIds: withServices ? serviceIds : [],
       ...(galleryChanged(gallery, initialGallery) && { galleryMediaIds: gallery.map((g) => g.mediaId) }),
     });
     if (!parsed.success || staffToSend.error) {
@@ -131,6 +166,48 @@ export function ComboDialog({
           />
         </Field>
 
+        <div className="space-y-2 rounded-md border bg-subtle px-3 py-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium">Armar con servicios existentes</p>
+              <p className="text-xs text-text-3">
+                Opcional. Elige los servicios que incluye; sin esto, la oferta vale por sí sola.
+              </p>
+            </div>
+            <Switch
+              checked={withServices}
+              onCheckedChange={setWithServices}
+              label="Armar la oferta con servicios existentes"
+              disabled={busy}
+            />
+          </div>
+          {withServices && (
+            <div className="space-y-2 pt-1">
+              <ServiceMultiSelect
+                services={services}
+                value={serviceIds}
+                onChange={changeServices}
+                currency={currency}
+                disabled={busy}
+                idPrefix="cmb-svc"
+                searchPlaceholder="Buscar servicio…"
+                emptyHint="Marca los servicios que incluye la oferta."
+              />
+              {errors.serviceIds && <p className="text-xs text-danger-text">{errors.serviceIds}</p>}
+              {chosenServices.length > 0 && (
+                <p className="text-xs text-text-2">
+                  Suma de los servicios: <strong>{money(sum.cents, currency)}</strong>
+                  {sum.minutes > 0 && <> · {durationLabel(sum.minutes)}</>}
+                  {sum.variable > 0 && (
+                    <> ({sum.variable} de precio variable no {sum.variable === 1 ? "suma" : "suman"})</>
+                  )}
+                  . El precio de la oferta lo defines tú abajo.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
         <StaffSelect
           staff={staff}
           enabled={staffEnabled}
@@ -158,7 +235,10 @@ export function ComboDialog({
             <MoneyInput
               id="cmb-price"
               value={price}
-              onChange={setPrice}
+              onChange={(v) => {
+                setPriceTouched(true);
+                setPrice(v);
+              }}
               currency={currency}
               disabled={busy}
               invalid={!!errors.priceCents}
@@ -173,7 +253,10 @@ export function ComboDialog({
             <DurationInput
               id="cmb-duration"
               minutes={duration}
-              onChange={setDuration}
+              onChange={(v) => {
+                setDurationTouched(true);
+                setDuration(v);
+              }}
               disabled={busy}
               invalid={!!errors.durationMinutes}
             />
@@ -194,7 +277,7 @@ export function ComboDialog({
             id="cmb-keyword"
             value={keyword}
             maxLength={60}
-            placeholder="COMBO_FRESH"
+            placeholder="OFERTA_FRESH"
             autoCapitalize="characters"
             className="font-mono"
             onChange={(e) => setKeyword(e.target.value)}

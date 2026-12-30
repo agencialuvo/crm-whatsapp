@@ -68,7 +68,9 @@ import {
 } from "@/components/automatizaciones/step-extras";
 import { DEFAULT_CODE_JS, stepTypeChoices } from "@/lib/automation-canvas";
 import { tagColorClass } from "@/lib/tags";
-import { avisoDeMedioEnPaso, etiquetaDeOpcion, seOfreceEnPaso } from "@/lib/medios-estado";
+import { avisoDeMedioEnPaso, seOfreceEnPaso } from "@/lib/medios-estado";
+import { MediaField } from "@/components/medios/media-field";
+import type { MedioDto } from "@/lib/medios";
 import { countVariables } from "@/lib/templates";
 
 const NO_MEDIA: MediaOption[] = [];
@@ -302,15 +304,9 @@ export function StepDialog({
     () => STEP_TYPE_OPTIONS.filter((o) => (isBookingFlow || o.value !== "wait_until") && o.value !== "switch" && o.value !== "code_js" && o.value !== "end_flow"),
     [isBookingFlow]
   );
-  const mediaOptions = useMemo<SearchSelectOption[]>(
-    // 048: lo que WhatsApp no manda (AVIF, un video antiguo de más de 16 MB) no se ofrece: fallaría al enviarse.
-    () =>
-      media
-        .filter((m) => seOfreceEnPaso(m, mediaId))
-        .map((m) => ({ value: m.id, label: etiquetaDeOpcion(m) })),
-    [media, mediaId]
-  );
-  const chosenMedia = media.find((m) => m.id === mediaId);
+  // Lo recién elegido o subido en el campo trae sus detalles (aún no está en la lista que llegó con la pantalla).
+  const [pickedMedia, setPickedMedia] = useState<MedioDto | null>(null);
+  const chosenMedia = pickedMedia?.id === mediaId ? pickedMedia : media.find((m) => m.id === mediaId);
   const avisoMedio = avisoDeMedioEnPaso(chosenMedia);
   const tagOptions = useMemo<SearchSelectOption[]>(() => tags.map((t) => ({ value: t.id, label: t.name })), [tags]);
   const stageOptions = useMemo<SearchSelectOption[]>(() => stages.map((s) => ({ value: s.id, label: s.name })), [stages]);
@@ -1108,28 +1104,20 @@ export function StepDialog({
           </>
         ) : stepType === "send_media" ? (
           <>
-            <Field label="Archivo" required htmlFor="step-media" error={errors.mediaId} hint="Imágenes, videos (hasta 16 MB) y PDF de tu biblioteca de Medios.">
-              <SearchSelect
-                id="step-media"
-                value={mediaId}
-                onChange={setMediaId}
-                options={mediaOptions}
-                emptyLabel="Sin elegir"
-                searchPlaceholder="Buscar archivo…"
-                ariaLabel="Archivo a enviar"
-                disabled={busy}
-              />
-              {media.length === 0 && (
-                <p className="text-xs text-text-3">
-                  Aún no tienes archivos.{" "}
-                  <Link href="/medios" className="font-semibold underline">
-                    Sube uno en Medios
-                  </Link>
-                  .
-                </p>
-              )}
-              {mediaId && !chosenMedia && <p className="text-xs text-danger-text">Ese archivo ya no está en la biblioteca: elige otro.</p>}
-            </Field>
+            <MediaField
+              id="step-media"
+              label="Archivo"
+              tipos="multimedia"
+              value={mediaId ? { id: mediaId, url: `/api/medios/${mediaId}/archivo` } : null}
+              onChange={(v, m) => {
+                setMediaId(v?.id ?? "");
+                setPickedMedia(m ?? null);
+              }}
+              filtrar={(m) => seOfreceEnPaso(m, mediaId)}
+              error={errors.mediaId}
+              hint="Imágenes, videos (hasta 16 MB) y PDF de tu biblioteca de Medios."
+              disabled={busy}
+            />
             {avisoMedio && (
               <p
                 role={avisoMedio.tono === "error" ? "alert" : "status"}
@@ -1141,20 +1129,6 @@ export function StepDialog({
               >
                 {avisoMedio.texto}
               </p>
-            )}
-            {chosenMedia && (
-              <div className="overflow-hidden rounded-md border bg-subtle">
-                {chosenMedia.tipo === "document" ? (
-                  <a href={chosenMedia.ruta} target="_blank" rel="noreferrer" className="block px-3 py-4 text-sm font-semibold underline">
-                    PDF · {chosenMedia.nombre}
-                  </a>
-                ) : chosenMedia.tipo === "video" ? (
-                  <video src={chosenMedia.urlVariante ?? chosenMedia.ruta} controls preload="metadata" className="max-h-56 w-full bg-black" aria-label={`Vista previa de ${chosenMedia.nombre}`} />
-                ) : (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={chosenMedia.ruta} alt={`Vista previa de ${chosenMedia.nombre}`} className="max-h-56 w-full object-contain" />
-                )}
-              </div>
             )}
             <Field label="Leyenda (opcional)" htmlFor="step-caption" error={errors.caption} hint="Puedes usar {{nombre}}, {{fecha}}, {{hora}}, {{servicio}} y, en un flujo de premio de fidelidad, {{premio}}, {{descuento}} y {{sellos}}.">
               <Textarea

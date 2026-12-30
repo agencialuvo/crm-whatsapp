@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { HeaderTools } from "@/components/header-tools";
 import type {
   AdsBlockDto,
   BotBlockDto,
@@ -142,7 +143,10 @@ export function ResultsClient({
             Ventas, el trabajo del agente, de dónde llegan y qué se está cayendo.
           </p>
         </div>
-        <RangePicker value={range} onChange={setRange} today={today} />
+        <div className="flex flex-wrap items-center gap-3">
+          <RangePicker value={range} onChange={setRange} today={today} />
+          <HeaderTools />
+        </div>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">

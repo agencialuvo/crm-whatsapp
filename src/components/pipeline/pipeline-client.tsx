@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { HeaderTools } from "@/components/header-tools";
 import Link from "next/link";
 import {
   DndContext,
@@ -389,12 +390,15 @@ export function PipelineClient({ channels = [] }: { channels?: readonly Channel[
     <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-6 sm:py-4">
         <h2 className="text-[17px] font-bold tracking-tight">Pipeline</h2>
-        <Button variant="outline" size="sm" onClick={() => setManaging(true)}>
-          <Settings2 className="h-4 w-4" /> Gestionar etapas
-        </Button>
+        <HeaderTools />
       </header>
 
       <PipelineFilters
+        actions={
+          <Button variant="outline" size="sm" onClick={() => setManaging(true)}>
+            <Settings2 className="h-4 w-4" /> Gestionar etapas
+          </Button>
+        }
         filters={filters}
         channels={channels}
         onChange={changeFilters}

@@ -7,6 +7,7 @@ import { ArrowRight, Check, Power } from "lucide-react";
 import type { Guide } from "@/server/onboarding/guide";
 import { cn } from "@/lib/utils";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { HeaderTools } from "@/components/header-tools";
 
 /**
  * La primera pantalla (issue #86): los pasos con su avance y, al final, el
@@ -54,7 +55,12 @@ export function OnboardingClient({
   }
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="flex h-full flex-col">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-6 sm:py-4">
+        <p className="text-[17px] font-bold tracking-tight">Guía de inicio</p>
+        <HeaderTools />
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-3xl space-y-6 p-4 sm:p-8">
         <header>
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -199,6 +205,7 @@ export function OnboardingClient({
             </>
           )}
         </section>
+      </div>
       </div>
     </div>
   );

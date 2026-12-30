@@ -58,6 +58,7 @@ export function CatalogGalleryField({
   const items: SortableGalleryItem[] = value.map((v) => ({
     id: v.mediaId,
     name: v.nombre,
+    nombreReal: v.nombre,
     src: v.tipo === "video" ? (v.urlVariante ?? v.ruta) : v.ruta,
     video: v.tipo === "video",
     danger: v.noEnviable,
@@ -117,6 +118,7 @@ export function CatalogGalleryField({
         }}
         onRemove={(mid) => onChange(value.filter((x) => x.mediaId !== mid))}
         onAdd={() => setPicking(true)}
+        onRename={(mid, nombre) => onChange(value.map((v) => (v.mediaId === mid ? { ...v, nombre } : v)))}
       />
       {avisos.map((a, i) => (
         <p

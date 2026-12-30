@@ -22,8 +22,10 @@ export type Envio = {
  * quien la usa con cada imagen subida. Lo comparten el campo «Imagen» (que
  * acepta arrastrar encima) y la ventana de la galería (que además acepta pegar).
  */
-export function useImageUpload(onUploaded: (medio: MedioDto) => void, opts: { svg?: boolean } = {}) {
+export function useImageUpload(onUploaded: (medio: MedioDto) => void, opts: { svg?: boolean; multimedia?: boolean } = {}) {
   const svg = opts.svg === true;
+  // Multimedia: además de imágenes admite video y PDF (el campo estándar de archivos); si no, solo imágenes.
+  const multimedia = opts.multimedia === true;
   const [envios, setEnvios] = useState<Envio[]>([]);
   const contador = useRef(0);
   // El que llama puede cambiar de función en cada render; se usa siempre la última.
@@ -35,7 +37,7 @@ export function useImageUpload(onUploaded: (medio: MedioDto) => void, opts: { sv
     const lote = archivos.map((file) => {
       contador.current += 1;
       const v = validarMedio(file.name, file.type, file.size, { svg });
-      return { file, key: `up-${contador.current}`, v, esVideo: v.ok && v.formato.tipo === "video" };
+      return { file, key: `up-${contador.current}`, v, esVideo: !multimedia && v.ok && v.formato.tipo === "video" };
     });
     setEnvios((prev) => [
       ...prev,
@@ -61,7 +63,7 @@ export function useImageUpload(onUploaded: (medio: MedioDto) => void, opts: { sv
           file,
           (f) => setEnvios((prev) => prev.map((e) => (e.key === key ? { ...e, progreso: f } : e))),
           // El servidor también lo exige: la pantalla sola no es una barrera.
-          "image",
+          multimedia ? undefined : "image",
           svg
         );
         setEnvios((prev) => prev.filter((e) => e.key !== key));
@@ -73,7 +75,7 @@ export function useImageUpload(onUploaded: (medio: MedioDto) => void, opts: { sv
         );
       }
     }
-  }, [svg]);
+  }, [svg, multimedia]);
 
   const descartar = useCallback(
     (key: string) => setEnvios((prev) => prev.filter((e) => e.key !== key)),

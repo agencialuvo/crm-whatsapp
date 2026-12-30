@@ -165,6 +165,9 @@ export function normalizeKeyword(raw: string): string {
     .replace(/[^A-Z0-9_-]/g, "");
 }
 
+/** Cuántos servicios admite una oferta. */
+export const COMBO_SERVICES_MAX = 20;
+
 const KEYWORD_MIN = 3;
 const KEYWORD_MAX = 40;
 
@@ -188,6 +191,15 @@ export const comboInputSchema = z.object({
   imageMediaId,
   staffIds,
   galleryMediaIds,
+  /**
+   * Servicios que incluye la oferta (opcional: una oferta puede no incluir ninguno). `[]` los quita; ausente = no se toca.
+   * Qué ids valen (de este negocio y no archivados) lo decide el servidor.
+   */
+  serviceIds: z
+    .array(z.string().min(1).max(64))
+    .max(COMBO_SERVICES_MAX, `Una oferta incluye como máximo ${COMBO_SERVICES_MAX} servicios`)
+    .optional()
+    .transform((v) => (v === undefined ? v : [...new Set(v)])),
 });
 export type ComboInput = z.infer<typeof comboInputSchema>;
 

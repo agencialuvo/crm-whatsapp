@@ -59,7 +59,12 @@ function toServiceDto(r: ServiceRow, staffIds: string[], gallery: CatalogGallery
   };
 }
 
-function toComboDto(r: ComboRow, staffIds: string[], gallery: CatalogGalleryItemDto[] = []): ComboDto {
+function toComboDto(
+  r: ComboRow,
+  staffIds: string[],
+  gallery: CatalogGalleryItemDto[] = [],
+  serviceIds: string[] = []
+): ComboDto {
   return {
     id: r.id,
     name: r.name,
@@ -71,6 +76,7 @@ function toComboDto(r: ComboRow, staffIds: string[], gallery: CatalogGalleryItem
     imageMediaId: r.imageMediaId,
     imageUrl: imageUrlOf(r.imageMediaId),
     staffIds,
+    serviceIds,
     gallery,
   };
 }
@@ -140,6 +146,74 @@ async function setComboStaff(
       .insert(schema.comboStaff)
       .values(ids.map((staffId) => ({ organizationId, comboId, staffId })));
   }
+}
+
+/** Los servicios elegidos de una oferta deben ser de este negocio y no estar archivados. */
+async function assertComboServices(tx: Tx, organizationId: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const found = await tx
+    .select({ id: schema.service.id })
+    .from(schema.service)
+    .where(
+      scoped(
+        schema.service.organizationId,
+        organizationId,
+        inArray(schema.service.id, ids),
+        isNull(schema.service.deletedAt)
+      )
+    );
+  if (found.length !== ids.length) {
+    throw new SalonError(
+      "service_not_found",
+      422,
+      "Alguno de los servicios elegidos ya no existe. Revisa la lista."
+    );
+  }
+}
+
+/** Reemplaza los servicios de una oferta, conservando el orden en que llegan. `[]` = ninguno. */
+async function setComboServices(
+  tx: Tx,
+  organizationId: string,
+  comboId: string,
+  ids: string[]
+): Promise<void> {
+  await tx.delete(schema.comboService).where(eq(schema.comboService.comboId, comboId));
+  if (ids.length > 0) {
+    await tx
+      .insert(schema.comboService)
+      .values(ids.map((serviceId, sortOrder) => ({ organizationId, comboId, serviceId, sortOrder })));
+  }
+}
+
+/** Servicios incluidos de cada oferta (sin los archivados), en su orden. */
+async function comboServiceMap(organizationId: string): Promise<Map<string, string[]>> {
+  const rows = await getDb()
+    .select({ comboId: schema.comboService.comboId, serviceId: schema.comboService.serviceId })
+    .from(schema.comboService)
+    .innerJoin(schema.service, eq(schema.service.id, schema.comboService.serviceId))
+    .where(scoped(schema.comboService.organizationId, organizationId, isNull(schema.service.deletedAt)))
+    .orderBy(asc(schema.comboService.sortOrder));
+  const map = new Map<string, string[]>();
+  for (const r of rows) map.set(r.comboId, [...(map.get(r.comboId) ?? []), r.serviceId]);
+  return map;
+}
+
+async function comboServiceIds(tx: Tx, organizationId: string, id: string): Promise<string[]> {
+  const rows = await tx
+    .select({ serviceId: schema.comboService.serviceId })
+    .from(schema.comboService)
+    .innerJoin(schema.service, eq(schema.service.id, schema.comboService.serviceId))
+    .where(
+      scoped(
+        schema.comboService.organizationId,
+        organizationId,
+        eq(schema.comboService.comboId, id),
+        isNull(schema.service.deletedAt)
+      )
+    )
+    .orderBy(asc(schema.comboService.sortOrder));
+  return rows.map((r) => r.serviceId);
 }
 
 async function serviceStaffIds(tx: Tx, organizationId: string, id: string): Promise<string[]> {
@@ -401,11 +475,14 @@ export async function listCombos(organizationId: string): Promise<ComboDto[]> {
     .from(schema.combo)
     .where(scoped(schema.combo.organizationId, organizationId))
     .orderBy(asc(schema.combo.name));
-  const [staffBy, galleryBy] = await Promise.all([
+  const [staffBy, galleryBy, servicesBy] = await Promise.all([
     comboStaffMap(organizationId),
     catalogGalleryMap(organizationId, "combo"),
+    comboServiceMap(organizationId),
   ]);
-  return rows.map((r) => toComboDto(r, staffBy.get(r.id) ?? [], galleryBy.get(r.id) ?? []));
+  return rows.map((r) =>
+    toComboDto(r, staffBy.get(r.id) ?? [], galleryBy.get(r.id) ?? [], servicesBy.get(r.id) ?? [])
+  );
 }
 
 export async function createCombo(
@@ -415,6 +492,7 @@ export async function createCombo(
   try {
     return await getDb().transaction(async (tx) => {
       await assertRefs(tx, organizationId, input);
+      await assertComboServices(tx, organizationId, input.serviceIds ?? []);
       const [row] = await tx
         .insert(schema.combo)
         .values({
@@ -432,10 +510,12 @@ export async function createCombo(
         .returning();
       const staffIds = input.staffIds ?? [];
       await setComboStaff(tx, organizationId, row!.id, staffIds);
+      const serviceIds = input.serviceIds ?? [];
+      await setComboServices(tx, organizationId, row!.id, serviceIds);
       // 0106 — La galería del agente, en la MISMA transacción.
       const gallery = input.galleryMediaIds ?? [];
       if (gallery.length > 0) await setCatalogGallery(tx, organizationId, "combo", row!.id, gallery, []);
-      return toComboDto(row!, staffIds, await galleryOf(tx, organizationId, "combo", row!.id));
+      return toComboDto(row!, staffIds, await galleryOf(tx, organizationId, "combo", row!.id), serviceIds);
     });
   } catch (err) {
     if (isPgError(err, UNIQUE_VIOLATION)) throw KEYWORD_TAKEN;
@@ -451,6 +531,7 @@ export async function updateCombo(
   try {
     return await getDb().transaction(async (tx) => {
       await assertRefs(tx, organizationId, patch);
+      await assertComboServices(tx, organizationId, patch.serviceIds ?? []);
       const set = {
         ...(patch.name !== undefined && { name: patch.name }),
         ...(patch.description !== undefined && { description: patch.description ?? "" }),
@@ -473,6 +554,8 @@ export async function updateCombo(
           : await tx.select().from(schema.combo).where(where).limit(1);
       if (!row) throw new SalonError("not_found", 404, "La oferta no existe");
       if (patch.staffIds !== undefined) await setComboStaff(tx, organizationId, id, patch.staffIds);
+      // Ausente no toca los servicios incluidos; `[]` los quita todos.
+      if (patch.serviceIds !== undefined) await setComboServices(tx, organizationId, id, patch.serviceIds);
       // 0106 — Ausente no toca la galería; `[]` la vacía.
       if (patch.galleryMediaIds !== undefined) {
         await setCatalogGallery(tx, organizationId, "combo", id, patch.galleryMediaIds);
@@ -480,7 +563,8 @@ export async function updateCombo(
       return toComboDto(
         row,
         await comboStaffIds(tx, organizationId, id),
-        await galleryOf(tx, organizationId, "combo", id)
+        await galleryOf(tx, organizationId, "combo", id),
+        await comboServiceIds(tx, organizationId, id)
       );
     });
   } catch (err) {

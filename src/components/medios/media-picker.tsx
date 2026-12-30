@@ -2,21 +2,23 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Film, ImagePlus, Search, Trash2, Upload, X } from "lucide-react";
+import { Check, FileText, Film, Search, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { ConfirmDialog, Modal, ModalFooter } from "@/components/negocio/modal";
 import { EnviosList, useImageUpload } from "@/components/medios/image-upload";
 import {
   ACCEPT_ICONOS,
   ACCEPT_IMAGENES,
+  ACCEPT_MEDIOS,
   formatBytes,
+  resumenDeLimites,
   resumenDeLimitesIcono,
   resumenDeLimitesImagen,
   type MedioDto,
 } from "@/lib/medios";
+import { origenDeVista } from "@/lib/medios-estado";
 import { cn } from "@/lib/utils";
 
 /** La imagen elegida: su id en la biblioteca y la URL con la que se pinta. */
@@ -25,151 +27,6 @@ export type ImagenElegida = { id: string; url: string };
 /** ¿Lo que se arrastra trae archivos (y no, por ejemplo, texto seleccionado)? */
 function traeArchivos(e: React.DragEvent): boolean {
   return Array.from(e.dataTransfer.types).includes("Files");
-}
-
-/**
- * Campo «Imagen» de los formularios: sin imagen muestra un recuadro para
- * elegirla; con imagen, una previsualización con «Cambiar imagen» y
- * «Eliminar». La imagen sale SIEMPRE de la biblioteca de Medios (no se escribe
- * una URL a mano): se elige una existente, o se ARRASTRA una nueva sobre el
- * propio campo —se sube y queda elegida—.
- */
-export function MediaImageField({
-  id,
-  value,
-  onChange,
-  disabled,
-  error,
-  label = "Imagen (opcional)",
-  permitirSvg = false,
-}: {
-  id: string;
-  /** El título del campo; por defecto «Imagen (opcional)». */
-  label?: string;
-  value: ImagenElegida | null;
-  onChange: (value: ImagenElegida | null) => void;
-  disabled?: boolean;
-  error?: string;
-  /** Admite también SVG (iconos, como el de los sellos). */
-  permitirSvg?: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const [arrastrando, setArrastrando] = useState(false);
-  const { envios, subir, descartar, subiendo } = useImageUpload((m) => onChange({ id: m.id, url: m.ruta }), { svg: permitirSvg });
-  const bloqueado = disabled || subiendo;
-
-  return (
-    // Un grupo con su título: la etiqueta NO se asocia al botón (si lo estuviera,
-    // su nombre accesible pasaría a ser «Imagen (opcional)» y no «Elegir imagen»).
-    <div className="space-y-1.5" role="group" aria-labelledby={`${id}-titulo`}>
-      <Label id={`${id}-titulo`}>{label}</Label>
-      <div
-        className="relative"
-        onDragEnter={(e) => {
-          if (!bloqueado && traeArchivos(e)) setArrastrando(true);
-        }}
-        onDragOver={(e) => {
-          if (!bloqueado && traeArchivos(e)) e.preventDefault();
-        }}
-        onDragLeave={(e) => {
-          // Pasar de un hijo a otro no es salir del campo.
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setArrastrando(false);
-        }}
-        onDrop={(e) => {
-          if (bloqueado || !traeArchivos(e)) return;
-          e.preventDefault();
-          setArrastrando(false);
-          void subir(Array.from(e.dataTransfer.files));
-        }}
-      >
-        {value ? (
-          <div className="overflow-hidden rounded-md border bg-subtle">
-            <div className="flex aspect-[16/9] items-center justify-center bg-muted">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={value.url} alt="Imagen elegida" className="h-full w-full object-cover" />
-            </div>
-            <div className="flex flex-wrap items-center gap-2 p-2">
-              <Button
-                id={id}
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setOpen(true)}
-                disabled={bloqueado}
-              >
-                <ImagePlus className="h-4 w-4" aria-hidden />
-                Cambiar imagen
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => onChange(null)}
-                disabled={bloqueado}
-                className="text-danger-text hover:text-danger-text"
-              >
-                <X className="h-4 w-4" aria-hidden />
-                Eliminar
-              </Button>
-              <span className="text-xs text-text-3">o arrastra otra imagen aquí</span>
-            </div>
-          </div>
-        ) : (
-          <button
-            id={id}
-            type="button"
-            onClick={() => setOpen(true)}
-            disabled={bloqueado}
-            className={cn(
-              "flex w-full flex-col items-center gap-1 rounded-md border border-dashed px-4 py-5 text-sm text-text-2 transition-colors",
-              "hover:border-brand hover:bg-brand-tint hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-              error && "border-danger"
-            )}
-          >
-            <ImagePlus className="h-6 w-6" strokeWidth={1.6} aria-hidden />
-            <span className="font-semibold">Elegir imagen</span>
-            <span className="text-xs text-text-3">De tu biblioteca o arrastra una nueva aquí</span>
-          </button>
-        )}
-
-        {arrastrando && (
-          <div
-            className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-brand bg-brand-tint"
-            aria-hidden
-          >
-            <p className="flex items-center gap-2 text-sm font-semibold text-brand">
-              <Upload className="h-5 w-5" /> Suelta la imagen para subirla
-            </p>
-          </div>
-        )}
-      </div>
-
-      <p className="text-xs text-text-3">{permitirSvg ? resumenDeLimitesIcono() : resumenDeLimitesImagen()}</p>
-      <EnviosList envios={envios} onDismiss={descartar} />
-      {error && (
-        <p role="alert" className="text-xs text-danger-text">
-          {error}
-        </p>
-      )}
-      {open &&
-        createPortal(
-          <MediaPickerDialog
-            selectedId={value?.id ?? null}
-            permitirSvg={permitirSvg}
-            onClose={() => setOpen(false)}
-            // Borrada de la galería = ya no existe: la previsualización se quita al instante.
-            onDeleted={(borrada) => {
-              if (value?.id === borrada) onChange(null);
-            }}
-            onPick={(m) => {
-              onChange({ id: m.id, url: m.ruta });
-              setOpen(false);
-            }}
-          />,
-          document.body
-        )}
-    </div>
-  );
 }
 
 /**
@@ -184,9 +41,15 @@ export function MediaPickerDialog({
   onClose,
   onDeleted,
   permitirSvg = false,
+  multimedia = false,
+  filtrar,
 }: {
   selectedId: string | null;
   permitirSvg?: boolean;
+  /** Imágenes, videos y PDF (el campo estándar de archivos); por defecto solo imágenes. */
+  multimedia?: boolean;
+  /** Qué medios se ofrecen (p. ej. solo los enviables por WhatsApp); el ya elegido siempre se muestra. */
+  filtrar?: (medio: MedioDto) => boolean;
   onPick: (medio: MedioDto) => void;
   onClose: () => void;
   /** Se borró una imagen de la galería (para que quien la usa se entere). */
@@ -206,22 +69,23 @@ export function MediaPickerDialog({
     setEsCelular(window.matchMedia("(pointer: coarse)").matches);
   }, []);
 
+  const cosa = multimedia ? "archivo" : "imagen";
   const { envios, subir, descartar, subiendo } = useImageUpload((medio) => {
     setItems((prev) => [medio, ...(prev ?? [])]);
     // Lo recién subido es lo que se quiere usar.
     setSelected(medio.id);
-    setExito(`«${medio.nombre}» se subió y quedó seleccionada.`);
-  }, { svg: permitirSvg });
+    setExito(`«${medio.nombre}» se subió y quedó ${multimedia ? "seleccionado" : "seleccionada"}.`);
+  }, { svg: permitirSvg, multimedia });
 
   const cargar = useCallback(async () => {
     setLoadError(null);
     try {
-      const r = await apiFetch<{ medios: MedioDto[] }>("/api/medios?tipo=image");
+      const r = await apiFetch<{ medios: MedioDto[] }>(multimedia ? "/api/medios" : "/api/medios?tipo=image");
       setItems(r.medios);
     } catch (err) {
       setLoadError(describeError(err));
     }
-  }, []);
+  }, [multimedia]);
 
   useEffect(() => {
     void cargar();
@@ -231,7 +95,7 @@ export function MediaPickerDialog({
   useEffect(() => {
     function onPaste(e: ClipboardEvent) {
       const archivos = Array.from(e.clipboardData?.files ?? []).filter((f) =>
-        f.type.startsWith("image/")
+        multimedia ? f.type.startsWith("image/") || f.type.startsWith("video/") || f.type === "application/pdf" : f.type.startsWith("image/")
       );
       if (archivos.length === 0) return;
       e.preventDefault();
@@ -240,14 +104,15 @@ export function MediaPickerDialog({
     }
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
-  }, [subir]);
+  }, [subir, multimedia]);
 
   const elegido = items?.find((m) => m.id === selected) ?? null;
 
   // Búsqueda por nombre, en vivo; sin tildes ni mayúsculas («peluquero» encuentra «Peluquero»).
   const fold = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const q = fold(query.trim());
-  const visibles = q ? (items ?? []).filter((m) => fold(m.nombre).includes(q)) : (items ?? []);
+  const ofrecidos = filtrar ? (items ?? []).filter((m) => filtrar(m) || m.id === selectedId) : (items ?? []);
+  const visibles = q ? ofrecidos.filter((m) => fold(m.nombre).includes(q)) : ofrecidos;
 
   async function borrar(m: MedioDto) {
     await apiFetch(`/api/medios/${m.id}`, { method: "DELETE" });
@@ -260,8 +125,12 @@ export function MediaPickerDialog({
 
   return (
     <Modal
-      title="Elegir imagen"
-      description="Haz clic en una imagen de la galería para elegirla, o sube una nueva."
+      title={multimedia ? "Elegir archivo" : "Elegir imagen"}
+      description={
+        multimedia
+          ? "Haz clic en un archivo de la biblioteca para elegirlo, o sube uno nuevo."
+          : "Haz clic en una imagen de la galería para elegirla, o sube una nueva."
+      }
       onClose={onClose}
       busy={subiendo}
       size="lg"
@@ -300,21 +169,23 @@ export function MediaPickerDialog({
           )}
         >
           <Upload className="h-6 w-6 text-brand" strokeWidth={1.6} aria-hidden />
-          <span className="text-sm font-semibold">Subir imagen nueva</span>
+          <span className="text-sm font-semibold">{multimedia ? "Subir archivo nuevo" : "Subir imagen nueva"}</span>
           <span className="text-xs text-text-2">
             Toca o haz clic para buscarla en tu {esCelular ? "galería o archivos" : "equipo"}
             {esCelular ? "" : <>, arrástrala aquí o pégala con{" "}
             <kbd className="rounded border bg-subtle px-1">Ctrl</kbd> +{" "}
             <kbd className="rounded border bg-subtle px-1">V</kbd></>}
           </span>
-          <span className="text-xs text-text-3">{permitirSvg ? resumenDeLimitesIcono() : resumenDeLimitesImagen()}</span>
+          <span className="text-xs text-text-3">
+            {multimedia ? resumenDeLimites() : permitirSvg ? resumenDeLimitesIcono() : resumenDeLimitesImagen()}
+          </span>
         </button>
         {/* El input real, oculto: solo lo activa el botón de arriba. Sin `capture`:
             eso forzaría la cámara y quitaría la galería. */}
         <input
           ref={inputRef}
           type="file"
-          accept={permitirSvg ? ACCEPT_ICONOS : ACCEPT_IMAGENES}
+          accept={multimedia ? ACCEPT_MEDIOS : permitirSvg ? ACCEPT_ICONOS : ACCEPT_IMAGENES}
           className="sr-only"
           tabIndex={-1}
           aria-hidden
@@ -376,8 +247,8 @@ export function MediaPickerDialog({
               onChange={(e) => setQuery(e.target.value)}
               // Enter en el buscador no debe enviar el formulario que está detrás.
               onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
-              placeholder="Buscar imagen por nombre"
-              aria-label="Buscar imagen por nombre"
+              placeholder={`Buscar ${cosa} por nombre`}
+              aria-label={`Buscar ${cosa} por nombre`}
               autoComplete="off"
               className="pl-8"
             />
@@ -399,11 +270,13 @@ export function MediaPickerDialog({
           </div>
         ) : items.length === 0 ? (
           <p className="rounded-md border border-dashed px-4 py-8 text-center text-sm text-text-3">
-            Tu galería aún no tiene imágenes. Sube la primera arrastrándola aquí o con «Subir imagen nueva».
+            {multimedia
+              ? "Tu biblioteca aún no tiene archivos. Sube el primero arrastrándolo aquí o con «Subir archivo nuevo»."
+              : "Tu galería aún no tiene imágenes. Sube la primera arrastrándola aquí o con «Subir imagen nueva»."}
           </p>
         ) : visibles.length === 0 ? (
           <p className="rounded-md border border-dashed px-4 py-8 text-center text-sm text-text-3">
-            Ninguna imagen coincide con «{query.trim()}».
+            Ningún {cosa} coincide con «{query.trim()}».
           </p>
         ) : (
           <>
@@ -428,8 +301,20 @@ export function MediaPickerDialog({
                         activo && "ring-2 ring-brand ring-offset-2 ring-offset-background"
                       )}
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={m.ruta} alt="" loading="lazy" className="h-full w-full object-cover" />
+                      {m.tipo === "document" ? (
+                        <span className="flex h-full w-full flex-col items-center justify-center gap-1 p-1 text-text-3">
+                          <FileText className="h-7 w-7" aria-hidden />
+                          <span className="w-full truncate text-center text-[11px]">PDF</span>
+                        </span>
+                      ) : m.tipo === "video" ? (
+                        <>
+                          <video src={origenDeVista(m)} preload="metadata" muted playsInline className="h-full w-full object-cover" />
+                          <Film className="absolute left-1.5 top-1.5 h-4 w-4 text-white drop-shadow" aria-hidden />
+                        </>
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={m.ruta} alt="" loading="lazy" className="h-full w-full object-cover" />
+                      )}
                       {activo && (
                         <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-brand text-brand-fg">
                           <Check className="h-3.5 w-3.5 group-hover:hidden" aria-hidden />
@@ -453,7 +338,7 @@ export function MediaPickerDialog({
               })}
             </ul>
             <p className="mt-2 text-xs text-text-3">
-              Un clic elige la imagen; otro clic sobre la misma le quita la selección.
+              {multimedia ? "Un clic elige el archivo; otro clic sobre el mismo le quita la selección." : "Un clic elige la imagen; otro clic sobre la misma le quita la selección."}
               {q && ` Mostrando ${visibles.length} de ${items?.length ?? 0}.`}
             </p>
           </>
@@ -465,7 +350,7 @@ export function MediaPickerDialog({
             aria-hidden
           >
             <p className="flex items-center gap-2 text-sm font-semibold text-brand">
-              <Upload className="h-5 w-5" /> Suelta la imagen para subirla
+              <Upload className="h-5 w-5" /> {multimedia ? "Suelta el archivo para subirlo" : "Suelta la imagen para subirla"}
             </p>
           </div>
         )}
@@ -476,14 +361,14 @@ export function MediaPickerDialog({
           Cancelar
         </Button>
         <Button type="button" onClick={() => elegido && onPick(elegido)} disabled={!elegido || subiendo}>
-          Usar esta imagen
+          {multimedia ? "Usar este archivo" : "Usar esta imagen"}
         </Button>
       </ModalFooter>
 
       {borrando &&
         createPortal(
           <ConfirmDialog
-            title="Borrar imagen"
+            title={multimedia ? "Borrar archivo" : "Borrar imagen"}
             message={
               <>
                 Se borrará <strong>«{borrando.nombre}»</strong> de la galería. Si la usa un servicio, una

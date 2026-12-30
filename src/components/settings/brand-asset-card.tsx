@@ -3,12 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
-import { Images, ImageUp, Trash2 } from "lucide-react";
+import { Eye, Images, ImageUp, Pencil, X } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Modal, ModalFooter } from "@/components/negocio/modal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { MediaPickerDialog } from "@/components/medios/media-picker";
+import { MediaViewDialog } from "@/components/medios/media-field";
 
-export type StoredAsset = { mime: string; version: number } | null;
+export type StoredAsset = { mime: string; version: number; nombre?: string } | null;
 
 const FORMAT_LABEL: Record<string, string> = {
   "image/png": "PNG",
@@ -110,6 +114,8 @@ export function BrandAssetCard({
   const [actual, setActual] = useState<StoredAsset>(initial);
   const [galeria, setGaleria] = useState(false);
   const [confirmar, setConfirmar] = useState(false);
+  const [viendo, setViendo] = useState(false);
+  const [renombrando, setRenombrando] = useState(false);
 
   // Si la página vuelve a pasar lo guardado (tras `router.refresh()`), esa es la verdad.
   useEffect(() => {
@@ -215,10 +221,11 @@ export function BrandAssetCard({
         <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex items-center gap-4">
+        {/* La misma tarjeta que el campo de archivos de los formularios y que Medios: vista previa, nombre/estado y acciones. */}
+        <div className="flex items-center gap-4 rounded-md border bg-subtle p-3">
           {preview(ownSrc)}
           <div className="min-w-0 flex-1 space-y-0.5">
-            <p className="text-sm font-medium">{hasOwn ? `${cap(Noun)} propio` : `Sin ${Noun} propio`}</p>
+            <p className="text-sm font-medium">{hasOwn ? (actual?.nombre ?? `${cap(Noun)} propio`) : `Sin ${Noun} propio`}</p>
             <p className="text-xs text-text-3">{hasOwn ? (info ?? "Leyendo detalles…") : emptyNote}</p>
             {hasOwn && <p className="text-xs text-text-3">{ownNote}</p>}
           </div>
@@ -236,12 +243,22 @@ export function BrandAssetCard({
           }}
         />
         <div className="flex flex-wrap items-center gap-2">
+          {hasOwn && ownSrc && (
+            <Button variant="outline" disabled={disabled} onClick={() => setViendo(true)}>
+              <Eye className="h-4 w-4" /> Ver
+            </Button>
+          )}
+          {hasOwn && (
+            <Button variant="outline" disabled={disabled} onClick={() => setRenombrando(true)}>
+              <Pencil className="h-4 w-4" /> Renombrar
+            </Button>
+          )}
           <Button variant="secondary" disabled={disabled} onClick={() => input.current?.click()}>
             <ImageUp className="h-4 w-4" />
             {busy === "subir" ? "Subiendo…" : hasOwn ? `Cambiar ${Noun}` : `Subir ${Noun}`}
           </Button>
           <Button variant="secondary" disabled={disabled} onClick={() => setGaleria(true)}>
-            <Images className="h-4 w-4" /> Elegir de la galería
+            <Images className="h-4 w-4" /> Elegir de la biblioteca
           </Button>
           {hasOwn &&
             (confirmar ? (
@@ -256,7 +273,7 @@ export function BrandAssetCard({
               </span>
             ) : (
               <Button variant="ghost" disabled={disabled} onClick={() => setConfirmar(true)}>
-                <Trash2 className="h-4 w-4" /> {busy === "quitar" ? "Eliminando…" : "Eliminar"}
+                <X className="h-4 w-4" /> {busy === "quitar" ? "Quitando…" : "Quitar"}
               </Button>
             ))}
         </div>
@@ -267,6 +284,21 @@ export function BrandAssetCard({
           </p>
         )}
         {error && <p className="text-sm text-destructive">{error}</p>}
+        {viendo && ownSrc && createPortal(<MediaViewDialog nombre={actual?.nombre ?? cap(noun)} tipo="image" src={ownSrc} onClose={() => setViendo(false)} />, document.body)}
+        {renombrando && actual && (
+          <RenombrarAsset
+            inicial={actual.nombre ?? `${cap(Noun)} propio`}
+            endpoint={endpoint}
+            field={field}
+            onClose={() => setRenombrando(false)}
+            onRenamed={(a) => {
+              setActual(a);
+              setRenombrando(false);
+              setNotice("Nombre actualizado.");
+              router.refresh();
+            }}
+          />
+        )}
         {galeria &&
           createPortal(
             <MediaPickerDialog selectedId={null} permitirSvg onClose={() => setGaleria(false)} onPick={(m) => void elegirDeGaleria(m)} />,
@@ -274,6 +306,66 @@ export function BrandAssetCard({
           )}
       </CardContent>
     </Card>
+  );
+}
+
+function RenombrarAsset({
+  inicial,
+  endpoint,
+  field,
+  onClose,
+  onRenamed,
+}: {
+  inicial: string;
+  endpoint: string;
+  field: "logo" | "favicon";
+  onClose: () => void;
+  onRenamed: (a: StoredAsset) => void;
+}) {
+  const [nombre, setNombre] = useState(inicial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function guardar(e: React.FormEvent) {
+    e.preventDefault();
+    const limpio = nombre.trim();
+    if (!limpio) return setError("Escribe un nombre");
+    if (limpio === inicial) return onClose();
+    setBusy(true);
+    setError(null);
+    const res = await fetch(endpoint, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ nombre: limpio }) }).catch(() => null);
+    if (!res?.ok) {
+      const data = (await res?.json().catch(() => null)) as { error?: { message?: string } } | null;
+      setError(data?.error?.message ?? "No se pudo renombrar");
+      setBusy(false);
+      return;
+    }
+    const data = (await res.json()) as Record<string, StoredAsset>;
+    onRenamed(data[field] ?? null);
+  }
+
+  return (
+    <Modal title="Renombrar archivo" onClose={onClose} busy={busy} size="sm">
+      <form onSubmit={guardar} noValidate className="space-y-3">
+        <div className="space-y-1.5">
+          <Label htmlFor="brand-rename">Nombre</Label>
+          <Input id="brand-rename" value={nombre} maxLength={120} onChange={(e) => setNombre(e.target.value)} disabled={busy} />
+        </div>
+        {error && (
+          <p role="alert" className="text-xs text-danger-text">
+            {error}
+          </p>
+        )}
+        <ModalFooter>
+          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
+            Cancelar
+          </Button>
+          <Button type="submit" disabled={busy}>
+            {busy ? "Guardando…" : "Guardar"}
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
   );
 }
 

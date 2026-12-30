@@ -8,7 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { MediaImageField, type ImagenElegida } from "@/components/medios/media-picker";
+import { MediaImageField } from "@/components/medios/media-field";
+import type { ImagenElegida } from "@/components/medios/media-picker";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { Modal, ModalFooter } from "@/components/negocio/modal";
 import { authClient } from "@/lib/auth/client";

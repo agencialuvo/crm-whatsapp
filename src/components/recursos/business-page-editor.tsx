@@ -469,6 +469,8 @@ export function BusinessPageEditor({
           }))}
           free={PAGE_LIMITS.covers - d.cover.length}
           onAdd={() => setPicking(true)}
+          // El nombre vive en la biblioteca: aquí las fotos se etiquetan «Imagen N», así que no hay nada local que actualizar.
+          onRename={() => undefined}
           onReorder={(ids) => set("cover", ids.map((id) => d.cover.find((c) => c.id === id)!))}
           onRemove={(id) => set("cover", d.cover.filter((x) => x.id !== id))}
           extras={(item) => (

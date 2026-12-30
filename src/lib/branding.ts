@@ -39,6 +39,8 @@ export type BrandingFavicon = {
    * cacheada con OTRO logo dentro.
    */
   version: number;
+  /** Nombre que le puso el negocio al archivo («Renombrar»). Solo se muestra; al subir otro archivo se pierde. */
+  nombre?: string;
 };
 
 export type Branding = {
@@ -238,6 +240,11 @@ export function publicBusinessName(orgName: string, branding: Partial<Branding> 
   return saved && saved !== LEGACY_DEFAULT_NAME && saved !== DEFAULT_BRANDING.name ? saved : orgName;
 }
 
+function nombreDe(a: { nombre?: unknown }): { nombre?: string } {
+  const n = typeof a.nombre === "string" ? a.nombre.trim().slice(0, 120) : "";
+  return n ? { nombre: n } : {};
+}
+
 export function normalizeBranding(input: Partial<Branding> | null): Branding {
   const savedName = input?.name?.trim().slice(0, 30);
   const name = savedName && savedName !== LEGACY_DEFAULT_NAME ? savedName : DEFAULT_BRANDING.name;
@@ -251,12 +258,12 @@ export function normalizeBranding(input: Partial<Branding> | null): Branding {
   const f = input?.favicon;
   const favicon =
     f && typeof f.mime === "string" && Number.isFinite(f.version)
-      ? { mime: f.mime, version: Math.max(1, Math.floor(f.version)) }
+      ? { mime: f.mime, version: Math.max(1, Math.floor(f.version)), ...nombreDe(f) }
       : null;
   const l = input?.logo;
   const logo =
     l && typeof l.mime === "string" && Number.isFinite(l.version)
-      ? { mime: l.mime, version: Math.max(1, Math.floor(l.version)) }
+      ? { mime: l.mime, version: Math.max(1, Math.floor(l.version)), ...nombreDe(l) }
       : null;
   const tz = input?.timezone;
   const timezone = typeof tz === "string" && tz.trim() && isValidTimeZone(tz.trim()) ? tz.trim() : null;

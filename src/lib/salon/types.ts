@@ -66,6 +66,8 @@ export type ComboDto = {
   imageUrl: string | null;
   /** Profesionales que la dan. Vacío = TODO el equipo. */
   staffIds: string[];
+  /** Servicios que incluye, en orden. Vacío = la oferta no se arma con servicios (vale por sí sola). */
+  serviceIds: string[];
   /** 0106 — Galería del agente (hasta 6), en orden. Aparte de la portada (`imageMediaId`). */
   gallery: CatalogGalleryItemDto[];
 };

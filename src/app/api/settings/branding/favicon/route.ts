@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { apiError, withAuth } from "@/lib/api";
 import {
   MAX_FAVICON_BYTES,
@@ -78,4 +79,19 @@ export const DELETE = withAuth(async (session) => {
   await quitarFavicon(session.organizationId);
 
   return Response.json({ favicon: null });
+});
+
+/** «Renombrar»: el nombre con el que se muestra el archivo en Ajustes. No cambia el archivo ni su dirección. */
+export const PATCH = withAuth(async (session, req: Request) => {
+  if (session.role !== "owner") {
+    return apiError(403, "forbidden", "Solo el propietario puede cambiar la marca");
+  }
+  const body = z.object({ nombre: z.string().trim().min(1, "Escribe un nombre").max(120) }).safeParse(await req.json().catch(() => null));
+  if (!body.success) return apiError(422, "invalid", body.error.issues[0]?.message ?? "Nombre no válido");
+  const branding = await getBranding(session.organizationId);
+  const actual = branding.favicon;
+  if (!actual) return apiError(404, "not_found", "No hay icono para renombrar");
+  const favicon = { ...actual, nombre: body.data.nombre };
+  await saveBranding(session.organizationId, { ...branding, favicon });
+  return Response.json({ favicon });
 });

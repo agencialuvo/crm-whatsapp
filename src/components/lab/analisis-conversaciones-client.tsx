@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { HeaderTools } from "@/components/header-tools";
 import Link from "next/link";
 import { ArrowLeft, Loader2, MessagesSquare, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -133,6 +134,7 @@ export function AnalisisConversacionesClient() {
         <Link href="/laboratorio" className="inline-flex min-h-9 items-center gap-1 text-sm text-brand-text underline underline-offset-2">
           <ArrowLeft className="h-3.5 w-3.5" /> Laboratorio
         </Link>
+        <HeaderTools />
       </header>
 
       <div className="mx-auto w-full max-w-4xl space-y-4 p-4 sm:p-6">

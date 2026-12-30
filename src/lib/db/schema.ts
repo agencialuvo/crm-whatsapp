@@ -268,6 +268,31 @@ export const combo = pgTable(
   ]
 );
 
+/**
+ * Servicios que INCLUYE una oferta (opcional: una oferta puede no tener ninguno y valer por sí sola). Es solo
+ * descriptivo y de apoyo para armar la oferta: el precio y la duración de la oferta siguen siendo los suyos.
+ */
+export const comboService = pgTable(
+  "combo_service",
+  {
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    comboId: text("combo_id")
+      .notNull()
+      .references(() => combo.id, { onDelete: "cascade" }),
+    serviceId: text("service_id")
+      .notNull()
+      .references(() => service.id, { onDelete: "cascade" }),
+    sortOrder: smallint("sort_order").notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.comboId, t.serviceId] }),
+    index("combo_service_org_idx").on(t.organizationId),
+    index("combo_service_service_idx").on(t.serviceId),
+  ]
+);
+
 // Integrantes del equipo (Barberos, Esteticistas, Manicuristas)
 export const staff = pgTable(
   "staff",

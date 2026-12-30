@@ -29,7 +29,7 @@ import { Input } from "@/components/ui/input";
 import { SearchSelect } from "@/components/ui/search-select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { MediaImageField } from "@/components/medios/media-picker";
+import { MediaImageField } from "@/components/medios/media-field";
 import { Field, MoneyInput, sanitizeDecimal } from "@/components/negocio/fields";
 import { PeruPhoneInput } from "@/components/settings/peru-phone-input";
 import { apiFetch, describeError } from "@/components/negocio/api";

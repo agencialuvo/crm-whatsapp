@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { useDataTable } from "@/components/ui/use-data-table";
 import { apiFetch, describeError } from "@/components/negocio/api";
 import { BulkImportDialog } from "@/components/negocio/bulk-import-dialog";
+import { CategoriesPanel } from "@/components/negocio/categories-panel";
 import { ComboDialog } from "@/components/negocio/combo-dialog";
 import { ItemViewDialog } from "@/components/negocio/item-view-dialog";
 import { ConfirmDialog } from "@/components/negocio/modal";
@@ -33,7 +34,7 @@ import {
 /** 0104 — Qué pasará al eliminar un servicio (lo calcula el servidor antes de confirmar). */
 type RemovalImpact = { sales: number; bookings: number; upcomingBookings: number; action: "delete" | "archive" };
 
-type Tab = "servicios" | "combos";
+type Tab = "servicios" | "combos" | "categorias";
 
 /** Lista vacía estable mientras el catálogo carga (así `useDataTable` no recalcula en cada render). */
 const NONE: never[] = [];
@@ -59,11 +60,15 @@ export function CatalogClient({ currency }: { currency: string }) {
   const [combos, setCombos] = useState<ComboDto[] | null>(null);
   const [staff, setStaff] = useState<StaffOption[]>([]);
   // Las categorías ya usadas (sin repetir, sin distinguir mayúsculas), como sugerencias del formulario de servicio.
+  const [createdCategories, setCreatedCategories] = useState<string[]>([]);
+  const [categoryCount, setCategoryCount] = useState<number | null>(null);
   const serviceCategories = useMemo(() => {
     const seen = new Map<string, string>();
     for (const s of services ?? []) if (s.category) seen.set(s.category.toLowerCase(), s.category);
+    // También las creadas en «Categorías» que todavía no tienen servicios.
+    for (const c of createdCategories) seen.set(c.toLowerCase(), seen.get(c.toLowerCase()) ?? c);
     return [...seen.values()].sort((x, y) => x.localeCompare(y, "es"));
-  }, [services]);
+  }, [services, createdCategories]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -96,11 +101,15 @@ export function CatalogClient({ currency }: { currency: string }) {
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const [s, c, t] = await Promise.all([
+      const [s, c, t, cats] = await Promise.all([
         apiFetch<{ services: ServiceDto[] }>("/api/negocio/servicios"),
         apiFetch<{ combos: ComboDto[] }>("/api/negocio/ofertas"),
         apiFetch<{ staff: StaffDto[] }>("/api/negocio/equipo"),
+        // Las categorías (con y sin servicios): sirven de sugerencia en el formulario de servicio y para el contador.
+        apiFetch<{ categories: { name: string }[] }>("/api/negocio/categorias").catch(() => null),
       ]);
+      setCreatedCategories(cats ? cats.categories.map((c) => c.name) : []);
+      setCategoryCount(cats ? cats.categories.length : null);
       setServices(s.services);
       setCombos(c.combos);
       setStaff(t.staff.map((m) => ({ id: m.id, name: m.name, active: m.active })));
@@ -264,7 +273,11 @@ export function CatalogClient({ currency }: { currency: string }) {
           >
             Ofertas
           </TabButton>
+          <TabButton active={tab === "categorias"} onClick={() => selectTab("categorias")} count={categoryCount ?? undefined}>
+            Categorías
+          </TabButton>
         </div>
+        {tab !== "categorias" && (
         <SearchInput
           value={query}
           onChange={changeQuery}
@@ -272,6 +285,7 @@ export function CatalogClient({ currency }: { currency: string }) {
           ariaLabel={tab === "servicios" ? "Buscar servicios" : "Buscar ofertas"}
           className="min-w-[14rem] flex-1"
         />
+        )}
         {tab === "servicios" && (
           <FilterSelect
             value={status}
@@ -291,6 +305,7 @@ export function CatalogClient({ currency }: { currency: string }) {
             className="w-44"
           />
         )}
+        {tab !== "categorias" && (
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={() => setBulkOpen(true)}>
             <Upload className="h-4 w-4" aria-hidden />
@@ -305,6 +320,7 @@ export function CatalogClient({ currency }: { currency: string }) {
             {tab === "servicios" ? "Nuevo servicio" : "Nueva oferta"}
           </Button>
         </div>
+        )}
       </div>
 
       {tab === "combos" && (
@@ -361,6 +377,8 @@ export function CatalogClient({ currency }: { currency: string }) {
             Reintentar
           </Button>
         </div>
+      ) : tab === "categorias" ? (
+        <CategoriesPanel onChanged={() => void load()} onNotice={setNotice} />
       ) : loading ? (
         <ListSkeleton />
       ) : tab === "servicios" ? (
@@ -577,6 +595,7 @@ export function CatalogClient({ currency }: { currency: string }) {
               return next.sort((a, b) => a.name.localeCompare(b.name, "es"));
             });
             setDialog(null);
+            void load(); // la categoría pudo ser nueva: se refresca su lista y su contador
           }}
         />
       )}
@@ -589,6 +608,7 @@ export function CatalogClient({ currency }: { currency: string }) {
           item={dialog.item}
           currency={currency}
           staff={staff}
+          services={(services ?? []).filter((s) => s.active)}
           onClose={() => setDialog(null)}
           onSaved={(saved) => {
             setCombos((prev) => {
@@ -702,7 +722,7 @@ function TabButton({
     >
       {children}
       {count !== undefined && (
-        <span className="rounded-full bg-chip px-1.5 text-[11px] font-medium text-text-2">
+        <span className="rounded-full bg-primary px-1.5 text-[11px] font-medium text-primary-foreground">
           {count}
         </span>
       )}

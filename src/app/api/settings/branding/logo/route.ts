@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { apiError, withAuth } from "@/lib/api";
 import { MAX_LOGO_BYTES, sniffFaviconMime } from "@/lib/favicon";
 import { getBranding, saveBranding } from "@/server/branding";
@@ -44,4 +45,19 @@ export const DELETE = withAuth(async (session) => {
   // Después de que la marca ya no lo referencia: un huérfano es inofensivo, una marca rota no.
   await quitarLogo(session.organizationId);
   return Response.json({ logo: null });
+});
+
+/** «Renombrar»: el nombre con el que se muestra el archivo en Ajustes. No cambia el archivo ni su dirección. */
+export const PATCH = withAuth(async (session, req: Request) => {
+  if (session.role !== "owner") {
+    return apiError(403, "forbidden", "Solo el propietario puede cambiar la marca");
+  }
+  const body = z.object({ nombre: z.string().trim().min(1, "Escribe un nombre").max(120) }).safeParse(await req.json().catch(() => null));
+  if (!body.success) return apiError(422, "invalid", body.error.issues[0]?.message ?? "Nombre no válido");
+  const branding = await getBranding(session.organizationId);
+  const actual = branding.logo;
+  if (!actual) return apiError(404, "not_found", "No hay logo para renombrar");
+  const logo = { ...actual, nombre: body.data.nombre };
+  await saveBranding(session.organizationId, { ...branding, logo });
+  return Response.json({ logo });
 });

@@ -106,9 +106,12 @@ export function ContactsClient({ canConfigure = false }: { canConfigure?: boolea
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:gap-4 sm:px-6 sm:py-4">
-        <div className="order-1 flex flex-wrap items-center gap-2">
-          <h2 className="text-[17px] font-bold tracking-tight">Contactos</h2>
+      <header className="flex items-center justify-between gap-4 border-b px-4 py-3 sm:px-6 sm:py-4">
+        <h2 className="text-[17px] font-bold tracking-tight">Contactos</h2>
+        <HeaderTools />
+      </header>
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:gap-3 sm:px-6">
+        <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" onClick={() => setCreando(true)}>
             <UserPlus className="mr-1.5 h-4 w-4" strokeWidth={1.8} />
             Nuevo contacto
@@ -118,7 +121,7 @@ export function ContactsClient({ canConfigure = false }: { canConfigure?: boolea
             Importar
           </Button>
         </div>
-        <div className="order-3 flex w-full flex-wrap items-center gap-2 sm:order-2 sm:w-auto sm:gap-3">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:gap-3">
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             <input
               type="checkbox"
@@ -153,10 +156,7 @@ export function ContactsClient({ canConfigure = false }: { canConfigure?: boolea
             />
           </div>
         </div>
-        <div className="order-2 ml-auto sm:order-3 sm:ml-0">
-          <HeaderTools />
-        </div>
-      </header>
+      </div>
 
       <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         {/* Mismo ancho y centrado que el resto de pantallas (ver `PAGE_CONTAINER`). `h-full`: el estado vacío

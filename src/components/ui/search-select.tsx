@@ -208,7 +208,7 @@ export function SearchSelect({
         )}
       >
         <span className="flex min-w-0 items-center gap-1.5">
-          {prefix && <span className="shrink-0 text-text-3">{prefix}</span>}
+          {prefix && <span className="shrink-0 font-medium text-black dark:text-white">{prefix}</span>}
           <span className={cn("truncate", !selected || selected.value === "" ? "text-text-3" : "")}>
             {selected && selected.value !== ""
               ? selected.label

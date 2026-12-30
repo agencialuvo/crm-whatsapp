@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { HeaderTools } from "@/components/header-tools";
 import { useSearchParams } from "next/navigation";
 import { ChevronLeft, PanelRight } from "lucide-react";
 import { cn, formatPhone } from "@/lib/utils";
@@ -663,7 +664,19 @@ export function InboxClient({
   const ventana = selected ? windowStateAt(selected, nowMs) : null;
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-full flex-col">
+      {/* La misma barra que el resto de las pantallas: el título a la izquierda y las monedas y la campanita a la
+          derecha. En el teléfono, con un chat abierto, cede su altura al hilo (que trae su propio encabezado). */}
+      <header
+        className={cn(
+          "flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-6 sm:py-4",
+          selected && "max-md:hidden"
+        )}
+      >
+        <h2 className="text-[17px] font-bold tracking-tight">Bandeja</h2>
+        <HeaderTools />
+      </header>
+      <div className="flex min-h-0 flex-1">
       {/* Móvil: una columna a la vez. La lista cede la pantalla completa al
           hilo en cuanto hay conversación elegida (patrón maestro-detalle). */}
       <section
@@ -821,6 +834,7 @@ export function InboxClient({
           </div>
         )}
       </section>
+      </div>
     </div>
   );
 }

@@ -84,7 +84,7 @@ export const BULK_COLUMNS: Record<BulkModule, BulkColumn[]> = {
       key: "palabra_clave",
       required: false,
       help: "Solo ofertas: la palabra del anuncio (3 a 40 letras, sin espacios)",
-      examples: ["", "COMBO_FRESH"],
+      examples: ["", "OFERTA_FRESH"],
     },
     { key: "activo", required: false, help: "si o no. Vacío: si", examples: ["si", "si"] },
     {

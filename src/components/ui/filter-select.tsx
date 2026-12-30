@@ -139,8 +139,11 @@ export function FilterBar({
   onClear,
   className,
   testId,
+  actions,
 }: {
   children: React.ReactNode;
+  /** Botones propios de la pantalla: van al extremo derecho de la barra. */
+  actions?: React.ReactNode;
   /** Cuántos filtros están activos (el buscador cuenta si tiene texto). */
   activeCount?: number;
   onClear?: () => void;
@@ -161,6 +164,7 @@ export function FilterBar({
           Limpiar filtros
         </button>
       )}
+      {actions && <div className="ml-auto flex items-center gap-2">{actions}</div>}
     </div>
   );
 }
